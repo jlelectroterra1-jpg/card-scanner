@@ -2,12 +2,15 @@
 and your free cards (advisor.py), then say yes or no to each swap. Swaps you make are listed as
 'trying out' until you say how they played; what you reject is never offered to that deck again.
 Nothing in a deck changes until you confirm it, and it can be undone."""
+import ctypes
+import os
 import threading
 import time
 import webbrowser
 
 import advisor
 import analyser
+import brackets
 import edhrec_paste
 from decks import DeckStore
 from decks_view import _wrap
@@ -20,10 +23,16 @@ RATING = {"core": ("KEY CARD", GREEN), "good": ("GOOD", TEXT), "ok": ("OKAY", MU
 COUNTS = [("Lands", "lands"), ("Ramp", "ramp"), ("Card Draw", "card draw"), ("Removal", "removal"), ("Board Wipe", "board wipes")]
 
 
+
+def clipboard_count():
+    """Goes up every time anything is copied. It says nothing about what was copied."""
+    return ctypes.windll.user32.GetClipboardSequenceNumber() if os.name == "nt" else 0
+
+
 class CoachPanel:
     def __init__(self, screen):
         self.s = screen
-        self.state, self.rows, self.trying = {}, [], []
+        self.state, self.rows, self.trying, self.facts = {}, [], [], {}
         self.accepted = set()
         self.started = None   # when Claude was asked, while waiting
         self.asking = None    # the deck it was asked about
@@ -32,6 +41,7 @@ class CoachPanel:
         self.view = "swaps"   # swaps | cards (what each card does) | buy
         self.step = ""        # what Claude is busy with
         self._done = None
+        self._waiting = None  # the "waiting for your copy" pop-up, while it is open
 
     @property
     def app(self):
@@ -49,25 +59,50 @@ class CoachPanel:
     def load(self):
         """Read this deck's saved advice, hiding swaps that no longer apply."""
         self.accepted, self.scroll, self.signed_out = set(), 0, False
+        self.fits = {}   # card you don't play here -> Recommander's score, 0 to 1
         self._mine = {}  # card name -> your version of it (for the pictures)
-        self.state, self.rows, self.trying = {}, [], []
+        self.state, self.rows, self.trying, self.facts, self.pairs = {}, [], [], {}, []
         if self.deck_id is None:
             return
         self.state = advisor.load_state(self.udb, self.deck_id)
         self.rows = [r for r in self.s.store.deck_cards(self.deck_id) if r["role"] in ("commander", "partner", "main")]
         self.trying = advisor.trying(self.udb, self.deck_id)
+        self.fits = advisor.saved_scores(self.rows) if self.stats_on() else {}
+        names = [r["card_name"] for r in self.rows] + [s["add"] for res in self.results() for s in res.get("swaps", [])]
+        self.pairs = (brackets.known_pairs(r["card_name"] for r in self.rows) or []) + [c for res in self.results() for c in res.get("pairs") or []]
+        self.facts = {n: dict(name=n, text=t or "", changer=bool(g)) for n, t, g in self.udb.conn.execute(
+            f"SELECT name, oracle_text, game_changer FROM scry.oracle_cards WHERE name IN ({','.join('?' * len(names))})", names)}
         self.s.bump()
+
+    def bracket(self, swaps=()):
+        """(number, reasons) of the deck now, or with these swaps made."""
+        out = {s["cut"] for s in swaps}
+        names = [r["card_name"] for r in self.rows if r["card_name"] not in out] + [s["add"] for s in swaps]
+        return brackets.bracket([self.facts[n] for n in dict.fromkeys(names) if n in self.facts], self.pairs)
+
+    def results(self):
+        """Every saved answer: one per bracket you asked for, or the single one from before that was a choice."""
+        return list((self.state.get("results") or {}).values()) or [r for r in [self.state.get("result")] if r]
+
+    def target(self):
+        return advisor.target_for(self.s.profile()["goal"], self.bracket()[0])
+
+    def result(self):
+        """The answer for the bracket you have chosen now."""
+        if self.state.get("results"):
+            return self.state["results"].get(str(self.target()))
+        return self.state.get("result") if self.target() == self.bracket()[0] else None  # from before you could choose
 
     def swaps(self):
         names = {r["card_name"] for r in self.rows}
         verdicts, keep = self.udb.suggestion_feedback(self.deck_id), self.udb.protected_cards(self.deck_id)
-        return [s for s in (self.state.get("result") or {}).get("swaps", [])
+        return [s for s in (self.result() or {}).get("swaps", [])
                 if s["cut"] in names and s["add"] not in names and s["cut"] not in keep
                 and verdicts.get(s["add"]) != "not_for_deck"]
 
     def to_buy(self):
         names, verdicts = {r["card_name"] for r in self.rows}, self.udb.suggestion_feedback(self.deck_id)
-        return [b for b in (self.state.get("result") or {}).get("buy") or []
+        return [b for b in (self.result() or {}).get("buy") or []
                 if b["add"] not in names and verdicts.get(b["add"]) != "not_for_deck"]
 
     def confirmed(self):
@@ -81,6 +116,7 @@ class CoachPanel:
         def done(v, _t):
             if v is not None:
                 self.udb.meta_set("player_stats", "yes" if v else "no")
+                self.fits = advisor.saved_scores(self.rows) if v else {}
                 self.s.bump()
                 then()
         self.app.open_dialog(Dialog("Use other players' stats too?", [
@@ -121,7 +157,8 @@ class CoachPanel:
                 facts = advisor.brief(db, DeckStore(db), deck_id, advisor.player_stats(rows) if stats_on else None,
                                       state.get("edhrec"))
                 result = advisor.ask(facts, goal, state.get("plan_note", ""), "\n".join(notes), step=step)
-                advisor.save_state(db, deck_id, result=result)
+                results = dict(advisor.load_state(db, deck_id).get("results") or {})
+                advisor.save_state(db, deck_id, results=dict(results, **{str(result["target"]): result}))
                 self._done = (deck_id, None)
             except Exception as e:  # noqa: BLE001
                 self._done = (deck_id, e)
@@ -132,6 +169,7 @@ class CoachPanel:
         threading.Thread(target=work, daemon=True).start()
 
     def poll(self):
+        self.watch_copy()
         done, self._done = self._done, None
         if done is None:
             return
@@ -144,15 +182,26 @@ class CoachPanel:
         elif deck_id == self.deck_id:
             self.load()
             n = len(self.swaps())
-            self.app.toast(f"{n} swaps ready" if n else "Claude found nothing worth changing", GREEN)
+            self.app.toast(f"{n} swaps ready" if n else "Done - nothing to change for the bracket you have chosen now", GREEN)
         self.s.bump()
 
     # ---- left: the three things you choose --------------------------------------------------
     def left(self, p, x0, x1, y):
-        p.text((x0, y), "HOW STRONG IS YOUR TABLE?", font="label", fill=MUTED)
-        self.s._seg(p, x0, y + 18, x1 - x0, [("casual", "Casual"), ("improve", "Middle"), ("high", "High power")],
-                    self.s.profile()["goal"], "goal")
-        y += 66
+        now, swaps, want = self.bracket()[0], self.swaps(), self.target()
+        after = self.bracket(swaps)[0]
+        p.text((x0, y), "WHAT SHOULD THE SWAPS DO?", font="label", fill=MUTED)
+        y += 18
+        for goal, n in advisor.TARGET.items():  # the brackets from where the deck is now, upwards
+            if n >= min(now, 4):
+                n = max(n, now)
+                p.button((x0, y, x1, y + 30), f"Push it up to bracket {n}" if n > now else f"Stronger, but stay bracket {brackets.SHORT[now]}",
+                         ("goal", goal), style="selected" if n == want else "ghost", font="label")
+                y += 34
+        text = f"Now bracket {brackets.SHORT[now]}."
+        if swaps:
+            text += f" With all {len(swaps)} swaps: {'still ' if after == now else ''}{brackets.SHORT[after]}."
+        p.text((x0, y + 2), text, font="small", fill=GREEN if after >= want else YELLOW, width=x1 - x0)
+        y += 28
         n = len(self.udb.protected_cards(self.deck_id))
         p.button((x0, y, x1, y + 34), f"Cards I won't cut ({n})", ("c_keep", None))
         p.button((x0, y + 42, x1, y + 76), f"Other players' stats: {'ON' if self.stats_on() else 'OFF'}", ("c_stats", None))
@@ -168,7 +217,7 @@ class CoachPanel:
             p.button((x0, by, x1, by + 48), f"Put {chosen} swap{'s' if chosen != 1 else ''} in my deck", ("c_apply", None),
                      style="primary", font="name")
         else:
-            p.button((x0, by, x1, by + 48), "Get new swaps" if self.state.get("result") else "Get swaps", ("c_start", None),
+            p.button((x0, by, x1, by + 48), "Get new swaps" if self.result() else "Get swaps", ("c_start", None),
                      style="disabled" if self.state.get("checking") else "primary", font="name")
         undo = self.udb.last_applied(self.deck_id) is not None
         p.button((x0, by + 58, x1, by + 88), "Undo last change", "undo" if undo else None,
@@ -191,7 +240,7 @@ class CoachPanel:
                    anchor="mm")
         elif self.state.get("checking"):
             self._check_list(p, x0, x1, y)
-        elif self.state.get("result") or self.trying:
+        elif self.result() or self.trying:
             self._advice(p, x0, x1, y)
         else:
             p.text((cx, cy - 84), "Better swaps in three steps", font="title", anchor="mm")
@@ -220,7 +269,7 @@ class CoachPanel:
             p.hit((x, yy, x + w - 6, yy + step - 1), ("view", name))
 
     def _advice(self, p, x0, x1, y):
-        res, swaps = self.state.get("result"), self.swaps()
+        res, swaps = self.result(), self.swaps()
         if res:
             p.text((x0, y), "HOW THIS DECK WINS", font="label", fill=MUTED)
             p.button((x1 - 130, y - 4, x1, y + 22), "That's not right", ("c_plan", None), font="label")
@@ -292,13 +341,18 @@ class CoachPanel:
         return self._mine[name]
 
     def edhrec(self, name):
-        """'EDHREC: in 52% of decks, synergy +34%' from the page you pasted, or ''."""
+        """'EDHREC: in 52% of decks, lift 4.8' from the page you pasted, or ''."""
         seen = edhrec_paste.label(self.state.get("edhrec") or {}, name)
         return f"EDHREC: {seen}" if seen else ""
 
-    def _synergy(self, name):
-        s = ((self.state.get("edhrec") or {}).get("cards", {}).get(name) or (None, None))[1]
-        return "" if s is None else f"  ({s:+g}% synergy)"
+    def recommander(self, name):
+        """'Recommander 7.2/10', or '' for a card it didn't score (it never scores cards already in the deck)."""
+        return f"Recommander {round(self.fits[name] * 10, 1):g}/10" if name in self.fits else ""
+
+    def _score(self, name):
+        s = ["Game Changer"] if self.facts.get(name, {}).get("changer") else []
+        s += [t for t in (edhrec_paste.score_text(self.state.get("edhrec") or {}, name), self.recommander(name)) if t]
+        return f"  ({', '.join(s)})" if s else ""
 
     def _card(self, p, name, x, y, w=48, h=67):
         sid, url = self.mine(name)
@@ -312,7 +366,7 @@ class CoachPanel:
         self._card(p, s["add"], x0 + 93, y + 7, 79, 111)
         tx, right = x0 + 186, x1 - 130
         half = (right - tx) / 2
-        out, into = "Take out  " + s["cut"] + self._synergy(s["cut"]), "Put in  " + s["add"] + self._synergy(s["add"])
+        out, into = "Take out  " + s["cut"] + self._score(s["cut"]), "Put in  " + s["add"] + self._score(s["add"])
         w = min(half, p.f["rowb"].getlength(out))
         p.text((tx, y + 9), out, font="rowb", fill=RED, width=half)
         p.text((tx + w + 18, y + 9), into, font="rowb", fill=GREEN, width=right - tx - w - 18)
@@ -358,7 +412,7 @@ class CoachPanel:
             p.text((tx, y + 31 + i * 16), line, font="small", width=right - tx)
         extra = [f"Instead of {b['cut']}"] if b.get("cut") else []
         extra += ["Works with " + ", ".join(b["with"])] if b.get("with") else []
-        extra += [self.edhrec(b["add"])] if self.edhrec(b["add"]) else []
+        extra += [t for t in (self.recommander(b["add"]), self.edhrec(b["add"])) if t]
         p.text((tx, y + 67), "   ".join(extra), font="small", fill=MUTED, width=x1 - 14 - tx)
 
     def _try(self, p, x0, x1, y, t):
@@ -440,50 +494,75 @@ class CoachPanel:
         leaders = [r["card_name"] for r in self.rows if r["role"] != "main"]
         if not leaders:
             return self.app.toast("Choose this deck's commander on the Decks tab first", YELLOW)
+        have = self.state.get("edhrec")
 
         def done(v, _t):
-            if v in ("commanders", "average-decks"):
-                webbrowser.open(edhrec_url(leaders, v))
-                self.edhrec_page()  # still here when you come back with the page copied
-            elif v == "paste":
-                self.paste_edhrec(leaders)
+            if v == "open":
+                webbrowser.open(edhrec_url(leaders))
+                self.wait_for_copy(leaders)
             elif v == "remove":
                 self.save(edhrec=None)
                 self.app.toast("EDHREC numbers removed from this deck", GREEN)
-        options = [("commanders", "1.  Open the commander's page", "normal"), ("paste", "2.  Paste what I copied", "primary"),
-                   ("average-decks", "Extra: open the average deck", "normal")]
-        options += [("remove", "Remove the EDHREC numbers", "normal")] if self.state.get("edhrec") else []
         self.app.open_dialog(Dialog("Add an EDHREC page", [
-            "Open the page in your browser and scroll to the bottom so every card loads. Press Ctrl+A, then Ctrl+C, "
-            "come back here and paste."], kind="choice", options=options, buttons=[("Close", None, "normal")], on_done=done))
+            "Your commander's page opens in your browser. Press Ctrl+A, then Ctrl+C, and come back. That's all: the app "
+            "notices the copy by itself. You only do this once per deck."],
+            buttons=[("Cancel", None, "normal")] + ([("Remove the numbers", "remove", "normal")] if have else [])
+            + [("Open the page", "open", "primary")], on_done=done))
 
-    def paste_edhrec(self, leaders):
+    def wait_for_copy(self, leaders):
+        """Looks at what you copy only while this pop-up is open; anything that isn't an EDHREC page is ignored."""
+        self._copied, self._copied_at = clipboard_count(), None
+        self._waiting = Dialog("Waiting for your copy...", ["On the EDHREC page, press Ctrl+A, then Ctrl+C."],
+                               buttons=[("Cancel", None, "normal"), ("I've copied it", True, "normal")],
+                               on_done=lambda ok, _t: ok and self.take_copy(leaders))
+        self._leaders = leaders
+        self.app.open_dialog(self._waiting)
+
+    def watch_copy(self):
+        if self._waiting is None:
+            return
+        if self._waiting.done or self.app.dialog is not self._waiting:
+            self._waiting = None
+            return
+        count = clipboard_count()
+        if count != self._copied:
+            self._copied, self._copied_at = count, time.time()
+        elif self._copied_at and time.time() - self._copied_at > 0.3:  # a browser copies in several steps
+            self._copied_at = None
+            self.take_copy(self._leaders)
+
+    def take_copy(self, leaders):
         text = self.app.clipboard_text() or ""
         names = [r[0] for r in self.udb.conn.execute("SELECT name FROM scry.oracle_cards WHERE legal_commander != 'not_legal'")]
         got = edhrec_paste.read(text, names)
         if not (got["cards"] or got["average"]):
-            return self.app.toast("No synergy numbers or deck list in what you copied. Copy the whole EDHREC page, then try again", RED)
+            self.wait_for_copy(leaders)
+            self._waiting.message.insert(0, "Nothing was copied yet." if not text.strip() else
+                                         "That copy had no EDHREC card numbers in it. Click an empty spot on the page first.")
+            return
         for n in leaders:
             got["cards"].pop(n, None)
+        if edhrec_paste.mentions(text, leaders):
+            return self.keep_copy(got)
+        self.app.open_dialog(Dialog("Is this the right page?", [f"It doesn't mention {' and '.join(leaders)}."],
+                                    buttons=[("Cancel", None, "normal"), ("Use it anyway", True, "primary")],
+                                    on_done=lambda ok, _t: ok and self.keep_copy(got)))
+
+    def keep_copy(self, got):
+        old = self.state.get("edhrec") or {}  # a copied average deck and the commander's page are kept side by side
+        page = dict(cards=got["cards"] or old.get("cards", {}), score=got["score"] if got["cards"] else old.get("score"),
+                    average=got["average"] or old.get("average", []), when=time.strftime("%d %b").lstrip("0"))
+        self.save(edhrec=page)
         if got["cards"]:
             best = sorted((n for n, (_, s) in got["cards"].items() if s is not None), key=lambda n: -got["cards"][n][1])
-            lines = [f"Found {len(got['cards'])} cards with their numbers. The highest synergy:"]
-            lines += [f"{n}: {edhrec_paste.label(got, n)}" for n in best[:4]] + ["Do these match the page?"]
+            lines = [f"Read {len(got['cards'])} cards. They work best with your commander:"]
+            lines += [f"{n}: {edhrec_paste.label(got, n)}" for n in best[:4]]
+            if len(got["cards"]) < 100:
+                lines.append("That's fewer than usual. Scroll to the bottom of the page and copy again to get them all.")
         else:
-            here = {r["card_name"] for r in self.rows}
-            lines = [f"Found an average deck with {len(got['average'])} different cards. "
-                     f"{sum(n in here for n in got['average'])} of them are in your deck."]
-        if not edhrec_paste.mentions(text, leaders):
-            lines.insert(0, f"Careful: this page doesn't mention {' and '.join(leaders)}. Is it the right one?")
-
-        def done(ok, _t):
-            if ok:  # the commander page and the average deck are kept side by side
-                old = self.state.get("edhrec") or {}
-                self.save(edhrec=dict(cards=got["cards"] or old.get("cards", {}), average=got["average"] or old.get("average", []),
-                                      when=time.strftime("%d %b").lstrip("0")))
-                self.app.toast("Added. Press Get new swaps and Claude will use it", GREEN)
-        self.app.open_dialog(Dialog("Is this right?", lines, buttons=[("Cancel", None, "normal"), ("Use it", True, "primary")],
-                                    on_done=done))
+            lines = [f"Read an average deck with {len(got['average'])} different cards."]
+        self.app.open_dialog(Dialog("Got it", lines, buttons=[("Done", None, "normal"), ("Get new swaps", True, "primary")],
+                                    on_done=lambda ok, _t: ok and self.click("c_start", None)))
 
     def ask_why(self, title, then):
         self.app.open_dialog(Dialog(title, ["A few words help the next swaps fit you better. You can leave it empty."],

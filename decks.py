@@ -13,6 +13,7 @@ import os
 import re
 import sqlite3
 from datetime import datetime
+from functools import lru_cache
 
 import deckrules
 from userdb import CARDS_DB_PATH, FINISHES, UserDBError
@@ -39,6 +40,34 @@ def card_price(card, finish):
         return 0.0
 
 
+# Sets of mostly odd versions (Secret Lair, The List, playtest frames, "Eternal" bonus sets), and crossover sets
+# (Marvel, Fallout...) or old-frame reprints (tsr). Used only when a card has no plainer printing.
+# shortcut: typed in by hand, a new crossover set counts as normal until it is added here.
+ODD_SETS = {"plst", "mb1", "mb2", "mbc", "30a", "sld", "slz", "sld2", "sldc", "dbl", "unk", "sunf", "tle", "tmc", "hoc"}
+CROSSOVERS = {"tsr", "40k", "who", "ltr", "ltc", "pip", "acr", "fin", "fic", "spm", "tla", "tmt", "hob", "msh", "msc", "trk", "trc"}
+
+
+@lru_cache(maxsize=2)
+def _set_tiers(conn):
+    """{set: 0 normal, 1 crossover}. A real set or Commander deck has commons; bonus sheets of special versions don't."""
+    return {r[0]: int(r[0] in CROSSOVERS) for r in conn.execute(
+        """SELECT set_code FROM scry.cards WHERE rarity = 'common' AND NOT promo AND type_line NOT LIKE 'Basic%'
+           GROUP BY set_code HAVING COUNT(DISTINCT name) >= 12""") if r[0] not in ODD_SETS}
+
+
+def plain_first(conn, rows):
+    """Printings of one card (dicts), the plain base version first: English, newest normal set, lowest number in it
+    (borderless, showcase and other special versions are numbered after the normal ones). conn: has cards.db as scry."""
+    tiers, out = _set_tiers(conn), {}
+    for r in rows:  # some sets add special versions months later
+        out[r["set_code"]] = min(out.get(r["set_code"], "9"), r["released_at"] or "9")
+    number = lambda r: int(re.sub(r"\D", "", r["collector_number"] or "") or 0)  # noqa: E731
+    rows = sorted(rows, key=lambda r: (r["set_code"], number(r)))
+    rows.sort(key=lambda r: out[r["set_code"]], reverse=True)
+    return sorted(rows, key=lambda r: (r["lang"] != "en", bool(r["promo"]), tiers.get(r["set_code"], 2),
+                                       "nonfoil" not in (r["finishes"] or "").split(","), r["usd"] is None))
+
+
 class DeckStore:
     def __init__(self, userdb, cards_db_path=CARDS_DB_PATH):
         self.udb = userdb
@@ -54,19 +83,15 @@ class DeckStore:
         return dict(r) if r else None
 
     def printings(self, name):
-        """All paper printings of a card, regular English ones first, newest first."""
-        return [dict(r) for r in self.conn.execute(
-            """SELECT * FROM scry.cards WHERE name = ? COLLATE NOCASE
-               ORDER BY lang = 'en' DESC, promo ASC, set_code = 'plst' ASC, INSTR(finishes, 'nonfoil') > 0 DESC,
-                        usd IS NOT NULL DESC, released_at DESC""", (name,))]
+        """All paper printings of a card, the plain base version first."""
+        return plain_first(self.conn, [dict(r) for r in self.conn.execute(
+            "SELECT * FROM scry.cards WHERE name = ? COLLATE NOCASE", (name,))])
 
     def default_printing(self, name):
         p = self.printings(name)
         if not p and " // " not in name:
-            p = [dict(r) for r in self.conn.execute(
-                """SELECT * FROM scry.cards WHERE name LIKE ? ORDER BY lang = 'en' DESC, promo ASC,
-                   INSTR(finishes, 'nonfoil') > 0 DESC, usd IS NOT NULL DESC, released_at DESC LIMIT 1""",
-                (name + " // %",))]
+            p = plain_first(self.conn, [dict(r) for r in self.conn.execute(
+                "SELECT * FROM scry.cards WHERE name LIKE ?", (name + " // %",))])
         return p[0] if p else None
 
     # ---- decks -------------------------------------------------------------------

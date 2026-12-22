@@ -1,0 +1,90 @@
+"""The web app's own sums: bracket, curve, tokens, and who may look.
+
+    python -m unittest tests.test_webapp
+"""
+import os
+import sys
+import tempfile
+import unittest
+from unittest import mock
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+import webapp  # noqa: E402
+
+
+def card(name, text="", changer=False):
+    return dict(name=name, text=text, changer=changer, oracle_id=name)
+
+
+class WebAppTests(unittest.TestCase):
+    def test_bracket_follows_the_december_2026_rules(self):
+        plain, gc = [card("Opt")], [card(f"GC{i}", changer=True) for i in range(7)]
+        turn = [card(f"T{i}", "Take an extra turn after this one.") for i in range(2)]
+        for cards, combos, want in ((plain, [], 2), (gc[:1], [], 3), (gc[:3], [], 3), (gc[:4], [], 4), (gc[:6], [], 4), (gc, [], 5),
+                                    ([card("Mox Opal", changer=True)], [], 4), (plain, [["A", "B"]], 2), ([card("A"), card("B")], [["A", "B"]], 4), (turn[:1], [], 2), (turn, [], 4),
+                                    ([card("Armageddon")], [], 5), ([card("Sol Ring")], [], 2)):
+            self.assertEqual(webapp.brackets.bracket(cards, combos)[0], want, cards)
+
+    def test_deck_brackets_combos_and_the_changer_list(self):
+        import sqlite3
+        b = webapp.brackets
+        c = sqlite3.connect(":memory:")
+        c.row_factory = sqlite3.Row
+        self.addCleanup(c.close)
+        c.executescript("""ATTACH ':memory:' AS scry;
+            CREATE TABLE decks(id, name); CREATE TABLE deck_cards(deck_id, card_name, role);
+            CREATE TABLE collection_items(card_name, scryfall_id); CREATE TABLE collection_item_availability(card_name, quantity, available);
+            CREATE TABLE scry.oracle_cards(name, oracle_text, game_changer);
+            CREATE TABLE scry.cards(id, name, image_small, image_normal, lang, promo, released_at, set_code, collector_number,
+                                    rarity, type_line, finishes, usd);
+            INSERT INTO decks VALUES (1, 'One'), (2, 'Two');
+            INSERT INTO deck_cards VALUES (1, 'Boss', 'commander'), (1, 'A', 'main'), (1, 'Rift', 'sideboard'), (2, 'Rift', 'main');
+            INSERT INTO scry.oracle_cards VALUES ('Boss', '', 0), ('A', '', 0), ('Rift', '', 1);
+            INSERT INTO scry.cards VALUES
+                ('lair', 'Rift', 's', 'n', 'en', 0, '2026', 'sld', '1', 'rare', '', 'nonfoil', '1'),
+                ('showcase', 'Rift', 's', 'n', 'en', 0, '2025', 'new', '310', 'rare', '', 'nonfoil', '1'),
+                ('base', 'Rift', 's', 'n', 'en', 0, '2025', 'new', '40', 'rare', '', 'nonfoil', '1'),
+                ('old', 'Rift', 's', 'n', 'en', 0, '2012', 'old', '9', 'rare', '', 'nonfoil', '1');
+            INSERT INTO collection_items VALUES ('Rift', 'lair'); INSERT INTO collection_item_availability VALUES ('Rift', 2, 1);""")
+        c.executemany("INSERT INTO scry.cards(name, set_code, rarity, promo, type_line) VALUES (?, ?, 'common', 0, '')",
+                      [(f"c{i}", s) for i in range(12) for s in ("new", "old", "sld")])
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(b, "COMBOS_PATH", os.path.join(d, "c.json")), \
+                mock.patch("providers.CommanderSpellbookProvider.combos", return_value=[
+                    dict(cards=["Boss", "A"], status="in_deck", also_needs=0)]) as ask, mock.patch.object(b.time, "sleep"):
+            got = b.of_decks(c)
+            self.assertEqual([(got[d]["number"], got[d]["checked"], got[d]["changers"]) for d in (1, 2)], [(2, False, []), (0, False, ["Rift"])])
+            for _ in range(2):
+                self.assertTrue(b.look_up(b.of_decks(c)))
+            ask.assert_called_once()  # remembered, and a deck without a commander is never asked about
+            self.assertEqual([(x["number"], x["checked"]) for x in b.of_decks(c, 1).values()], [(4, True)])
+            c.execute("UPDATE deck_cards SET card_name = 'Rift' WHERE card_name = 'A'")
+            self.assertEqual([(x["number"], x["checked"]) for x in b.of_decks(c, 1).values()], [(3, False)])  # edited: looked up again
+        self.assertEqual([(x["id"], x["owned"], x["free"], x["decks"]) for x in b.changer_list(c)], [("base", 2, 1, ["One", "Two"])])
+
+    def test_curve_types_and_colours(self):
+        got = webapp.stats([dict(qty=2, type_line="Basic Land — Forest", cmc=0, cost=""),
+                            dict(qty=1, type_line="Artifact Creature — Golem", cmc=9, cost="{9}"),
+                            dict(qty=3, type_line="Instant", cmc=2, cost="{G/U}{G}")])
+        self.assertEqual(got["curve"], [0, 0, 3, 0, 0, 0, 0, 1])
+        self.assertEqual((got["average"], dict(got["types"])), (3.75, {"Land": 2, "Creature": 1, "Instant": 3}))
+        self.assertEqual(got["pips"], [("U", 3), ("G", 6)])
+
+    def test_tokens_are_looked_up_once(self):
+        maker = dict(oracle_id="A", all_parts=[dict(id="t1", component="token"), dict(id="A", component="combo_piece")])
+        token = dict(id="t1", oracle_id="beast", name="Beast", power="4", toughness="4", image_uris=dict(normal="x"))
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(webapp, "TOKENS_PATH", os.path.join(d, "t.json")), \
+                mock.patch.object(webapp, "scryfall", side_effect=[[maker], [token]]) as ask:
+            for _ in range(2):
+                got = webapp.deck_tokens([card("A"), card("A")])
+                self.assertEqual([(t["name"], t["pt"], t["made_by"]) for t in got], [("Beast", "4/4", ["A"])])
+            self.assertEqual(ask.call_count, 2)
+
+    def test_only_the_home_network_may_look(self):
+        for client, host, ok in (("127.0.0.1", "localhost:8770", True), ("192.168.1.20", "192.168.1.10:8770", True),
+                                 ("8.8.8.8", "192.168.1.10:8770", False), ("192.168.1.20", "evil.example:8770", False),
+                                 ("127.0.0.1", None, False)):
+            self.assertEqual(webapp.allowed(client, host), ok, (client, host))
+
+
+if __name__ == "__main__":
+    unittest.main()

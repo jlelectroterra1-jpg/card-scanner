@@ -124,7 +124,7 @@ class DeckManagementTests(DeckBase):
         self.assertEqual(self.row(deck, "Island")["quantity"], 8)
         with self.assertRaises(ValueError):
             self.db.update_deck_card(isl, quantity=0)
-        foilable = [p for p in self.st.printings("Sol Ring") if "foil" in (p["finishes"] or "")][0]
+        foilable = [p for p in self.st.printings("Sol Ring") if "foil" in (p["finishes"] or "").split(",")][0]
         self.st.change_printing(sol, foilable, "foil")
         r = self.row(deck, "Sol Ring")
         self.assertEqual((r["scryfall_id"], r["finish"]), (foilable["id"], "foil"))

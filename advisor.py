@@ -18,6 +18,7 @@ import sys
 import tempfile
 
 import analyser
+import brackets
 import edhrec_paste
 from deckrules import is_basic
 
@@ -25,7 +26,7 @@ MAX_SWAPS = 20
 MAX_BUY = 8
 TIMEOUT = 900
 MODEL = "opus"
-POWER = {"casual": "casual", "improve": "focused, mid power", "high": "high power"}
+TARGET = {"casual": 2, "improve": 3, "high": 4}  # the bracket you want (the names are how the database stores it)
 RATINGS = ("core", "good", "ok", "weak")
 PROMPT = """You are an expert Magic: The Gathering Commander deck builder improving one real deck.
 Rely only on the card text below, never on memory. Work in this order.
@@ -50,9 +51,9 @@ Each "cut" must be under DECK and each "add" under OWNED AND FREE, copied exactl
 
 Statistics are hints, never reasons. "rank" is how much a card is played across ALL Commander decks (1 = most), so a
 card made for this plan can rank low and still be right. "fit" (0 to 1) is how well players' data says it suits this
-commander and list. "EDHREC" is from this commander's own page: how many of its decks play the card, and its synergy, which
-is how much more it is played here than in other decks of these colours. High synergy means players found it works with this
-commander, so find out why in its text. A card with no EDHREC numbers just isn't on the page, which does not make it bad.
+commander and list. "EDHREC" is from this commander's own page: how many of its decks play the card, and its lift
+(1 = played as often as in any deck that could run it, 5 = five times as often) or synergy (the same idea in percent). High
+lift means players found it works with this commander, so find out why in its text. Low lift with a high % is a staple. A card with no EDHREC numbers just isn't on the page, which does not make it bad.
 
 Write for a player, in plain English, no jargon you do not explain. Answer with ONLY this JSON, in this order:
 {"plan": "how the deck wins, in two short sentences, at most 45 words together",
@@ -85,6 +86,14 @@ Plain English for a player. Answer with ONLY this JSON:
 COUNTED = ("Ramp", "Card Draw", "Removal", "Board Wipe", "Counterspell", "Protection", "Tutor", "Finisher")
 
 
+def saved_scores(rows):
+    """{card not in the deck: how well it fits, 0 to 1} from the last answer Recommander gave for this
+    commander. It only scores cards the deck doesn't have yet. Reads a file on this PC, asks nobody."""
+    import community
+    key = community.commander_key([r.get("oracle_id") for r in rows if r["role"] in ("commander", "partner")])
+    return {n: e["metric"] for n, found in community.load(key).items() for e in found if e["source"] == "recommander"}
+
+
 def player_stats(rows):
     """What other players' data says about this deck, from two free services that allow apps: how well
     cards fit it (Recommander) and its combos (Commander Spellbook). Sends the commander and card names.
@@ -96,16 +105,20 @@ def player_stats(rows):
     key, out = community.commander_key([r.get("oracle_id") for r in leaders]), dict(scores={}, combos=[], sources=[])
     try:
         community.RecommanderClient().fetch(key, names, cards)
-        out["scores"] = {n: e["metric"] for n, found in community.load(key).items() for e in found
-                         if e["source"] == "recommander"}
+        out["scores"] = saved_scores(rows)
         out["sources"].append("Recommander")
     except Exception as e:  # noqa: BLE001 - a hint, never needed
         print(f"Recommander: {e}")
+        out["sources"].append("Recommander (no answer)")
     try:
-        out["combos"] = CommanderSpellbookProvider().combos(names, cards)
+        try:
+            out["combos"] = CommanderSpellbookProvider().combos(names, cards)
+        except OSError:  # a dropped connection or a server hiccup: worth one more try
+            out["combos"] = CommanderSpellbookProvider().combos(names, cards)
         out["sources"].append("Commander Spellbook")
     except Exception as e:  # noqa: BLE001
         print(f"Commander Spellbook: {e}")
+        out["sources"].append("Commander Spellbook (no answer)")
     return out
 
 
@@ -130,11 +143,15 @@ def brief(udb, store, deck_id, stats=None, edhrec=None):
     # worth buying: what completes a combo here, then what suits the deck best
     wanted = [c["missing"][0] for c in stats["combos"] if c["status"] == "one_away" and len(c["missing"]) == 1]
     page = edhrec or {}
-    synergy = {n: s for n, (_, s) in page.get("cards", {}).items() if s is not None}
-    wanted += [n for n in sorted(synergy, key=lambda n: -synergy[n]) if n not in have][:25]
+    score = {n: s for n, (_, s) in page.get("cards", {}).items() if s is not None}
+    wanted += [n for n in sorted(score, key=lambda n: -score[n]) if n not in have][:25]
     wanted += [n for n in page.get("average", []) if not is_basic(n)]
     wanted += sorted(stats["scores"], key=lambda n: -stats["scores"][n])
+    changer = {n for (n,) in udb.conn.execute("SELECT name FROM scry.oracle_cards WHERE game_changer = 1")}
     buy = [n for n in dict.fromkeys(wanted) if n not in have and fits(n)][:50]
+    if buy:  # the Worth buying list is on: let it reach a higher bracket too
+        buy += sorted((n for n in changer - set(buy) if n not in have and fits(n)), 
+                       key=lambda n: cd.popularity.get(n, 10 ** 6))[:10]
     counts, curve, unknown = {}, {}, []
     for r in rows:
         info = cd.info(r["card_name"])
@@ -154,6 +171,7 @@ def brief(udb, store, deck_id, stats=None, edhrec=None):
                 curve=dict(sorted(curve.items())), size=sum(r["quantity"] for r in rows), unknown=unknown,
                 owned=sorted(owned), buy=buy, prices=cd.prices, rank=cd.popularity, scores=stats["scores"],
                 combos=stats["combos"], edhrec=page, sources=stats["sources"] + (["EDHREC (the page you pasted)"] if page else []), rejected=rejected, info=cd.info,
+                changers=changer, pairs=brackets.pairs(stats["combos"]),
                 never_cut={n for n, f in udb.card_flags(deck_id).items() if "never_cut" in f})
 
 
@@ -169,8 +187,18 @@ def readings(b, cards):
             for c in cards or [] if c.get("name") in b["main"] and c.get("does") and c.get("rating") in RATINGS}
 
 
-def check(b, answer):
-    """(passed swaps, [(swap, why it was thrown out)], problems with only cards really in the deck)."""
+def bracket_with(b, swaps=()):
+    """(bracket, reasons) of the deck once these swaps are made."""
+    out = {s.get("cut") for s in swaps}
+    names = [n for n in b["commanders"] + b["main"] if n not in out] + [s["add"] for s in swaps]
+    return brackets.bracket([dict(name=n, text=(b["info"](n) or {}).get("oracle_text") or "", changer=n in b["changers"])
+                             for n in names], b["pairs"])
+
+
+def check(b, answer, limit=None):
+    """(passed swaps, [(swap, why it was thrown out)], problems with only cards really in the deck).
+    limit: no swap may push the deck above this bracket (a deck already above it may stay there)."""
+    limit = limit and max(limit, bracket_with(b)[0])
     passed, failed, main, owned = [], [], set(b["main"]), set(b["owned"])
     here = main | set(b.get("commanders") or [])
     in_combo = {n: c["name"] for c in b.get("combos") or [] if c["status"] == "in_deck" for n in c["cards"]}
@@ -187,7 +215,9 @@ def check(b, answer):
                else f"{add} is already being added" if add in {p["add"] for p in passed}
                else f"you rejected {add} for this deck" if add in b["rejected"]
                else f"{add} is not a legal, in-colour card you own with a free copy" if add not in owned
-               else "" if s.get("why") else "no reason given")
+               else "no reason given" if not s.get("why")
+               else f"{add} would push the deck to bracket {higher}" if limit and (higher := bracket_with(b, passed + [s])[0]) > limit
+               else "")
         failed.append((s, why)) if why else passed.append(dict(s, **{"with": _real(s.get("with"), here - {cut})}))
     problems = [dict(p, cards=[n for n in dict.fromkeys(p.get("cards") or []) if n in main])
                 for p in (answer.get("problems") or [])[:3]]
@@ -202,7 +232,8 @@ def as_text(b, adds=None):
             return f"{n} | NOT FOUND"
         text = (i["oracle_text"] or "").replace("\n", " / ")  # reminder text stays: it explains new mechanics
         pt = f" {i['power']}/{i['toughness']}" if i.get("power") is not None and i.get("toughness") else ""
-        hints = [f"rank {b['rank'][n]}"] if n in b["rank"] else []
+        hints = ["GAME CHANGER"] if n in b["changers"] else []
+        hints += [f"rank {b['rank'][n]}"] if n in b["rank"] else []
         hints += [f"fit {b['scores'][n]:.2f}"] if n in b["scores"] else []
         hints += [f"EDHREC {seen}"] if (seen := edhrec_paste.label(b["edhrec"], n)) else []
         hints += [f"${b['prices'][n]:.2f}"] if price and b["prices"].get(n) else []
@@ -279,10 +310,32 @@ def _json(said):
     return json.loads(said[said.index("{"):said.rindex("}") + 1])
 
 
+def target_for(goal, now):
+    """The bracket to aim for: your choice, but never below where the deck already is (swaps don't weaken a deck)."""
+    return max(TARGET.get(goal, 3), now)
+
+
+def bracket_note(b, target):
+    """What the AI is told about brackets. It never decides the bracket itself: the app works it out."""
+    now, why = bracket_with(b)
+    rules = "\n".join(f"{n}: {'. '.join(points)}." for n, points in brackets.RULES.items())
+    note = f"\n\nCOMMANDER BRACKETS (official rules)\n{rules}\nTHE DECK NOW: bracket {now} ({'; '.join(why)}).\nTHE OWNER WANTS: bracket {target}."
+    note += " Move it up." if target > now else " It is there already: keep it there, but make it as strong as that bracket allows."
+    mine = [n for n in b["owned"] if n in b["changers"]]
+    if target == 2:
+        note += " Making it faster, more consistent or harder to stop IS a real gain. No Game Changers."
+    else:
+        note += (f" In this deck, making it faster, more consistent or harder to stop IS a real gain, so a card that is strong "
+                 f"everywhere may win its place, and that alone is no reason to reject it. Game Changers the owner has free: {', '.join(mine) or 'none'}. "
+                 "Weigh each of those by name and swap in the ones that help this deck win or survive, for its weakest cards. Never force in one that hurts the plan.")
+    return note + f" Stay within the limits of bracket {target}, both in swaps and in what is worth buying."
+
+
 def ask(b, goal="improve", plan_note="", history="", send=_claude, step=lambda text: None):
     """Read every card, suggest swaps, then have a second read argue against each one. Only swaps
     that pass check() AND the second read are kept."""
-    owner = f"\n\nTABLE POWER LEVEL: {POWER.get(goal, goal)}"
+    target = target_for(goal, bracket_with(b)[0])
+    owner = bracket_note(b, target)
     if plan_note:
         owner += f"\nTHE OWNER SAYS ABOUT THE PLAN (this overrides your own reading): {plan_note}"
     if history:
@@ -290,7 +343,7 @@ def ask(b, goal="improve", plan_note="", history="", send=_claude, step=lambda t
     try:
         step("Working out what every card does")
         answer = _json(send(PROMPT + "\n\n" + as_text(b) + owner))
-        swaps, failed, problems = check(b, answer)
+        swaps, failed, problems = check(b, answer, target)
         cards = readings(b, answer.get("cards"))
         dropped = []
         if swaps:
@@ -309,16 +362,18 @@ def ask(b, goal="improve", plan_note="", history="", send=_claude, step=lambda t
                     kept.append(dict(s, why=v.get("why") or s["why"], loss=v.get("loss") or s.get("loss") or ""))
                 else:
                     dropped.append(dict(cut=s["cut"], add=s["add"], why=str(v.get("case_for_cut_card") or "")))
-            swaps = kept
+            swaps, over, _ = check(b, dict(swaps=kept), target)  # again: a thrown-out swap may have made room for another
+            failed += over
         here = set(b["main"]) | set(b["commanders"])
+        limit = max(target, bracket_with(b, swaps)[0])
         buy = [dict(add=x["add"], cut=x.get("cut") if x.get("cut") in b["main"] else None, why=str(x.get("why") or ""),
                     price=b["prices"].get(x["add"]), **{"with": _real(x.get("with"), here)})
-               for x in answer.get("buy") or [] if x.get("add") in b["buy"]][:MAX_BUY]
+               for x in answer.get("buy") or [] if x.get("add") in b["buy"] and bracket_with(b, swaps + [dict(add=x["add"])])[0] <= limit][:MAX_BUY]
     except (ValueError, AttributeError, TypeError, KeyError):
         raise AdviceError("Claude's answer wasn't readable - try again") from None
     order = {n: i for i, n in enumerate(reversed(RATINGS))}  # weakest first
     return dict(plan=str(answer.get("plan") or ""), problems=problems, swaps=swaps, thrown_out=len(failed), dropped=dropped,
-                cards=sorted(cards.values(), key=lambda c: (order[c["rating"]], c["name"])), buy=buy, sources=b["sources"],
+                cards=sorted(cards.values(), key=lambda c: (order[c["rating"]], c["name"])), buy=buy, sources=b["sources"], pairs=b["pairs"], target=target,
                 counts={r: len(v) for r, v in b["counts"].items()})
 
 

@@ -11,6 +11,7 @@ import sqlite3
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(HERE))
@@ -344,7 +345,8 @@ class UpdateDbTests(unittest.TestCase):
         old = (update_db.RAW_PATH, update_db.DB_PATH)
         update_db.RAW_PATH, update_db.DB_PATH = raw, out
         try:
-            update_db.build()
+            with mock.patch.object(update_db, "MIN_PRINTINGS", 1):
+                update_db.build()
         finally:
             update_db.RAW_PATH, update_db.DB_PATH = old
         con = sqlite3.connect(out)

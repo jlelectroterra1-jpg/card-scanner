@@ -11,6 +11,7 @@ import re
 import sqlite3
 from datetime import datetime
 
+from decks import plain_first
 from userdb import CARDS_DB_PATH, CONDITIONS, FINISHES
 
 SORTS = {
@@ -208,9 +209,9 @@ class CollectionStore:
                 if card:
                     res["status"] = "set"
             if card is None and r.get("name"):
-                card = self._card("name = ? COLLATE NOCASE ORDER BY lang = 'en' DESC, released_at DESC", r["name"])
+                card = self._plain("name = ? COLLATE NOCASE", r["name"])
                 if card is None and " // " not in r["name"]:
-                    card = self._card("name LIKE ? ORDER BY lang = 'en' DESC, released_at DESC", r["name"] + " // %")
+                    card = self._plain("name LIKE ?", r["name"] + " // %")
                 if card:
                     res["status"] = "name"
                     res["note"] = "only the name matched - printing is a guess"
@@ -225,6 +226,11 @@ class CollectionStore:
             return None
         r = self.conn.execute(f"SELECT * FROM scry.cards WHERE {where} LIMIT 1", args).fetchone()
         return dict(r) if r else None
+
+    def _plain(self, where, *args):
+        """The plain base printing, when only the name is known."""
+        rows = self.conn.execute(f"SELECT * FROM scry.cards WHERE {where}", args).fetchall() if self.has_cards_db else []
+        return dict(plain_first(self.conn, rows)[0]) if rows else None
 
     # ---- correcting a lot's printing / finish ----------------------------------------
 

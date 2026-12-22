@@ -58,7 +58,7 @@ class ScanControlTests(unittest.TestCase):
         self.card_ids = {}
         for name in ("Lightning Bolt", "Counterspell"):
             self.card_ids[name] = next(r[0] for r in db.db.execute(
-                "SELECT id FROM cards WHERE name = ? AND lang = 'en' ORDER BY released_at DESC", (name,))
+                "SELECT id FROM cards WHERE name = ? AND lang = 'en' AND released_at < '2026-10-01' ORDER BY released_at DESC", (name,))
                 if os.path.exists(os.path.join(ROOT, "data", "img", r[0] + ".jpg")))
 
     def card_frames(self, name, n=12):

@@ -5,6 +5,7 @@ Run this once, then again whenever you want fresh prices / new sets:
 """
 import os
 import sqlite3
+import subprocess
 import sys
 import time
 
@@ -18,6 +19,8 @@ DATA_DIR = os.path.join(HERE, "data")
 RAW_PATH = os.path.join(DATA_DIR, "default_cards.jsonl.gz")
 DB_PATH = os.path.join(DATA_DIR, "cards.db")
 HEADERS = {"User-Agent": "HomeCardScanner/0.1", "Accept": "application/json"}
+
+MIN_PRINTINGS = 50_000  # fewer than this is a broken download: keep the old list
 
 # Things that aren't real cards you'd scan from a pile.
 SKIP_LAYOUTS = {"art_series", "token", "double_faced_token", "emblem", "vanguard", "scheme", "planar"}
@@ -126,6 +129,9 @@ def build():
             for alt in (c.get("printed_name"), c.get("flavor_name")):
                 if alt:
                     names.add((alt, c["name"]))
+    if len(rows) < MIN_PRINTINGS:
+        db.close()
+        raise ValueError(f"only {len(rows):,} cards in the download")
     db.executemany("INSERT OR REPLACE INTO cards VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", rows)
     db.executemany("INSERT INTO names VALUES (?,?)", sorted(names))
     db.executemany("INSERT INTO oracle_cards VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)", list(oracle.values()))
@@ -137,9 +143,21 @@ def build():
     print(f"  {len(rows):,} printings, {len({n for _, n in names}):,} unique cards -> {DB_PATH}")
 
 
-if __name__ == "__main__":
+def main():
     t = time.time()
     download()
     build()
     os.remove(RAW_PATH)  # the big raw file isn't needed once cards.db exists
     print(f"Done in {time.time() - t:.0f}s")
+
+
+if __name__ == "__main__":
+    if "--open-app" not in sys.argv:
+        main()
+    else:  # started by the app's "Update now"
+        try:
+            main()
+        except Exception as e:  # noqa: BLE001
+            print(f"\nThe update didn't work, so the app keeps the card list it had.\n{e}")
+            input("Press Enter to open the app again.")
+        subprocess.call([sys.executable, os.path.join(HERE, "scanner.py")])

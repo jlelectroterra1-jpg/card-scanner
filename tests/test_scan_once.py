@@ -82,7 +82,7 @@ class ScanOnceTests(unittest.TestCase):
         for name in ("Sol Ring", "Counterspell", "Lightning Bolt", "Llanowar Elves", "Swords to Plowshares",
                      "Cultivate"):
             cid = next(r[0] for r in db.db.execute(
-                "SELECT id FROM cards WHERE name = ? AND lang = 'en' ORDER BY released_at DESC", (name,))
+                "SELECT id FROM cards WHERE name = ? AND lang = 'en' AND released_at < '2026-10-01' ORDER BY released_at DESC", (name,))
                 if os.path.exists(os.path.join(IMG, r[0] + ".jpg")))
             self.cards[name] = cv2.imread(os.path.join(IMG, cid + ".jpg"))
         self.s = self.new_scanner()

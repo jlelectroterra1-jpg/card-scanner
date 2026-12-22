@@ -489,7 +489,7 @@ class ScannerAddToCollectionTests(unittest.TestCase):
             json.dump({"camera": 2, "zone": ZONE}, f)
         from carddb import CardDB
         cdb = CardDB()
-        ids = [r[0] for r in cdb.db.execute("SELECT id FROM cards WHERE lang = 'en' AND usd IS NOT NULL LIMIT 3")]
+        ids = [r[0] for r in cdb.db.execute("SELECT MIN(id) FROM cards WHERE lang = 'en' AND usd IS NOT NULL GROUP BY name LIMIT 3")]
         with open(scanner.SESSION_PATH, "w") as f:
             json.dump([dict(id=ids[0], finish="nonfoil"), dict(id=ids[0], finish="nonfoil"),
                        dict(id=ids[1], finish="nonfoil"), dict(id=ids[2], finish="nonfoil")], f)

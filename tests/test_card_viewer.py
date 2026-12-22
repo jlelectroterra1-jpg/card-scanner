@@ -274,7 +274,7 @@ class HoverTests(unittest.TestCase):
         import types
         import scanner
         screen = types.SimpleNamespace(zooms=[(21, 97, 118, 233, "some-card")])
-        s = types.SimpleNamespace(tab="decks", decks_screen=screen, collection_screen=None, analyse_screen=None,
+        s = types.SimpleNamespace(tab="decks", decks_screen=screen, collection_screen=None, analyse_screen=None, brackets_screen=None,
                                   dialog=None, mouse=(60, 150 + scanner.NAV_H), _pop=dict(card=None),
                                   db=types.SimpleNamespace(by_id=lambda i: dict(id=i, name="Some Card")))
         blank = np.zeros((650, 1400, 3), np.uint8)

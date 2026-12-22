@@ -10,6 +10,7 @@ import csv
 import json
 import os
 import queue
+import subprocess
 import sys
 import threading
 import time
@@ -19,7 +20,7 @@ from datetime import datetime
 import cv2
 import numpy as np
 
-from carddb import CardDB
+from carddb import DB_PATH, CardDB
 from currency import display_currency, money as format_money, parse_rate
 from deckscan import CommanderPickTarget, DeckScanTarget, SessionTarget
 from panel import BG, Panel, Zoom, fit_picture, px
@@ -42,8 +43,10 @@ POP_W, POP_H = 394, 550  # the readable card picture beside the mouse
 POP_DELAY = 0.25         # seconds the mouse rests first, so moving across a list doesn't flash cards
 WIN = "Card Scanner"
 NAV_H = 40  # tab bar across the top: Scanner | Collection | Decks | Analyse
-TABS = [("scanner", "Scanner"), ("collection", "Collection"), ("decks", "Decks"), ("analyse", "Analyse")]
-F_KEYS = {0x700000: "scanner", 0x710000: "collection", 0x720000: "decks", 0x730000: "analyse"}  # F1-F4
+TABS = [("scanner", "Scanner"), ("collection", "Collection"), ("decks", "Decks"), ("analyse", "Analyse"),
+        ("brackets", "Brackets")]
+F_KEYS = {0x700000: "scanner", 0x710000: "collection", 0x720000: "decks", 0x730000: "analyse",
+          0x740000: "brackets"}  # F1-F5
 UP_KEY, DOWN_KEY = 0x260000, 0x280000  # arrow keys from cv2.waitKeyEx on Windows
 MIN_ZONE_H = 200  # scan box smaller than this (camera pixels) = card too small to recognise
 
@@ -58,6 +61,7 @@ PRESENT_FRAC = 0.20   # this share of the zone must differ from the empty desk
 # cards stacked on top >= 0.455.
 NEW_CARD_DIST = 0.40  # fingerprint distance (1 - cosine) above which it's a different card
 NEW_CARD_THUMB = 1.9  # same, for the colour-thumbnail fallback when the picture model is missing
+LIST_OLD_DAYS, ASK_AGAIN_DAYS = 30, 7  # remind you to update the card list, and how long Later lasts
 EMPTY_FRAMES = 2      # frames of empty background needed to count the card as removed
 STILL_LEVEL = 4.0     # mean pixel change between frames below this = not moving
 STILL_FRAMES = 4      # ~0.13 s at 30 fps
@@ -185,6 +189,7 @@ class Scanner:
         self.panel = Panel(PANEL_W, self.body_h)
         self.panel_buttons = []
         self.tab = "scanner"
+        self.updating = False       # "Update now" was pressed: close, update the card list, open again
         self.dialog = None          # pop-up (ui.Dialog) shown over everything
         self._toast = None
         self.collection_screen = None
@@ -202,7 +207,7 @@ class Scanner:
             self.userdb = UserDB(USER_DB_PATH)
         except Exception as e:  # noqa: BLE001
             print(f"Couldn't open the collection database (data/user.db): {e}")
-        self.deck_store = self.decks_screen = self.analyse_screen = None
+        self.deck_store = self.decks_screen = self.analyse_screen = self.brackets_screen = None
         self._pending = None
         self._deck_stats = (None, None)
         if self.userdb is not None:
@@ -450,6 +455,28 @@ class Scanner:
                                 buttons=[("Discard", "discard", "danger"), ("Later", None, "normal"),
                                          ("Resume", "resume", "primary")], on_done=done))
 
+    def offer_update(self):
+        """On opening: say so when the card list is old, because new sets are missing from it."""
+        from ui import Dialog
+        days = (time.time() - os.path.getmtime(DB_PATH)) / 86400
+        asked = (time.time() - self.settings.get("update_asked", 0)) / 86400
+        if days < LIST_OLD_DAYS or asked < ASK_AGAIN_DAYS or self.dialog is not None:
+            return
+        months = round(days / 30)
+
+        def done(v, _t):
+            if v:
+                self.updating = True
+            else:
+                self.settings["update_asked"] = time.time()
+                save_json(SETTINGS_PATH, self.settings)
+        self.open_dialog(Dialog(
+            f"Your card list is {months} month{'s' if months > 1 else ''} old",
+            ["Cards from newer sets won't be found, and prices are out of date.",
+             "Update now closes the app, downloads the new list (about 60 MB) and opens the app again. "
+             "Your collection and decks stay as they are."],
+            buttons=[("Later", None, "normal"), ("Update now", True, "primary")], on_done=done))
+
     def start_deck_scan(self, deck_id, check=None):
         """check=True: rescan the whole deck and compare, instead of adding cards to it.
         None carries on with an unfinished scan of this deck, whichever kind it is."""
@@ -680,6 +707,12 @@ class Scanner:
                 self.analyse_screen.mode = "coach"
             else:
                 self.analyse_screen.refresh()
+        if tab == "brackets" and self.deck_store is not None:
+            if self.brackets_screen is None:
+                from brackets_view import BracketsScreen
+                self.brackets_screen = BracketsScreen(self, VIEW_W + PANEL_W, self.body_h)
+            else:
+                self.brackets_screen.refresh()
         self.tab = tab
 
     def draw_nav(self, width):
@@ -726,7 +759,7 @@ class Scanner:
         self.body_h = int(h / Zoom.k) - NAV_H
         self.panel.H, self.panel._key = self.body_h, None
         self._footer, self._pop = (None, None), dict(card=None)
-        for s in (self.collection_screen, self.decks_screen, self.analyse_screen):
+        for s in (self.collection_screen, self.decks_screen, self.analyse_screen, self.brackets_screen):
             if s is not None:
                 s.H = self.body_h
                 getattr(s, "thumbs", {}).clear()
@@ -753,7 +786,9 @@ class Scanner:
             body, self._screen_hits = self.decks_screen.render()
         elif self.tab == "analyse" and self.analyse_screen is not None:
             body, self._screen_hits = self.analyse_screen.render()
-        elif self.tab in ("decks", "analyse"):
+        elif self.tab == "brackets" and self.brackets_screen is not None:
+            body, self._screen_hits = self.brackets_screen.render()
+        elif self.tab in ("decks", "analyse", "brackets"):
             body = self.draw_placeholder(width, self.body_h, dict(TABS)[self.tab] + " unavailable (see the console)")
         else:
             body = self.draw(frame)
@@ -773,7 +808,7 @@ class Scanner:
     def draw_pop(self, canvas):
         """Rest the mouse on a card picture: the same printing shows beside it, big enough to read."""
         screen = {"collection": self.collection_screen, "decks": self.decks_screen,
-                  "analyse": self.analyse_screen}.get(self.tab)
+                  "analyse": self.analyse_screen, "brackets": self.brackets_screen}.get(self.tab)
         x, y = self.mouse[0], self.mouse[1] - NAV_H
         under = next((z for z in getattr(screen, "zooms", ()) if z[0] <= x <= z[2] and z[1] <= y <= z[3]), None)
         if under is None or self.dialog is not None:
@@ -1455,6 +1490,12 @@ class Scanner:
             elif event == cv2.EVENT_LBUTTONUP:
                 self.decks_screen.release()
             return
+        if self.tab == "brackets" and self.brackets_screen is not None:
+            if event == cv2.EVENT_LBUTTONDOWN:
+                self.brackets_screen.click(x, y, self._screen_hits)
+            elif event == cv2.EVENT_MOUSEWHEEL:
+                self.brackets_screen.wheel(wheel_delta(flags))
+            return
         if self.tab == "analyse" and self.analyse_screen is not None:
             if event == cv2.EVENT_LBUTTONDOWN:
                 self.analyse_screen.click(x, y, self._screen_hits)
@@ -1514,6 +1555,8 @@ class Scanner:
             if self.analyse_screen is not None:
                 self.analyse_screen.key(key)
             return True
+        if self.tab == "brackets" and self.brackets_screen is not None:
+            self.brackets_screen.key(key)
         if self.tab != "scanner":
             return True
         return self.on_scanner_key(key)
@@ -1694,7 +1737,7 @@ class Scanner:
                 self.handle_result(self.results.get())
             self.show(frame)
             key = cv2.waitKeyEx(1)
-            if key != -1 and not self.on_key(key):
+            if self.updating or (key != -1 and not self.on_key(key)):
                 break
             if cv2.getWindowProperty(WIN, cv2.WND_PROP_VISIBLE) < 1:
                 break
@@ -1784,4 +1827,9 @@ def put(img, text, org, color, scale):
 if __name__ == "__main__":
     ap = argparse.ArgumentParser(description="Webcam MTG card scanner")
     ap.add_argument("--camera", type=int, help="webcam number (0, 1, 2...)")
-    Scanner(ap.parse_args()).run()
+    app = Scanner(ap.parse_args())
+    app.offer_update()
+    app.run()
+    if app.updating:  # in its own window, because the list can't be replaced while this program has it open
+        subprocess.Popen([sys.executable, os.path.join(HERE, "update_db.py"), "--open-app"],
+                         creationflags=getattr(subprocess, "CREATE_NEW_CONSOLE", 0))

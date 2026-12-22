@@ -36,6 +36,7 @@ from userdb import UserDBError
 
 # ---------------------------------------------------------------- guidance (edit freely)
 
+BRACKET_GOALS = [("casual", "1-2 Casual"), ("improve", "3 Clash"), ("high", "4 High")]  # Commander brackets, on both screens
 GOALS = {"casual": "Casual", "improve": "Improve It", "high": "High Power"}
 # Typical ranges by deck goal - guidelines, not rules.
 GUIDELINES = {

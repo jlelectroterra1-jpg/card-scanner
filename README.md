@@ -6,7 +6,8 @@ your PC using Scryfall's free card data, so there are no accounts and no scan li
 ## Start
 Double-click **Start Scanner.bat**. The first run downloads the card list (about 80 MB, 30 s)
 and a small picture of every card artwork for picture recognition (about 500 MB, 15-30 min, once).
-Double-click **Update Prices.bat** now and then for fresh prices and new sets.
+When the card list is over a month old the app offers to update it as it opens (**Later** asks again in a week).
+You can also close the app and double-click **Update Prices.bat** any time for fresh prices and new sets.
 
 ## Scanning
 1. Point the webcam down at your desk. Good, even light helps a lot; avoid glare on the card.
@@ -51,7 +52,7 @@ sees). Relearn after moving the camera, changing playmat or big lighting changes
 **K** clears it. Drawing a new scan box learns a new background for it automatically.
 
 ## Tabs: Scanner | Collection | Decks | Analyse
-Click the tabs at the top (or F1-F4). Auto-scan only runs on the Scanner tab.
+Click the tabs at the top (or F1-F5). Auto-scan only runs on the Scanner tab.
 
 **Scanned cards -> collection.** The side panel shows **To: <collection>** (click it to pick
 another, once you have more than one) and **Add N to Collection** (or press **A**). All
@@ -132,11 +133,17 @@ Press **Sign in** the first time. Your deck list and free cards are sent to Clau
 **Other players' stats** (you are asked once; the button turns it on or off) sends the commander and
 card names to Recommander (recommander.cards) and Commander Spellbook (commanderspellbook.com) each
 time you press Get swaps. Claude uses the answers as hints, and picks **Worth buying** from them.
+Recommander's score (shown out of 10) appears next to the cards it suggests; it doesn't score cards already in the deck.
 
-**Add an EDHREC page** opens the commander's page in your browser. You scroll to the bottom, press Ctrl+A and
-Ctrl+C, and paste it into the app, which keeps only the card names, % of decks and synergy scores for that deck
-(`edhrec_paste.py`). They show next to the cards and go to Claude as hints. An average deck list can be added the
-same way. The app itself never contacts EDHREC.
+**What should the swaps do?** Choose stronger but in the same bracket, or push it up to a higher one; each choice keeps its own
+list of swaps. The app works out the deck's bracket now and with all the swaps (brackets.py), tells
+Claude the rules and which Game Changers you have free, and throws out any swap that would push the deck past your choice.
+Nothing on a card shows whether a deck is a 1 or a 2, so it says "1-2".
+
+**Add an EDHREC page** opens the commander's page in your browser. Press Ctrl+A and Ctrl+C there and come back: the
+app notices the copy (it only looks while its "Waiting for your copy" pop-up is open) and keeps the card names, % of
+decks and lift for that deck (`edhrec_paste.py`). They show next to the cards and go to Claude as hints.
+The app itself never contacts EDHREC.
 
 **Analyse tab -> Details (Commander deck analyser).** The built-in analyser, no AI. Pick a deck,
 then choose:
@@ -315,7 +322,7 @@ lists them, with **Add it** for a real extra copy.
 | B | learn / relearn the background (box must be empty) |
 | K | clear the learned background |
 | A | add the scanned cards to the collection |
-| F1-F4 | Scanner / Collection / Decks / Analyse tab |
+| F1-F5 | Scanner / Collection / Decks / Analyse / Brackets tab |
 | P | Start / Stop automatic scanning (always OFF when the app opens) |
 | SPACE | scan one card now (also while scanning is stopped) |
 | O | Choose the printing of the last card (most visually similar first) |
@@ -379,7 +386,19 @@ analysis),
 (picture recognition of small, blurry cards) and
 `python tests/test_scanner_smoke.py` (auto-scan loop).
 
-## Phone version (web/)
+## Your decks on your phone (phone/, webapp.py)
+Double-click **Start Web App.bat**. Your decks open in the browser; **Open on my phone** shows a code to scan with the
+phone (same Wi-Fi, PC on, window left open). It shows each deck's cards, bracket estimate, mana curve, card types, colours
+and tokens. It opens the databases read-only, so it can't change anything, and answers only this PC and the home network.
+There is no password: anyone on the same Wi-Fi can look, so use it at home.
+
+- Decks are grouped by bracket, here and on the PC app's Decks tab. The **Brackets** page has the rules of 14 December 2026 (typed
+  into brackets.py) and every Game Changer (from Scryfall, refreshed by Update Prices). Two-card combos come from Commander
+  Spellbook, only when **Other players' stats** is on, and are remembered in data/deck_combos.json.
+- Tokens come from Scryfall once per card and are remembered in data/tokens.json.
+- If the phone can't connect: Windows must allow Python through the firewall for the kind of network the Wi-Fi is set to.
+
+## Phone scanner (web/)
 The `web/` folder is the same scanner as a web page for iPhone/Android: the camera,
 card finding (OpenCV.js) and name reading (the PP-OCRv5 English model via onnxruntime-web)
 all run on the phone; card data and prices come straight from Scryfall.

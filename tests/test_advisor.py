@@ -65,11 +65,18 @@ class EdhrecPasteTests(unittest.TestCase):
         self.assertTrue(edhrec_paste.mentions(page, ["Boss, the Big"]))
         self.assertFalse(edhrec_paste.mentions(page, ["Someone Else"]))
 
+    def test_reads_the_lift_page_as_text_or_with_links(self):
+        for name in ("{}\n$6.99\n$4.19", "* [{}](https://x/cards/y)\n[$6.99](https://x/z?p=20%25)", "{}$6.99$4.19"):
+            page = "".join(name.format(f"Card {c}") + f"\n1{i}\n%\nInclusion\n1.38K\nDecks\n{i}.5\nLift\n" for i, c in enumerate("ABCDEFGHIJ"))
+            got = edhrec_paste.read(page, self.NAMES)
+            self.assertEqual((len(got["cards"]), got["score"], got["cards"]["Card C"]), (10, "lift", [12, 2.5]))
+        self.assertEqual(edhrec_paste.label(got, "Card C"), "in 12% of decks, lift 2.5")
+
     def test_reads_an_average_deck_and_refuses_anything_else(self):
         names = [f"Thing {i}" for i in range(40)]
         self.assertEqual(edhrec_paste.read("\n".join(f"1 {n}" for n in names), names)["average"], names)
         for text in ("", "hello", "Thing 1\n50%\n+3%"):
-            self.assertEqual(edhrec_paste.read(text, names), dict(cards={}, average=[]))
+            self.assertEqual(edhrec_paste.read(text, names), dict(cards={}, score="synergy", average=[]))
 
 
 class ClaudeTests(unittest.TestCase):
@@ -130,7 +137,9 @@ class BriefTests(unittest.TestCase):
         db, st, deck = self.make()
         stats = dict(sources=["Recommander"], scores={"Opt": 0.4, "Murmuring Mystic": 0.9, "Lightning Bolt": 1.0}, combos=[])
         b = advisor.brief(db, st, deck, stats)
-        self.assertEqual(b["buy"], ["Murmuring Mystic"])  # not owned and in colour
+        self.assertEqual(b["buy"][0], "Murmuring Mystic")  # not owned and in colour
+        self.assertIn("Rhystic Study", b["buy"])  # and Game Changers, to reach a higher bracket
+        self.assertNotIn("Smothering Tithe", b["buy"])
         self.assertIn("fit 0.40", advisor.as_text(b))
         read = [dict(name=n, does="d", rating="weak", **{"with": []}) for n in ("Ponder", "Counterspell")]
         first = json.dumps(dict(plan="P.", cards=read, swaps=[swap("Ponder", "Opt")],
@@ -144,6 +153,28 @@ class BriefTests(unittest.TestCase):
             self.assertEqual((len(res["swaps"]), len(res["dropped"])), (left, 1 - left))
             self.assertEqual([x["add"] for x in res["buy"]], ["Murmuring Mystic"])
             self.assertEqual([(c["name"], c["rating"]) for c in res["cards"]], [("Ponder", "weak"), ("Counterspell", "good")])
+
+    def test_no_swap_goes_past_the_bracket_you_want(self):
+        db, st, deck = self.make()
+        for n in ("Cyclonic Rift", "Mana Vault", "Isochron Scepter"):
+            analyser.ownership_map(db, deck)[n] = dict(owned=1, free=1, used_in=[], collection="Main")
+        combo = dict(cards=["Ponder", "Isochron Scepter"], name="Ponder + Isochron Scepter", status="one_away",
+                     missing=["Isochron Scepter"], produces=["x"], also_needs=0)
+        b = advisor.brief(db, st, deck, dict(sources=[], scores={}, combos=[combo]))
+        self.assertEqual(advisor.bracket_with(b)[0], 2)
+        two = lambda adds, limit: [s["add"] for s in advisor.check(b, dict(swaps=[  # noqa: E731
+            swap(c, a) for c, a in zip(("Counterspell", "Island"), adds)]), limit)[0]]
+        self.assertEqual(two(["Cyclonic Rift", "Mana Vault"], 2), [])
+        self.assertEqual(two(["Cyclonic Rift", "Mana Vault"], 3), ["Cyclonic Rift"])  # fast mana and two-card combos are bracket 4
+        self.assertEqual(two(["Cyclonic Rift", "Isochron Scepter"], 3), ["Cyclonic Rift"])
+        self.assertEqual(two(["Cyclonic Rift", "Mana Vault"], 4), ["Cyclonic Rift", "Mana Vault"])
+        up, stay = advisor.bracket_note(b, 3), advisor.bracket_note(b, 2)
+        self.assertIn("owner has free: Cyclonic Rift, Mana Vault", up)
+        self.assertNotIn("Move it up", stay)
+        self.assertIn("as strong as that bracket allows", stay)
+        self.assertEqual([advisor.target_for(g, n) for g, n in (("casual", 2), ("high", 2), ("improve", 4), ("high", 5))], [2, 4, 4, 5])
+        self.assertIn("Cyclonic Rift | {1}{U} | Instant", advisor.as_text(b))
+        self.assertIn("GAME CHANGER", advisor.as_text(b))
 
     def test_an_unreadable_answer_is_an_error_not_a_crash(self):
         db, st, deck = self.make()
@@ -177,6 +208,12 @@ class BriefTests(unittest.TestCase):
                 time.sleep(0.05)
                 sc.render()
         self.assertEqual([s["add"] for s in co.swaps()], ["Opt"])  # the off-colour one never shows
+        db.save_analysis_profile(deck, goal="high")  # another bracket has its own list; the first one is kept
+        co.load()
+        self.assertEqual((co.target(), co.swaps()), (4, []))
+        db.save_analysis_profile(deck, goal="improve")
+        co.load()
+        self.assertEqual([s["add"] for s in co.swaps()], ["Opt"])
         for view in ("cards", "buy", "swaps"):
             co.click("c_view", view)
             sc.render()
@@ -184,10 +221,22 @@ class BriefTests(unittest.TestCase):
                 "Pongify", "Murmuring Mystic", "Archmage Emeritus")
         app.clipboard_text = lambda: "Talrand, Sky Summoner\n" + "".join(f"{n}\n50% of 9 decks\n+{i}% synergy\n" for i, n in enumerate(page))
         co.click("c_edhrec", None)
-        app.dialog.finish("paste")
-        self.assertIsNone(co.state.get("edhrec"))  # not before you've seen what was read
-        self.assertFalse([m for m in app.dialog.message if "Careful" in m])
-        app.dialog.finish(True)
+        count = [1]
+        with mock.patch("coach_view.webbrowser.open") as opened, mock.patch("coach_view.clipboard_count", lambda: count[0]):
+            app.dialog.finish("open")
+            opened.assert_called_once()
+            co.poll()
+            self.assertIsNone(co.state.get("edhrec"))  # what was copied before is left alone
+            text, app.clipboard_text = app.clipboard_text, lambda: "something else"
+            for app.clipboard_text in (app.clipboard_text, text):
+                count[0] += 1
+                co.poll()
+                self.assertIsNone(co.state.get("edhrec"))
+                time.sleep(0.35)
+                co.poll()
+        self.assertEqual(app.dialog.title, "Got it")
+        co.poll()
+        self.assertIsNone(co._waiting)
         self.assertEqual(co.state["edhrec"]["cards"]["Murmuring Mystic"], [50, 9])
         facts = advisor.brief(db, st, deck, None, co.state["edhrec"])
         self.assertEqual(facts["buy"][:2], ["Archmage Emeritus", "Murmuring Mystic"])  # best synergy first, only what isn't owned
@@ -195,6 +244,12 @@ class BriefTests(unittest.TestCase):
         for view in ("cards", "swaps"):
             co.click("c_view", view)
             sc.render()
+        with mock.patch.object(advisor, "saved_scores", return_value={"Opt": 0.724}):
+            co.load()
+            self.assertEqual(co.recommander("Opt"), "")  # stats are off
+            db.meta_set("player_stats", "yes")
+            co.load()
+        self.assertEqual((co._score("Opt"), co.recommander("Ponder")), ("  (synergy +0%, Recommander 7.2/10)", ""))
         co.click("c_wrong", "Ponder")
         app.dialog.text = "sets up my draws"
         app.dialog.finish(True)

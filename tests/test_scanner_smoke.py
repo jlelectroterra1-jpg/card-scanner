@@ -27,10 +27,11 @@ scanner.Scanner.open_camera = lambda self, i: setattr(self, "cam_index", i)
 scanner.os.startfile = lambda p: None
 s = scanner.Scanner(type("A", (), {"camera": None})())
 rng = np.random.default_rng(3)
+# (printings before a fixed date: a newer one may not be in the picture index yet)
 names = ["Lightning Bolt", "Counterspell", "Llanowar Elves"]
 frames, bg = [], None
 for n in names:
-    card = s.db.by_id([r[0] for r in s.db.db.execute("select id from cards where name=? and lang='en' and image_normal is not null order by released_at desc limit 1", (n,))][0])
+    card = s.db.by_id([r[0] for r in s.db.db.execute("select id from cards where name=? and lang='en' and image_normal is not null and released_at < '2026-10-01' order by released_at desc limit 1", (n,))][0])
     bg, photo = fake_photo(get_img(card), rng)
     frames += [bg] * 15 + [photo] * 40      # empty desk, then card sits still
 frames += [bg] * 10

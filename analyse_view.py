@@ -264,9 +264,8 @@ class AnalyseScreen:
         p.text((x0, y), "SUGGEST CARDS FROM", font="label", fill=MUTED)
         self._seg(p, x0, y + 16, LEFT_W, [("collection", "My Collection"), ("all", "All Cards")], prof["mode"], "mode")
         y += 56
-        p.text((x0, y), "DECK GOAL", font="label", fill=MUTED)
-        self._seg(p, x0, y + 16, LEFT_W, [("casual", "Casual"), ("improve", "Improve It"), ("high", "High Power")],
-                  prof["goal"], "goal")
+        p.text((x0, y), "WHICH BRACKET DO YOU WANT?", font="label", fill=MUTED)
+        self._seg(p, x0, y + 16, LEFT_W, analyser.BRACKET_GOALS, prof["goal"], "goal")
         y += 56
         p.text((x0, y), "STRATEGY" + ("  (your choice)" if prof["tags"] else "  (detected)"), font="label", fill=MUTED)
         tags = prof["tags"] or ((self.result or {}).get("detected") or {}).get("primary", []) + \
@@ -951,6 +950,7 @@ class AnalyseScreen:
                 self.check_stale()
             elif kind == "goal":
                 udb.save_analysis_profile(self.deck_id, goal=v)
+                self.coach.load()
                 self.check_stale()
             elif kind == "budget":
                 if v == "custom":

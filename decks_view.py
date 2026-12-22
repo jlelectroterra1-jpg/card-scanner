@@ -8,6 +8,7 @@ from datetime import datetime, timezone
 import cv2
 import requests
 
+import brackets
 import deckrules
 import manabox_link
 from collection import CONDITION_LABELS, finish_label
@@ -143,6 +144,7 @@ class DecksScreen:
         self.scroll = self.list_scroll = 0
         self.open_dd = None
         self.decks, self.rows, self.info = [], [], None
+        self.brackets, self._checking = {}, False  # deck id -> brackets.of_decks; looking up combos in the background
         self.protected = set()  # cards the analyser must never suggest cutting (this deck)
         self.version = 0
         self._key = self._cache = None
@@ -157,6 +159,8 @@ class DecksScreen:
 
     def refresh(self):
         self.decks = self.store.deck_list()
+        self.brackets = brackets.of_decks(self.store.conn)
+        self.check_combos()
         if self.view == "deck" and self.deck_id is not None:
             if self.app.userdb.deck(self.deck_id) is None:
                 self.view, self.deck_id = "list", None
@@ -167,6 +171,31 @@ class DecksScreen:
                 if self.selected is not None and self.selected not in {r["id"] for r in self.rows}:
                     self.selected = None
         self.bump()
+
+    def check_combos(self):
+        """Look up the two-card combos of new or changed decks in the background (only if you said yes to player stats)."""
+        new = {d: b for d, b in self.brackets.items() if b["leaders"] and not b["checked"]}
+        if not new or self._checking or self.app.userdb.meta_get("player_stats") != "yes":
+            return
+        self._checking = True
+
+        def run():
+            try:
+                brackets.look_up(new, on_each=lambda: setattr(self, "_found", True))
+            finally:
+                self._checking, self._found = False, True
+        threading.Thread(target=run, daemon=True).start()
+
+    def bracket_lines(self):
+        """The front page: ('head', bracket, how many decks) and ('decks', [one or two decks])."""
+        out, groups = [], {}
+        for d in self.decks:
+            groups.setdefault(self.brackets.get(d["deck_id"], {}).get("number", 0), []).append(d)
+        for number in (2, 3, 4, 5, 0):
+            decks = groups.get(number, [])
+            out += [("head", number, len(decks))] if decks else []
+            out += [("decks", decks[i:i + 2]) for i in range(0, len(decks), 2)]
+        return out
 
     def open_deck(self, deck_id):
         self.view, self.deck_id, self.selected, self.scroll = "deck", deck_id, None, 0
@@ -215,6 +244,10 @@ class DecksScreen:
 
     def render(self):
         self.poll()
+        if self._found:
+            self._found = False
+            self.brackets = brackets.of_decks(self.store.conn)
+            self.bump()
         toast = self.app.toast_text()
         pending = self.app.pending_deck_scan()
         key = (self.version, self.view, self.deck_id, self.selected, self.scroll, self.list_scroll, self.open_dd,
@@ -273,15 +306,34 @@ class DecksScreen:
             p.text((self.W / 2, y + 170), "Click New Deck, choose the commander, then Scan Deck and feed the cards "
                                           "through the scanner.", font="body", fill=MUTED, anchor="mm")
             return
-        # two decks side by side, so the big pictures still leave six decks on screen
-        tile_h, cols, gap = 174, 2, 10
+        if any(b["leaders"] and not b["checked"] for b in self.brackets.values()):
+            p.text((LIST_X0 + 170, 30), "Checking for two-card combos..." if self._checking else
+                   "Two-card combos aren't checked yet. " + ("" if self.app.userdb.meta_get("player_stats") == "yes" else
+                                                             "Turn on Other players' stats in Analyse."),
+                   font="small", fill=YELLOW, anchor="lm")
+        # two decks side by side under their bracket's heading; scrolled a line at a time
+        tile_h, head_h, cols, gap = 174, 40, 2, 10
         tile_w = (self.W - 16 - LIST_X0 - gap) // cols
-        rows, vis = -(-len(self.decks) // cols), max(1, (self.H - y - 8) // tile_h)
-        self.list_scroll = max(0, min(self.list_scroll, rows - vis))  # counted in rows of decks
-        first = self.list_scroll * cols
-        shown = self.decks[first:first + vis * cols]
-        for i, d in enumerate(shown):
-            tx, ty = LIST_X0 + (i % cols) * (tile_w + gap), y + i // cols * tile_h
+        lines = self.bracket_lines()
+        heights = [head_h if line[0] == "head" else tile_h for line in lines]
+        last = len(lines) - 1  # the first line on screen when scrolled right down
+        while last > 0 and sum(heights[last - 1:]) <= self.H - y - 20:
+            last -= 1
+        self.list_scroll = max(0, min(self.list_scroll, last))
+        shown = []
+        for line, h in list(zip(lines, heights))[self.list_scroll:]:
+            if y > self.H - 40:  # the last row may be cut off, which shows there is more below
+                break
+            if line[0] == "head":
+                p.text((LIST_X0 + 4, y + 21), brackets.GROUPS[line[1]], font="title", fill=GOLD, anchor="lm")
+                w = p.f["title"].getlength(brackets.GROUPS[line[1]])
+                p.text((LIST_X0 + w + 18, y + 23), f"{line[2]} deck{'s' if line[2] != 1 else ''}", font="body", fill=MUTED, anchor="lm")
+            else:
+                shown += [(d, i, y) for i, d in enumerate(line[1])]
+            y += h
+        for d, i, ty in shown:
+            b = self.brackets.get(d["deck_id"]) or dict(number=0, changers=[])
+            tx = LIST_X0 + i * (tile_w + gap)
             box = (tx, ty, tx + tile_w, ty + tile_h - 8)
             p.d.rounded_rectangle(box, radius=12, fill=CARD_BG, outline=EDGE)
             card = self.images.small(d.get("commander_scryfall_id"), d.get("commander_image"))
@@ -306,11 +358,19 @@ class DecksScreen:
                 p.d.rounded_rectangle((x, ty + 112, x + 220, ty + 117), radius=3, fill=BUTTON)
                 if share:
                     p.d.rounded_rectangle((x, ty + 112, x + max(6, 220 * share), ty + 117), radius=3, fill=GREEN)
-            p.text((x, ty + 130), f"{d['format'].title()} - updated {when(d['updated_at'])}", font="small", fill=MUTED)
+            n = len(b["changers"])
+            combo = " + two-card combo" if any(w.startswith("Two-card") for w in b.get("why", ())) else ""
+            p.text((x, ty + 130), (f"{n} Game Changer{'s' if n != 1 else ''}{combo} - " if b["number"] else "")
+                   + f"updated {when(d['updated_at'])}", font="small", fill=MUTED)
+            if b["number"]:
+                self._bracket_badge(p, tx + tile_w - 16, ty + 118, b["number"])
             p.hit(box, ("open", d["deck_id"]))
-        if rows > vis:
-            p.text((LIST_X0, self.H - 14), f"{first + 1}-{first + len(shown)} of {len(self.decks)} decks (scroll for "
-                                           "more)", font="small", fill=MUTED, anchor="lm")
+
+    def _bracket_badge(self, p, right, y, number):
+        label = brackets.SHORT[number]
+        w = max(34, p.f["name"].getlength(label) + 18)
+        p.d.rounded_rectangle((right - w, y, right, y + 32), radius=9, fill=GOLD)
+        p.text((right - w / 2, y + 16), label, font="name", fill=(26, 20, 0), anchor="mm")
 
     def _deck_view(self, p, pending):
         info = self.info
@@ -446,6 +506,8 @@ class DecksScreen:
         foil = (r["finish"] or "nonfoil") != "nonfoil"
         p.text((tx + 118, y + 58), finish_label(r["finish"] or "nonfoil"), font="row", fill=YELLOW if foil else MUTED)
         p.text((tx, y + 82), OWN_SHORT[r["ownership"]], font="row", fill=OWN_COLOUR[r["ownership"]], width=right - tx)
+        if r["card_name"] in (self.brackets.get(self.deck_id) or {}).get("changers", ()):
+            p.text((tx, y + 106), "Game Changer", font="label", fill=GOLD, anchor="lm")
         if r["card_name"] in self.protected:
             p.text((tx, y + 124), "protected", font="label", fill=GREEN, anchor="lm")
         p.text((right, y + 122), self.money(r["price"]), font="price", anchor="rm",
@@ -474,6 +536,7 @@ class DecksScreen:
 
     _sb = None
     zooms = ()  # see ui.Painter.zooms
+    _found = False  # the background look-up has news
     _drag = None  # offset of the pointer inside the thumb while dragging it
 
     def max_scroll(self):
@@ -552,7 +615,20 @@ class DecksScreen:
             p.text((tx, y), label, font="small", fill=MUTED)
             p.text((x1 - 16, y), str(value), font="rowb", fill=colour if value else MUTED, anchor="ra")
             y += 19
-        y = max(y, y0 + 205) + 8
+        y = max(y, y0 + 205) + 4
+        b = self.brackets.get(self.deck_id)
+        if b and b["number"]:
+            top = y
+            self._bracket_badge(p, x1 - 16, y + 4, b["number"])
+            p.text((x0 + 16, y + 2), brackets.GROUPS[b["number"]], font="name", fill=GOLD)
+            y += 26
+            lines = [part for w in b["why"] for part in _wrap(p, w, "small", x1 - x0 - 90)]
+            for line in lines[:4]:
+                p.text((x0 + 16, y), line, font="small")
+                y += 17
+            p.text((x0 + 16, y), "Click for the full reason and rules" + ("" if b["checked"] else " (combos not checked yet)"), font="small", fill=MUTED)
+            y += 24
+            p.hit((x0 + 8, top, x1 - 8, y - 4), "bracket")
         warns = info["warnings"]
         p.text((x0 + 16, y), f"WARNINGS ({len(warns)})" if warns else "NO WARNINGS", font="label",
                fill=RED if warns else GREEN)
@@ -797,6 +873,8 @@ class DecksScreen:
             return self.take_apart()
         if action == "print":
             return self.print_deck()
+        if action == "bracket":
+            return self.explain_bracket()
         r = next((x for x in self.rows if x["id"] == self.selected), None)
         if r is None:
             return
@@ -829,6 +907,14 @@ class DecksScreen:
         elif action == "remove":
             return self.confirm_remove(r)
         self.refresh()
+
+    def explain_bracket(self):
+        b = self.brackets[self.deck_id]
+        lines = [f"- {w}" for w in b["why"]] + ["" if b["checked"] else "- Two-card combos weren't checked, so it could be higher."]
+        lines += [f"{brackets.GROUPS[b['number']]} means:"] + [f"- {r}" for r in brackets.RULES[b["number"]]]
+        self.app.open_dialog(Dialog(f"Why bracket {brackets.SHORT[b['number']]}?", [x for x in lines if x],
+                                    buttons=[("All rules and Game Changers", "rules", "normal"), ("OK", None, "primary")],
+                                    on_done=lambda v, _t: v and self.app.switch_tab("brackets")))
 
     def _after(self, result, message=None):
         if result is not FAILED and message:
