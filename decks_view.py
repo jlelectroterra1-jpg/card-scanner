@@ -12,7 +12,7 @@ import deckrules
 import manabox_link
 from collection import CONDITION_LABELS, finish_label
 from decks import OWNERSHIP_LABELS, DeckStore
-from ui import (SmoothDraw, EDGE, BG, BUTTON, BUTTON_HI, CARD_BG, GOLD, GREEN, MUTED, RED, ROW_ALT, ROW_SEL, TEXT, YELLOW, Dialog,
+from ui import (SmoothDraw, BG, BUTTON, BUTTON_HI, CARD_BG, EDGE, GOLD, GREEN, MUTED, RED, ROW_SEL, TEXT, YELLOW, Dialog,
                 Painter, open_folder)
 from userdb import FINISHES, UserDBError
 
@@ -28,9 +28,10 @@ OWN_SHORT = {"exact": "Owned - exact", "different_finish": "Owned - other finish
              "different_printing": "Owned - other printing", "deck_only": "Deck only",
              "available": "In Collection (link)", "in_use": "In another deck", "missing": "Not owned"}
 LIST_X0, LIST_X1, PANE_X0 = 16, 930, 946
-ROW_H, GROUP_H = 66, 26
-THUMB_W, THUMB_H = 44, 62  # list thumbnails (Magic card ratio 63:88)
-WHEEL_LINES = 4  # rows per mouse-wheel step in the deck card list
+ROW_H, GROUP_H, COLS = 153, 26, 2  # the deck's cards, two side by side; three lines + two headings fit
+PIC_W, PIC_H = 97, 136     # their pictures (Magic card ratio 63:88)
+THUMB_W, THUMB_H = 44, 62  # small pictures in Build Deck's list
+WHEEL_LINES = 2  # lines of cards per mouse-wheel step in the deck card list
 SB_W = 8         # deck list scrollbar width
 
 
@@ -194,6 +195,18 @@ class DecksScreen:
             if part:
                 out.append(("group", label, sum(r["quantity"] for r in part)))
                 out += [("card", r) for r in part]
+        return out
+
+    def grid_lines(self):
+        """display_rows as lines on screen: ('group', label, count) and ('cards', [one or two rows])."""
+        out = []
+        for line in self.display_rows():
+            if line[0] == "group":
+                out.append(line)
+            elif out and out[-1][0] == "cards" and len(out[-1][1]) < COLS:
+                out[-1][1].append(line[1])
+            else:
+                out.append(("cards", [line[1]]))
         return out
 
     # ---- drawing -----------------------------------------------------------------------
@@ -376,7 +389,7 @@ class DecksScreen:
         return lambda pp: pp.popup_list(x0, 48, width, items, "menu", None, max_rows=10)
 
     def _card_list(self, p, top):
-        lines = self.display_rows()
+        lines = self.grid_lines()
         heights = [GROUP_H if l[0] == "group" else ROW_H for l in lines]
         avail = self.H - top - 8
         # scroll is in lines; clamp so the last lines are reachable
@@ -404,35 +417,37 @@ class DecksScreen:
                 p.text((LIST_X0 + 4, y + 15), f"{line[1].upper()}  ({line[2]})", font="label", fill=YELLOW, anchor="lm")
                 y += h
                 continue
-            r = line[1]
-            cy = (h - 2) // 2  # vertical centre of the row
-            bg = ROW_SEL if r["id"] == self.selected else (ROW_ALT if i % 2 else BG)
-            p.d.rectangle((LIST_X0, y, LIST_X1 - 12, y + h - 2), fill=bg)
-            p.paste(self.images.small(r["scryfall_id"], r.get("image_small"), THUMB_W, THUMB_H), LIST_X0 + 4,
-                    y + (h - 2 - THUMB_H) // 2, THUMB_W, THUMB_H, radius=3)
-            p.text((LIST_X0 + 56, y + cy), f"{r['quantity']}", font="name", fill=MUTED, anchor="lm")
-            name = r["card_name"]
-            if r["role"] in ("commander", "partner") and lines[0][0] != "group":  # grouped lists have a heading for it
-                name += f"  ({r['role']})"
-            p.text((LIST_X0 + 78, y + cy), name, font="name", anchor="lm", width=278,
-                   fill=YELLOW if r["role"] in ("commander", "partner") else TEXT)
-            if r["card_name"] in problem:
-                p.text((LIST_X0 + 362, y + cy), "!", font="rowb", fill=RED, anchor="lm")
-            p.text((LIST_X0 + 380, y + cy), f"{(r.get('set_code') or '').upper()} #{num(r.get('collector_number'))}",
-                   font="small", fill=MUTED, anchor="lm", width=96)
-            p.text((LIST_X0 + 482, y + cy), finish_label(r["finish"] or "nonfoil"), font="small",
-                   fill=YELLOW if (r["finish"] or "nonfoil") != "nonfoil" else MUTED, anchor="lm")
-            p.text((LIST_X0 + 620, y + cy), self.money(r["price"]), font="row", anchor="rm",
-                   fill=GOLD if r["price"] >= HIGH_VALUE else MUTED)
-            p.text((LIST_X0 + 640, y + cy), OWN_SHORT[r["ownership"]], font="small", fill=OWN_COLOUR[r["ownership"]],
-                   anchor="lm", width=170)
-            if r["card_name"] in self.protected:
-                p.text((LIST_X1 - 22, y + cy), "protected", font="label", fill=GREEN, anchor="rm")
-            p.hit((LIST_X0, y, LIST_X1 - 12, y + h - 2), ("card", r["id"]))
+            w = (LIST_X1 - 14 - LIST_X0 - 8 * (COLS - 1)) // COLS
+            for k, r in enumerate(line[1]):
+                self._card_tile(p, r, LIST_X0 + k * (w + 8), y, w, problem)
             y += h
         self._sb["visible"] = sum(1 for i in range(self.scroll, len(lines))
                                   if top + sum(heights[self.scroll:i + 1]) <= self.H - 6)
         self._scrollbar(p)
+
+    def _card_tile(self, p, r, x, y, w, problem):
+        box = (x, y, x + w, y + ROW_H - 8)
+        chosen, leader = r["id"] == self.selected, r["role"] in ("commander", "partner")
+        p.d.rounded_rectangle(box, radius=10, fill=ROW_SEL if chosen else CARD_BG, outline=GREEN if chosen else EDGE)
+        p.paste(self.images.small(r["scryfall_id"], r.get("image_small"), PIC_W, PIC_H), x + 5, y + 5, PIC_W, PIC_H,
+                radius=6)
+        tx, right = x + PIC_W + 18, x + w - 12
+        name = r["card_name"] if r["quantity"] == 1 else f"{r['quantity']} x {r['card_name']}"
+        lines = _wrap(p, name, "name", right - tx - 14)
+        for j, line in enumerate(lines[:1] + ([" ".join(lines[1:])] if len(lines) > 1 else [])):
+            p.text((tx, y + 9 + j * 22), line, font="name", fill=YELLOW if leader else TEXT, width=right - tx - 14)
+        if r["card_name"] in problem:
+            p.text((right, y + 11), "!", font="name", fill=RED, anchor="ra")
+        p.text((tx, y + 58), f"{(r.get('set_code') or '').upper()} #{num(r.get('collector_number'))}", font="row",
+               fill=MUTED, width=110)
+        foil = (r["finish"] or "nonfoil") != "nonfoil"
+        p.text((tx + 118, y + 58), finish_label(r["finish"] or "nonfoil"), font="row", fill=YELLOW if foil else MUTED)
+        p.text((tx, y + 82), OWN_SHORT[r["ownership"]], font="row", fill=OWN_COLOUR[r["ownership"]], width=right - tx)
+        if r["card_name"] in self.protected:
+            p.text((tx, y + 124), "protected", font="label", fill=GREEN, anchor="lm")
+        p.text((right, y + 122), self.money(r["price"]), font="price", anchor="rm",
+               fill=GOLD if r["price"] >= HIGH_VALUE else TEXT)
+        p.hit(box, ("card", r["id"]))
 
     def _scrollbar(self, p):
         """Vertical scrollbar for the deck card list: shows where you are; click above /
@@ -458,7 +473,7 @@ class DecksScreen:
     _drag = None  # offset of the pointer inside the thumb while dragging it
 
     def max_scroll(self):
-        if self._sb is None or self._sb.get("total") != len(self.display_rows()):
+        if self._sb is None or self._sb.get("total") != len(self.grid_lines()):
             self.render()  # (geometry of the current list)
         return self._sb["maxs"] if self._sb else 0
 
@@ -724,7 +739,7 @@ class DecksScreen:
             elif key == 0x230000:    # End
                 self.scroll_to(self.max_scroll())
             else:                    # Up / Down arrows: a few rows, as before
-                self.scroll_by(-3 if key == 0x260000 else 3)
+                self.scroll_by(-1 if key == 0x260000 else 1)
         elif key in (0x210000, 0x260000):  # deck list (tiles): PgUp / Up
             self.wheel(1)
         elif key in (0x220000, 0x280000):

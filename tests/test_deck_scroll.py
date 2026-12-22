@@ -105,7 +105,7 @@ class DeckScrollTests(unittest.TestCase):
     def test_page_keys_home_end(self):
         self.sc.render()
         page = self.sc.page()
-        self.assertGreater(page, 5)
+        self.assertGreaterEqual(page, 2)
         self.sc.key(PGDN)
         self.assertEqual(self.sc.scroll, page)
         self.sc.key(PGUP)
