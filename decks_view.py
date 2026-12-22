@@ -12,7 +12,7 @@ import deckrules
 import manabox_link
 from collection import CONDITION_LABELS, finish_label
 from decks import OWNERSHIP_LABELS, DeckStore
-from ui import (SmoothDraw, BG, BUTTON, BUTTON_HI, CARD_BG, EDGE, GOLD, GREEN, MUTED, RED, ROW_SEL, TEXT, YELLOW, Dialog,
+from ui import (design_size, fit_picture, px, SmoothDraw, BG, BUTTON, BUTTON_HI, CARD_BG, EDGE, GOLD, GREEN, MUTED, RED, ROW_SEL, TEXT, YELLOW, Dialog,
                 Painter, open_folder)
 from userdb import FINISHES, UserDBError
 
@@ -84,6 +84,8 @@ class Images:
     def small(self, scryfall_id, url=None, w=None, h=None):
         if not scryfall_id:
             return None
+        if w:
+            w, h = px(w), px(h)
         key = (scryfall_id, w, h)
         if key in self.cache:
             return self.cache[key]
@@ -93,7 +95,7 @@ class Images:
             self.fetch(url, path)
             return None
         if w:
-            img = cv2.resize(img, (w, h), interpolation=cv2.INTER_AREA)
+            img = fit_picture(img, w, h)
         if len(self.cache) > 800:
             self.cache.clear()
         self.cache[key] = img
@@ -1102,7 +1104,7 @@ class CardPicker(Dialog):
     def draw(self, canvas_bgr):
         import numpy as np
         from PIL import Image
-        H, W = canvas_bgr.shape[:2]
+        H, W = design_size(canvas_bgr)
         p = Painter(W, H)
         p.img = Image.fromarray(cv2.cvtColor((canvas_bgr * 0.35).astype(np.uint8), cv2.COLOR_BGR2RGB))
         p.d = SmoothDraw(p.img)
@@ -1206,7 +1208,7 @@ class DeckImportPreview(Dialog):
     def draw(self, canvas_bgr):
         import numpy as np
         from PIL import Image
-        H, W = canvas_bgr.shape[:2]
+        H, W = design_size(canvas_bgr)
         p = Painter(W, H)
         p.img = Image.fromarray(cv2.cvtColor((canvas_bgr * 0.35).astype(np.uint8), cv2.COLOR_BGR2RGB))
         p.d = SmoothDraw(p.img)

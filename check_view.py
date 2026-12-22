@@ -5,7 +5,7 @@ import numpy as np
 from PIL import Image
 
 from decks_view import Images
-from ui import SmoothDraw, BUTTON_HI, CARD_BG, GREEN, MUTED, ROW_ALT, YELLOW, Dialog, Painter
+from ui import design_size, SmoothDraw, BUTTON_HI, CARD_BG, GREEN, MUTED, ROW_ALT, YELLOW, Dialog, Painter
 
 ROW_H, HEAD_H = 60, 32
 GROUPS = [("added", "IN YOUR DECK, NOT IN THE APP"), ("count", "DIFFERENT NUMBER OF COPIES"),
@@ -45,7 +45,7 @@ class CheckDeckDialog(Dialog):
         return out
 
     def draw(self, canvas_bgr):
-        H, W = canvas_bgr.shape[:2]
+        H, W = design_size(canvas_bgr)
         p = Painter(W, H)
         p.img = Image.fromarray(cv2.cvtColor((canvas_bgr * 0.35).astype(np.uint8), cv2.COLOR_BGR2RGB))
         p.d = SmoothDraw(p.img)

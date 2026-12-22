@@ -39,6 +39,9 @@ s.zone = [380, 100, 900, 620]
 shown = []
 scanner.cv2.imshow = lambda *a: shown.append(1)
 scanner.cv2.namedWindow = scanner.cv2.setMouseCallback = lambda *a, **k: None
+scanner.cv2.resizeWindow = lambda *a: None
+scanner.cv2.getWindowImageRect = lambda *a: (0, 0, 1920, 1017)
+scanner.maximise = lambda *a: None  # (would find the real app if it is open)
 scanner.cv2.getWindowProperty = lambda *a: 1
 scanner.cv2.destroyAllWindows = lambda: None
 import time

@@ -26,16 +26,51 @@ RARITY = {"common": (160, 164, 172), "uncommon": (170, 200, 222), "rare": (228, 
 HIGH_VALUE = 5.0
 
 
-def _font(names, size):
-    for n in names:
-        try:
-            return ImageFont.truetype(os.path.join(FONT_DIR, n), size)
-        except OSError:
-            continue
-    return ImageFont.load_default(size)
+class Zoom:
+    """How much bigger than the 1400 x 650 design the window is. Screens are laid out in design
+    pixels; Font, SmoothDraw and the paste helpers turn them into real ones, so text stays sharp."""
+    k = 1.0
 
 
-class SmoothDraw(ImageDraw.ImageDraw):
+def px(v):
+    """Design pixels -> real pixels."""
+    return int(round(v * Zoom.k))
+
+
+def design_size(img):
+    """(height, width) of a drawn picture in design pixels."""
+    return int(round(img.shape[0] / Zoom.k)), int(round(img.shape[1] / Zoom.k))
+
+
+def fit_picture(bgr, w, h):
+    return cv2.resize(bgr, (w, h), interpolation=cv2.INTER_AREA if bgr.shape[0] >= h else cv2.INTER_CUBIC)
+
+
+class _font:
+    """A font measured in design pixels and drawn at the window's real size."""
+
+    def __init__(self, names, size):
+        self.names, self.size, self.loaded = names, size, {}
+
+    def real(self):
+        size = round(self.size * Zoom.k, 2)
+        if size not in self.loaded:
+            self.loaded[size] = self._load(size)
+        return self.loaded[size]
+
+    def _load(self, size):
+        for n in self.names:
+            try:
+                return ImageFont.truetype(os.path.join(FONT_DIR, n), size)
+            except OSError:
+                continue
+        return ImageFont.load_default(size)
+
+    def getlength(self, text):
+        return self.real().getlength(text) / Zoom.k
+
+
+class RawDraw(ImageDraw.ImageDraw):
     """ImageDraw whose rounded corners and circles have smooth edges (Pillow's own are jagged)."""
     _masks = {}
 
@@ -69,6 +104,32 @@ class SmoothDraw(ImageDraw.ImageDraw):
         if fill is None or outline is not None or abs((x1 - x0) - (y1 - y0)) > 0.5 or self.im.mode != "RGB":
             return super().ellipse(xy, fill, outline, width)
         self.rounded_rectangle(xy, radius=(x1 - x0 + 1) // 2, fill=fill)
+
+
+class SmoothDraw:
+    """Draws on a real-size picture using design-pixel positions."""
+
+    def __init__(self, img):
+        self.raw = RawDraw(img)
+
+    @staticmethod
+    def _xy(xy):
+        return [tuple(v * Zoom.k for v in p) if isinstance(p, (tuple, list)) else p * Zoom.k for p in xy]
+
+    def text(self, xy, text, font, fill=None, anchor=None):
+        self.raw.text(tuple(self._xy(xy)), text, font=font.real(), fill=fill, anchor=anchor)
+
+    def rounded_rectangle(self, xy, radius=0, fill=None, outline=None, width=1):
+        self.raw.rounded_rectangle(self._xy(xy), px(radius), fill, outline, max(1, px(width)))
+
+    def ellipse(self, xy, fill=None):
+        self.raw.ellipse(self._xy(xy), fill=fill)
+
+    def polygon(self, xy, fill=None):
+        self.raw.polygon(self._xy(xy), fill=fill)
+
+    def line(self, xy, fill=None, width=1):
+        self.raw.line(self._xy(xy), fill=fill, width=max(1, px(width)))
 
 
 def _money(view, usd):
@@ -130,10 +191,11 @@ class Panel:
         if bgr is None:
             SmoothDraw(img).rounded_rectangle((x, y, x + w, y + h), radius=radius, fill=BUTTON)
             return
-        tile = Image.fromarray(cv2.cvtColor(cv2.resize(bgr, (w, h), interpolation=cv2.INTER_AREA), cv2.COLOR_BGR2RGB))
+        w, h = px(w), px(h)
+        tile = Image.fromarray(cv2.cvtColor(fit_picture(bgr, w, h), cv2.COLOR_BGR2RGB))
         mask = Image.new("L", (w, h), 0)
-        ImageDraw.Draw(mask).rounded_rectangle((0, 0, w - 1, h - 1), radius=radius, fill=255)
-        img.paste(tile, (x, y), mask)
+        ImageDraw.Draw(mask).rounded_rectangle((0, 0, w - 1, h - 1), radius=px(radius), fill=255)
+        img.paste(tile, (px(x), px(y)), mask)
 
     # ---- sections -----------------------------------------------------------
 
@@ -182,6 +244,14 @@ class Panel:
             d.text(((box[0] + box[2]) / 2, top + 20), "Start Scan  (P)", font=self.f["button"], fill=(10, 30, 16),
                    anchor="mm")
         buttons.append((*box, "scan_toggle"))
+        if v.get("show_destination"):  # (the header already says whether it's scanning)
+            skip = v.get("skip_owned")
+            b = (box[2] + 8, top, self.W - p, top + 40)
+            d.rounded_rectangle(b, radius=10, fill=(30, 70, 44) if skip else BUTTON, outline=GREEN if skip else EDGE)
+            d.text(((b[0] + b[2]) / 2, top + 20), f"Skip cards I have: {'ON' if skip else 'OFF'}", font=self.f["button"],
+                   fill=GREEN if skip else TEXT, anchor="mm")
+            buttons.append((*b, "skip_owned"))
+            return top + 50
         x = box[2] + 14
         d.ellipse((x, top + 9, x + 10, top + 19), fill=GREEN if on else RED)
         d.text((x + 16, top + 14), "Scanning: ON" if on else "Scanning: OFF", font=self.f["button"],
@@ -254,11 +324,31 @@ class Panel:
             x0 = bx + i * (bw + 6)
             self._button(d, (int(x0), by, int(x0 + bw), by + 22), label, action, buttons, danger=danger,
                          primary=primary)
-        return top + 262
+        return self._have(d, last, buttons, top + 256) if last.get("have") else top + 262
+
+    def _have(self, d, last, buttons, top):
+        """NEW / YOU HAVE IT / EXTRA COPY, straight under the last card."""
+        p = 16
+        kind, text = last["have"]
+        title, colour, fill = {"new": ("NEW", GREEN, (22, 62, 44)), "spare": ("YOU HAVE IT", YELLOW, (70, 56, 24)),
+                               "copy": ("EXTRA COPY", (130, 185, 255), (28, 48, 84))}[kind]
+        d.rounded_rectangle((p, top, self.W - p, top + 34), radius=10, fill=fill)
+        d.text((p + 12, top + 17), title, font=self.f["name"], fill=colour, anchor="lm")
+        x, right = p + 24 + self.f["name"].getlength(title), self.W - p - 12
+        if last.get("skipped"):
+            self._button(d, (right - 62, top + 5, right + 6, top + 29), "Add it", "unskip", buttons)
+            right -= 72
+        d.text((x, top + 17), self._fit(("Skipped: " if last.get("skipped") else "") + text, self.f["small"], right - x),
+               font=self.f["small"], fill=TEXT, anchor="lm")
+        return top + 44
 
     def _recent(self, img, d, v, top, bottom):
         p = 16
         d.text((p, top), "RECENT", font=self.f["label"], fill=MUTED)
+        if v.get("skipped") and v.get("show_destination"):
+            label = f"{v['skipped']} skipped - show"
+            w = self.f["label"].getlength(label) + 20
+            self._button(d, (int(self.W - p - w), top - 4, self.W - p, top + 16), label, "show_skipped", self._buttons)
         y = top + 20
         row_h = 30
         for r in v["recent"]:
@@ -268,7 +358,7 @@ class Panel:
             price = r["price"]
             ptxt = _money(v, price)
             pw = self.f["row"].getlength(ptxt)
-            name = r["name"] + (f" ({r['finish']})" if r["finish"] != "nonfoil" else "") + \
+            name = ("Skipped: " if r.get("skipped") else "") + r["name"] + (f" ({r['finish']})" if r["finish"] != "nonfoil" else "") + \
                 (" - printing?" if r.get("uncertain") else "")
             d.text((p + 30, y + 14), self._fit(name, self.f["row"], self.W - 2 * p - 30 - pw - 60), font=self.f["row"],
                    fill=TEXT, anchor="lm")
@@ -428,9 +518,9 @@ class Panel:
         """view: dict built by the scanner; key: anything that changes when view does."""
         if key == self._key and self._cache is not None:
             return self._cache
-        img = Image.new("RGB", (self.W, self.H), BG)
+        img = Image.new("RGB", (px(self.W), px(self.H)), BG)
         d = SmoothDraw(img)
-        buttons = []
+        buttons = self._buttons = []
         if view.get("deck_mode"):
             self._deck_header(d, view)
         else:

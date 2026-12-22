@@ -22,7 +22,8 @@ import numpy as np
 from carddb import CardDB
 from currency import display_currency, money as format_money, parse_rate
 from deckscan import CommanderPickTarget, DeckScanTarget, SessionTarget
-from panel import Panel
+from panel import BG, Panel, Zoom, fit_picture, px
+from ui import NAV_BG
 from printmatch import IMG_DIR
 from recognizer import Recognizer, looks_empty
 
@@ -180,7 +181,8 @@ class Scanner:
         self.last_frame = None
         self.new_list_pressed = 0.0
         self.thumb_cache = {}
-        self.panel = Panel(PANEL_W, VIEW_H + FOOTER_H)
+        self.body_h = VIEW_H + FOOTER_H  # below the tabs, in design pixels (more in a tall window)
+        self.panel = Panel(PANEL_W, self.body_h)
         self.panel_buttons = []
         self.tab = "scanner"
         self.dialog = None          # pop-up (ui.Dialog) shown over everything
@@ -191,6 +193,7 @@ class Scanner:
         self.mouse, self._cursor = (-1, -1), None
         self._pop = dict(card=None)  # the card picture under the mouse: since when, its viewer, sized image
         self._footer = (None, None)
+        self._window = None  # the window's real size, once it is open
         # Permanent collection/deck database (not used by the scanner screen yet). A
         # problem with it must never stop scanning, so failures are only reported.
         self.userdb = None
@@ -314,7 +317,53 @@ class Scanner:
         return next((c["name"] for c in self.userdb.collections() if c["id"] == cid), "Main Collection")
 
     def pending_entries(self):
-        return [e for e in self.normal_target.entries if not e.get("in_collection")]
+        return [e for e in self.normal_target.entries if not e.get("in_collection") and not e.get("skipped")]
+
+    # ---- "do I already have this?" -------------------------------------------------
+
+    def have_info(self, name):
+        """What the last scanned loose card is to you: 'new' (you own none), 'spare' (you own a
+        copy that's in no deck, so this is probably it) or 'copy' (every copy you own is in a
+        deck, or was already matched to a card on this list, so this one is extra)."""
+        h = self.userdb.holdings(name)
+        same = [e for e in self.entries if (self.db.by_id(e["id"]) or {}).get("name") == name]
+        matched = sum(1 for e in same if e.get("in_collection") or (e.get("have") or {}).get("kind") == "spare")
+        left = h["spare"] - matched
+        kind = "new" if not h["owned"] else "spare" if left > 0 else "copy"
+        parts = [f"{left} spare"] if left > 0 else []
+        parts += [f"{n} in {deck}" for deck, n in h["decks"]]
+        if h["spare"] and left <= 0:
+            parts.append(f"{h['spare']} already scanned")
+        if not h["owned"] and same:
+            parts = ["another one is on this list"]
+        return dict(kind=kind, text=", ".join(parts), ids=h["ids"])
+
+    @staticmethod
+    def have_text(e):
+        """(kind, words) for the label on a scanned card, or None (deck scans, older lists)."""
+        have = e.get("have")
+        if not have:
+            return None
+        text = have["text"] or "not in your Collection yet"
+        if have["kind"] == "spare" and e["id"] not in have["ids"] and not e.get("printing_uncertain"):
+            text += " (another version)"
+        return have["kind"], text
+
+    def skipped(self):
+        return [e for e in self.normal_target.entries if e.get("skipped")]
+
+    def unskip(self, e):
+        """It really is an extra copy: put it on the list after all."""
+        e.pop("skipped", None)
+        e["have"]["kind"] = "copy"
+        self.normal_target.save()
+        self.set_status(f"+ {ascii_text((self.db.by_id(e['id']) or {}).get('name', '?'))}", GREEN)
+
+    def toggle_skip(self):
+        on = not self.settings.get("skip_owned")
+        self.settings["skip_owned"] = on
+        save_json(SETTINGS_PATH, self.settings)
+        self.set_status("Cards you already have a spare copy of are skipped" if on else "Every card you scan is added", WHITE)
 
     def choose_destination(self):
         from ui import Dialog
@@ -344,6 +393,7 @@ class Scanner:
         if not pending:
             self.set_status("Nothing new to add - every scanned card is already in your collection", GREY)
             return
+        skipped = len(self.skipped())
         cid, name = self.destination_id(), self.destination_name()
         try:
             n = self.userdb.import_session(pending, self.db.by_id, cid, mark=True)
@@ -358,6 +408,8 @@ class Scanner:
         unsure = sum(1 for e in pending if e.get("printing_uncertain"))
         if unsure:
             msg += f" ({unsure} with printing unconfirmed - noted on the card)"
+        if skipped:
+            msg += f", {skipped} skipped (you have {'them' if skipped != 1 else 'it'})"
         self.set_status(msg, GREEN)
 
         def done(clear, _t):
@@ -612,26 +664,26 @@ class Scanner:
         if tab == "collection" and self.userdb is not None:
             if self.collection_screen is None:
                 from collection_view import CollectionScreen
-                self.collection_screen = CollectionScreen(self, VIEW_W + PANEL_W, VIEW_H + FOOTER_H)
+                self.collection_screen = CollectionScreen(self, VIEW_W + PANEL_W, self.body_h)
             else:
                 self.collection_screen.refresh()
         if tab == "decks" and self.deck_store is not None:
             if self.decks_screen is None:
                 from decks_view import DecksScreen
-                self.decks_screen = DecksScreen(self, VIEW_W + PANEL_W, VIEW_H + FOOTER_H, store=self.deck_store)
+                self.decks_screen = DecksScreen(self, VIEW_W + PANEL_W, self.body_h, store=self.deck_store)
             else:
                 self.decks_screen.refresh()
         if tab == "analyse" and self.deck_store is not None:
             if self.analyse_screen is None:
                 from analyse_view import AnalyseScreen
-                self.analyse_screen = AnalyseScreen(self, VIEW_W + PANEL_W, VIEW_H + FOOTER_H, store=self.deck_store)
+                self.analyse_screen = AnalyseScreen(self, VIEW_W + PANEL_W, self.body_h, store=self.deck_store)
                 self.analyse_screen.mode = "coach"
             else:
                 self.analyse_screen.refresh()
         self.tab = tab
 
     def draw_nav(self, width):
-        from ui import GOLD, MUTED as UI_MUTED, NAV_BG, Painter
+        from ui import GOLD, MUTED as UI_MUTED, Painter
         p = Painter(width, NAV_H, NAV_BG)
         x = 12
         for key, label in TABS:
@@ -665,18 +717,44 @@ class Scanner:
         p.text((width / 2, height / 2 + 18), "Coming in a later phase", font="body", fill=UI_MUTED, anchor="mm")
         return p.to_bgr()
 
+    def fit_window(self, w, h):
+        """Draw everything as big as the window allows; a tall window also shows more rows."""
+        if (w, h) == self._window or w < 300 or h < 200:  # (minimised: keep the last size)
+            return
+        self._window = (w, h)
+        Zoom.k = max(0.5, min(w / (VIEW_W + PANEL_W), h / (NAV_H + VIEW_H + FOOTER_H)))
+        self.body_h = int(h / Zoom.k) - NAV_H
+        self.panel.H, self.panel._key = self.body_h, None
+        self._footer, self._pop = (None, None), dict(card=None)
+        for s in (self.collection_screen, self.decks_screen, self.analyse_screen):
+            if s is not None:
+                s.H = self.body_h
+                getattr(s, "thumbs", {}).clear()
+                s.bump()
+
+    def show(self, frame):
+        """Draw the app at the window's real size and put it on screen."""
+        self.fit_window(*cv2.getWindowImageRect(WIN)[2:])
+        img = self.draw_window(frame)
+        if self._window:
+            w, h = self._window
+            full = np.full((h, w, 3), BG[::-1], np.uint8)
+            place(full, img, 0, 0)
+            img = full
+        cv2.imshow(WIN, img)
+
     def draw_window(self, frame):
         width = VIEW_W + PANEL_W
         if self.tab == "collection" and self.collection_screen is not None:
             body, self._screen_hits = self.collection_screen.render()
         elif self.tab == "collection":
-            body = self.draw_placeholder(width, VIEW_H + FOOTER_H, "Collection unavailable (see the console)")
+            body = self.draw_placeholder(width, self.body_h, "Collection unavailable (see the console)")
         elif self.tab == "decks" and self.decks_screen is not None:
             body, self._screen_hits = self.decks_screen.render()
         elif self.tab == "analyse" and self.analyse_screen is not None:
             body, self._screen_hits = self.analyse_screen.render()
         elif self.tab in ("decks", "analyse"):
-            body = self.draw_placeholder(width, VIEW_H + FOOTER_H, dict(TABS)[self.tab] + " unavailable (see the console)")
+            body = self.draw_placeholder(width, self.body_h, dict(TABS)[self.tab] + " unavailable (see the console)")
         else:
             body = self.draw(frame)
         canvas = np.vstack([self.draw_nav(width), body])
@@ -685,6 +763,7 @@ class Scanner:
         if self._cursor and cursor_moved(self._cursor):  # the mouse left the window (OpenCV doesn't say so)
             self.mouse, self._cursor = (-1, -1), None
         box = self.hovered()
+        set_pointer("hand" if box else "arrow")
         if box:
             from ui import highlight
             highlight(canvas, box)
@@ -714,8 +793,7 @@ class Scanner:
         if not pop["sharp"]:
             img, pop["sharp"] = pop["viewer"].current()
             if img is not None:
-                pop["img"] = cv2.resize(img, (POP_W, POP_H), interpolation=cv2.INTER_AREA if img.shape[0] > POP_H
-                                        else cv2.INTER_CUBIC)
+                pop["img"] = fit_picture(img, px(POP_W), px(POP_H))
         if pop["img"] is not None:
             from ui import pop_card
             pop_card(canvas, pop["img"], (under[0], under[1] + NAV_H, under[2], under[3] + NAV_H), top=NAV_H)
@@ -1055,6 +1133,10 @@ class Scanner:
         card = self.db.by_id(top["id"]) or dict(top)
         if self.target.kind == "deck":
             card = dict(card, oracle_text=self.oracle_text(card))
+        if self.target is self.normal_target and self.userdb is not None:
+            entry["have"] = self.have_info(card["name"])
+            if self.settings.get("skip_owned") and entry["have"]["kind"] == "spare":
+                entry["skipped"] = True
         result = self.target.add(self, entry, card)  # session / deck scan / commander pick
         if self.target.kind == "commander":
             self.ask_commander(result)
@@ -1065,7 +1147,9 @@ class Scanner:
             self.set_status(f"Duplicate ignored: {ascii_text(result['name'])} - already " +
                             ("scanned" if self.target.check else "in the deck"), YELLOW)
             return "duplicate"
-        if entry.get("printing_uncertain"):
+        if entry.get("skipped"):
+            self.set_status(f"Skipped {ascii_text(top['name'])} - you have it: {ascii_text(entry['have']['text'])}", YELLOW)
+        elif entry.get("printing_uncertain"):
             self.set_status(f"+ {ascii_text(top['name'])} - printing uncertain (Choose to pick it)", YELLOW)
         else:
             self.set_status(f"+ {ascii_text(top['name'])}", GREEN)
@@ -1115,12 +1199,13 @@ class Scanner:
     # ---- export ---------------------------------------------------------
 
     def export(self, open_folder=True):
-        if not self.entries:
+        entries = [e for e in self.entries if not e.get("skipped")]
+        if not entries:
             self.set_status("Nothing to export yet", RED)
             return
         os.makedirs(EXPORT_DIR, exist_ok=True)
         counts = {}
-        for e in self.entries:
+        for e in entries:
             counts[(e["id"], e["finish"])] = counts.get((e["id"], e["finish"]), 0) + 1
         stamp = datetime.now().strftime("%Y-%m-%d_%H%M")
         manabox = os.path.join(EXPORT_DIR, f"scan_{stamp}_manabox.csv")
@@ -1139,7 +1224,7 @@ class Scanner:
                 c = self.db.by_id(cid)
                 tag = {"foil": " *F*", "etched": " *E*"}.get(finish, "")
                 f.write(f"{qty} {c['name']} ({c['set_code'].upper()}) {c['collector_number']}{tag}\n")
-        self.set_status(f"Exported {len(self.entries)} cards to exports\\", GREEN)
+        self.set_status(f"Exported {len(entries)} cards to exports\\", GREEN)
         print(f"Exported:\n  {manabox}\n  {plain}")
         if open_folder and os.name == "nt":
             os.startfile(EXPORT_DIR)
@@ -1150,6 +1235,7 @@ class Scanner:
         self.status, self.status_color = text, color
 
     def thumb(self, card_id, w):
+        w = px(w)
         key = (card_id, w)
         if key not in self.thumb_cache:
             img = cv2.imread(os.path.join(IMG_DIR, card_id + ".jpg"))
@@ -1164,26 +1250,28 @@ class Scanner:
 
     def draw(self, frame):
         fh, fw = frame.shape[:2]
-        self.scale = min(VIEW_W / fw, VIEW_H / fh)
-        view = cv2.resize(frame, (int(fw * self.scale), int(fh * self.scale)))
-        canvas = np.full((VIEW_H + FOOTER_H, VIEW_W + PANEL_W, 3), 28, np.uint8)
-        canvas[:view.shape[0], :view.shape[1]] = view
+        self.scale = min(VIEW_W / fw, VIEW_H / fh)  # camera -> design pixels
+        real = self.scale * Zoom.k
+        view = cv2.resize(frame, (int(fw * real), int(fh * real)))
+        canvas = np.full((px(self.body_h), px(VIEW_W + PANEL_W), 3), NAV_BG[::-1], np.uint8)
+        canvas[:px(VIEW_H)] = 28
+        place(canvas, view, 0, 0)
 
         box = self.drag or self.zone
         if box:
-            x0, y0, x1, y1 = [int(v * self.scale) for v in box]
+            x0, y0, x1, y1 = [int(v * real) for v in box]
             color = YELLOW if self.busy else (GREEN if self.armed and self.auto_scan else GREY)
             cv2.rectangle(canvas, (x0, y0), (x1, y1), color, 2)
             if self.background is None and not self.drag:
-                put(canvas, "Clear the box, then press B", (x0 + 6, y0 + 22), YELLOW, 0.55)
+                put(canvas, "Clear the box, then press B", (x0 + px(6), y0 + px(22)), YELLOW, 0.55)
             elif not self.auto_scan and not self.drag:
-                put(canvas, "SCANNER OFF - P to start", (x0 + 6, y0 + 22), GREY, 0.55)
+                put(canvas, "SCANNER OFF - P to start", (x0 + px(6), y0 + px(22)), GREY, 0.55)
             elif self.locked and not self.busy and not self.drag:
-                put(canvas, "Scanned - waiting for next card", (x0 + 6, y0 + 22), GREY, 0.5)
+                put(canvas, "Scanned - waiting for next card", (x0 + px(6), y0 + px(22)), GREY, 0.5)
         else:
             put(canvas, "Drag a box where your cards will land", (20, 40), YELLOW, 0.8)
 
-        canvas[VIEW_H:, :VIEW_W] = self.draw_footer()
+        place(canvas, self.draw_footer(), 0, px(VIEW_H))
         self.draw_panel(canvas)
         return canvas
 
@@ -1191,7 +1279,7 @@ class Scanner:
         """The status line and the keyboard keys under the camera picture (redrawn when the status changes)."""
         key = (self.status, self.status_color)
         if self._footer[0] != key:
-            from ui import BUTTON, MUTED as UI_MUTED, NAV_BG, Painter
+            from ui import BUTTON, MUTED as UI_MUTED, Painter
             p = Painter(VIEW_W, FOOTER_H, NAV_BG)
             p.d.ellipse((14, 16, 24, 26), fill=tuple(self.status_color[::-1]))
             p.text((34, 21), self.status, font="name", anchor="lm", width=VIEW_W - 50)
@@ -1211,7 +1299,7 @@ class Scanner:
     def draw_panel(self, canvas):
         view, key = self.panel_view()
         img, self.panel_buttons = self.panel.render(view, key)
-        canvas[:, VIEW_W:VIEW_W + PANEL_W] = img
+        place(canvas, img, px(VIEW_W), 0)
 
     def panel_view(self):
         """Everything the side panel shows, plus a key that changes when it does."""
@@ -1220,7 +1308,8 @@ class Scanner:
             return c, price_of(c, e["finish"])
 
         total = 0.0
-        for e in self.entries:
+        listed = [e for e in self.entries if not e.get("skipped")]
+        for e in listed:
             total += card_info(e)[1]
         # Scanning speed over the last 5 minutes.
         rate = 0.0
@@ -1239,12 +1328,13 @@ class Scanner:
                         price=price, printing=e["alt_idx"] + 1, printings=len(e["alts"]), how=e.get("how"),
                         image=self.thumb(e["id"], 296), uncertain=bool(e.get("printing_uncertain")),
                         card_conf=e.get("card_conf"), printing_conf=e.get("printing_conf"),
-                        chosen=bool(e.get("printing_chosen")))
+                        chosen=bool(e.get("printing_chosen")), have=self.have_text(e), skipped=bool(e.get("skipped")))
         recent = []
         for e in reversed(self.entries[-12:-1]):
             c, price = card_info(e)
             recent.append(dict(name=c.get("name", "?"), set_code=c.get("set_code", ""), finish=e["finish"],
-                               price=price, image=self.thumb(e["id"], 40), uncertain=bool(e.get("printing_uncertain"))))
+                               price=price, image=self.thumb(e["id"], 40), uncertain=bool(e.get("printing_uncertain")),
+                               skipped=bool(e.get("skipped"))))
         review = None
         if self.review is not None:
             choices = []
@@ -1256,20 +1346,21 @@ class Scanner:
         bg = dict(state=self.bg_state, saved_at=(meta.get("saved_at") or "").replace("T", " ")[:16],
                   camera=self.cam_index, zone_text="x".join(str(v) for v in (
                       (meta["zone"][2] - meta["zone"][0], meta["zone"][3] - meta["zone"][1]) if meta.get("zone") else ())))
-        view = dict(count=len(self.entries), total=total, rate=rate, lock=self.settings.get("locked_set"),
+        view = dict(count=len(listed), total=total, rate=rate, lock=self.settings.get("locked_set"),
                     foil_default=self.settings.get("default_finish") == "foil", camera=self.cam_index,
                     last=last, recent=recent, review=review, typing=self.typing, bg=bg, bg_menu=self.bg_menu,
                     money=self.money, deck_mode=self.deck_mode_view(),
                     show_destination=self.userdb is not None and self.target is self.normal_target,
                     destination=self.destination_name() if self.userdb is not None else None,
                     can_choose_destination=self.userdb is not None and len(self.userdb.collections()) > 1,
-                    pending=len(self.pending_entries()), auto_scan=self.auto_scan)
+                    pending=len(self.pending_entries()), auto_scan=self.auto_scan,
+                    skip_owned=bool(self.settings.get("skip_owned")), skipped=len(self.skipped()))
         key = (len(self.entries), round(total, 2), round(rate), view["lock"], view["foil_default"], self.cam_index,
                (self.entries[-1]["id"], self.entries[-1]["finish"], self.entries[-1]["alt_idx"],
                 self.entries[-1].get("printing_uncertain")) if self.entries else None,
                id(self.review), repr(self.typing), self.bg_state, self.bg_menu, meta.get("saved_at"),
                display_currency(self.settings), view["destination"], view["can_choose_destination"], view["pending"],
-               repr(view["deck_mode"]), self.auto_scan)
+               repr(view["deck_mode"]), self.auto_scan, view["skip_owned"], view["skipped"], last and last["have"])
         return view, key
 
     def on_panel_click(self, x, y):
@@ -1283,6 +1374,13 @@ class Scanner:
                         open_viewer(self, self.db.by_id(self.entries[-1]["id"]))
                 elif action == "scan_toggle":
                     self.set_auto_scan(not self.auto_scan)
+                elif action == "skip_owned":
+                    self.toggle_skip()
+                elif action == "unskip":
+                    self.unskip(self.entries[-1])
+                elif action == "show_skipped":
+                    from skipped_view import SkippedDialog
+                    self.open_dialog(SkippedDialog(self))
                 elif action == "add_collection":
                     self.add_to_collection()
                 elif action == "finish_deck":
@@ -1318,6 +1416,7 @@ class Scanner:
     # ---- input ----------------------------------------------------------
 
     def on_mouse(self, event, x, y, flags, _):
+        x, y = int(x / Zoom.k), int(y / Zoom.k)  # real -> design pixels
         self.mouse, self._cursor = (x, y), cursor_pos()
         if self.dialog is not None:
             if event == cv2.EVENT_LBUTTONDOWN:
@@ -1552,13 +1651,15 @@ class Scanner:
 
     def refresh(self):
         if self.last_frame is not None:
-            cv2.imshow(WIN, self.draw_window(self.last_frame))
+            self.show(self.last_frame)
             cv2.waitKey(1)
 
     # ---- main loop ------------------------------------------------------
 
     def run(self):
-        cv2.namedWindow(WIN, cv2.WINDOW_AUTOSIZE)
+        cv2.namedWindow(WIN, cv2.WINDOW_NORMAL | cv2.WINDOW_FREERATIO)
+        cv2.resizeWindow(WIN, VIEW_W + PANEL_W, NAV_H + VIEW_H + FOOTER_H)
+        maximise(WIN)
         cv2.setMouseCallback(WIN, self.on_mouse)
         if not self.zone:
             self.set_status("Drag a box where cards will land", WHITE)
@@ -1591,7 +1692,7 @@ class Scanner:
                             self.update_trigger(frame)
             while not self.results.empty():
                 self.handle_result(self.results.get())
-            cv2.imshow(WIN, self.draw_window(frame))
+            self.show(frame)
             key = cv2.waitKeyEx(1)
             if key != -1 and not self.on_key(key):
                 break
@@ -1603,7 +1704,24 @@ class Scanner:
             self.userdb.close()
         self.cap.release()
         cv2.destroyAllWindows()
-        print(f"Saved {len(self.entries)} cards. Press E next time to export, or they'll still be here.")
+        print(f"Saved {len([e for e in self.entries if not e.get('skipped')])} cards. Press E next time to export, or they'll still be here.")
+
+
+def place(canvas, img, x, y):
+    """Copy img onto canvas at (x, y); whatever sticks out (rounding) is cut off."""
+    h, w = min(img.shape[0], canvas.shape[0] - y), min(img.shape[1], canvas.shape[1] - x)
+    canvas[y:y + h, x:x + w] = img[:h, :w]
+
+
+def maximise(title):
+    """Open the window over the whole screen (Windows)."""
+    if os.name == "nt":
+        import ctypes
+        from ctypes import wintypes
+        u = ctypes.WinDLL("user32")
+        u.FindWindowW.argtypes, u.FindWindowW.restype = [wintypes.LPCWSTR, wintypes.LPCWSTR], wintypes.HWND
+        u.ShowWindow.argtypes = [wintypes.HWND, ctypes.c_int]
+        u.ShowWindow(u.FindWindowW("Main HighGUI class", title), 3)  # SW_MAXIMIZE
 
 
 def cursor_pos():
@@ -1622,6 +1740,28 @@ def cursor_moved(old, far=60):
     return now is not None and max(abs(now[0] - old[0]), abs(now[1] - old[1])) > far
 
 
+def set_pointer(kind, _now=[None]):
+    """The mouse pointer over the app's window: 'arrow' or 'hand' (OpenCV's own is a cross). Windows only."""
+    if os.name != "nt" or _now[0] == kind:
+        return
+    import ctypes
+    from ctypes import wintypes
+    u = ctypes.WinDLL("user32")
+    u.FindWindowW.argtypes, u.FindWindowW.restype = [wintypes.LPCWSTR, wintypes.LPCWSTR], wintypes.HWND
+    u.GetWindow.argtypes, u.GetWindow.restype = [wintypes.HWND, wintypes.UINT], wintypes.HWND
+    u.LoadCursorW.argtypes, u.LoadCursorW.restype = [wintypes.HINSTANCE, ctypes.c_void_p], ctypes.c_void_p
+    set_class = getattr(u, "SetClassLongPtrW", u.SetClassLongW)  # (32-bit Windows only has the second)
+    set_class.argtypes, set_class.restype = [wintypes.HWND, ctypes.c_int, ctypes.c_void_p], ctypes.c_void_p
+    frame = u.FindWindowW("Main HighGUI class", WIN)
+    picture = frame and u.GetWindow(frame, 5)  # GW_CHILD: the part OpenCV draws in
+    if not picture:
+        return  # no window yet: try again on the next frame
+    cursor = u.LoadCursorW(None, {"arrow": 32512, "hand": 32649}[kind])
+    for w in (frame, picture):
+        set_class(w, -12, cursor)  # GCLP_HCURSOR
+    _now[0] = kind
+
+
 def wheel_delta(flags):
     """Mouse-wheel amount from an OpenCV mouse event (+ = away from you / up). OpenCV 5's
     Python module no longer has cv2.getMouseWheelDelta, so decode the high 16 bits
@@ -1634,6 +1774,7 @@ def wheel_delta(flags):
 
 def put(img, text, org, color, scale):
     """Text on a dark box, so it stays readable over the camera picture."""
+    scale *= Zoom.k
     (w, h), base = cv2.getTextSize(text, cv2.FONT_HERSHEY_SIMPLEX, scale, 1)
     x, y = org
     cv2.rectangle(img, (x - 3, y - h - 4), (x + w + 3, y + base + 2), (28, 28, 28), -1)

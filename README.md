@@ -61,7 +61,7 @@ list (a copy is saved to `exports\` first). Cards already added are remembered, 
 it again never adds them twice.
 
 **Collection tab.** Collection picker, totals (cards | unique | value), search (name, set
-code or collector number - just start typing), filters (set, finish, condition, rarity,
+code or collector number - just start typing), filters (rarity,
 colour, type - colour/type need one **Update Prices** run first), sort (highest value first,
 price, name, quantity, set, recently added; or click a column title) and a Statistics panel.
 Click a card for its details: change quantity (+ / -, also keys + and -), finish (only
@@ -288,6 +288,14 @@ Shows the card count, total value and scanning speed; the last card (picture, se
 rarity, price) with **‹ Print / Print ›**, **Foil** and **Remove** buttons; recent cards;
 and **Export / Lock set / New list / Camera** buttons. "Which card?" choices and name
 search are clickable too. All buttons also have keys:
+
+The window opens full size; make it smaller or bigger and everything is redrawn to fit, still sharp.
+
+## Do I already have this card?
+Every loose card you scan is labelled **NEW**, **YOU HAVE IT** (with where: spare, or in which deck)
+or **EXTRA COPY** (all the copies you own are in decks or already scanned). Any version of the card counts.
+Turn on **Skip cards I have** to leave the ones you have a spare copy of off the list; **skipped - show**
+lists them, with **Add it** for a real extra copy.
 
 ## Keys
 | Key | Does |

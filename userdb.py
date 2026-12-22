@@ -712,6 +712,23 @@ class UserDB:
                WHERE ci.card_name = ? COLLATE NOCASE AND ci.quantity > 0
                ORDER BY c.sort_order, ci.set_code""", (card_name,))]
 
+    def holdings(self, card_name):
+        """What you own of a card, any version: dict(owned, spare = copies in no deck, decks =
+        [(deck, copies)], ids = the printings). Scanned deck cards count even if they never
+        went into the Collection."""
+        lots = self.printings_owned(card_name)
+        rows = self.conn.execute(
+            """SELECT d.name, dc.quantity, dc.collection_item_id, dc.scryfall_id FROM deck_cards dc
+               JOIN decks d ON d.id = dc.deck_id WHERE dc.card_name = ? COLLATE NOCASE
+               AND (dc.physical = 1 OR dc.collection_item_id IS NOT NULL) ORDER BY d.name""", (card_name,)).fetchall()
+        decks = {}
+        for r in rows:
+            decks[r[0]] = decks.get(r[0], 0) + r[1]
+        deck_only = [r for r in rows if r[2] is None]
+        return dict(owned=sum(l["quantity"] for l in lots) + sum(r[1] for r in deck_only),
+                    spare=sum(max(0, l["available"]) for l in lots), decks=list(decks.items()),
+                    ids=[l["scryfall_id"] for l in lots] + [r[3] for r in deck_only])
+
     def which_owned(self, card_names):
         """{name: copies} for the given names that are owned (e.g. checking recommendations)."""
         out = {}

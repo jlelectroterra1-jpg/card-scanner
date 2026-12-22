@@ -12,7 +12,7 @@ from currency import display_currency, money
 from decks import DeckStore
 from decks_view import Images, _wrap, confirm_undo
 from providers import CommanderSpellbookProvider, edhrec_url
-from ui import (SmoothDraw, BG, BUTTON, BUTTON_HI, CARD_BG, GOLD, GREEN, MUTED, RED, TEXT, YELLOW, Dialog, Painter)
+from ui import (design_size, SmoothDraw, BG, BUTTON, BUTTON_HI, CARD_BG, GOLD, GREEN, MUTED, RED, TEXT, YELLOW, Dialog, Painter)
 from userdb import UserDB, UserDBError
 
 LEFT_W = 340
@@ -1370,7 +1370,7 @@ class TagDialog(Dialog):
         import cv2
         import numpy as np
         from PIL import Image
-        H, W = canvas_bgr.shape[:2]
+        H, W = design_size(canvas_bgr)
         p = Painter(W, H)
         p.img = Image.fromarray(cv2.cvtColor((canvas_bgr * 0.35).astype(np.uint8), cv2.COLOR_BGR2RGB))
         p.d = SmoothDraw(p.img)
@@ -1435,7 +1435,7 @@ class InteractionsDialog(Dialog):
         import cv2
         import numpy as np
         from PIL import Image
-        H, W = canvas_bgr.shape[:2]
+        H, W = design_size(canvas_bgr)
         p = Painter(W, H)
         p.img = Image.fromarray(cv2.cvtColor((canvas_bgr * 0.35).astype(np.uint8), cv2.COLOR_BGR2RGB))
         p.d = SmoothDraw(p.img)
@@ -1502,7 +1502,7 @@ class FindCutDialog(Dialog):
         import cv2
         import numpy as np
         from PIL import Image
-        H, W = canvas_bgr.shape[:2]
+        H, W = design_size(canvas_bgr)
         p = Painter(W, H)
         p.img = Image.fromarray(cv2.cvtColor((canvas_bgr * 0.35).astype(np.uint8), cv2.COLOR_BGR2RGB))
         p.d = SmoothDraw(p.img)

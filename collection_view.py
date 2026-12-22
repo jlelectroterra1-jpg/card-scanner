@@ -12,7 +12,7 @@ import requests
 
 from collection import (COLOURS, CONDITION_LABELS, RARITIES, SORTS, TYPES, CollectionStore, finish_label)
 from currency import display_currency
-from ui import (SmoothDraw, BG, BUTTON, BUTTON_HI, CARD_BG, EDGE, GOLD, GREEN, MUTED, RED, ROW_SEL, TEXT, YELLOW,
+from ui import (design_size, fit_picture, px, SmoothDraw, BG, BUTTON, BUTTON_HI, CARD_BG, EDGE, GOLD, GREEN, MUTED, RED, ROW_SEL, TEXT, YELLOW,
                 Dialog, Painter, open_folder)
 from userdb import CONDITIONS, FINISHES, UserDBError
 
@@ -43,7 +43,7 @@ class CollectionScreen:
         self.store = store or CollectionStore(app.userdb)
         self.collection_id = app.userdb.default_collection_id()
         self.search, self.focus = "", None
-        self.filters = {}  # set_code / finish / condition / rarity / colour / type
+        self.filters = {}  # rarity / colour / type
         self.sort = "value"
         self.scroll, self.selected, self.open_dd = 0, None, None
         self.ids, self.summary_data, self.stats_data = [], {}, None
@@ -61,6 +61,16 @@ class CollectionScreen:
     @property
     def visible_cards(self):
         return max(1, (self.H - LIST_Y0 - 28) // ROW_H) * COLS
+
+    @property
+    def row_h(self):
+        """ROW_H, plus a share of any height left over (so a big window gets bigger pictures)."""
+        return max(ROW_H, (self.H - LIST_Y0 - 28) * COLS // self.visible_cards)
+
+    @property
+    def pic(self):
+        h = self.row_h - ROW_H + THUMB_H
+        return round(h * THUMB_W / THUMB_H), h
 
     def clamp(self, i):
         """The first card to show so card i's line is on top: a whole line, never past the end."""
@@ -113,7 +123,7 @@ class CollectionScreen:
         if img is None:
             self._fetch(row.get("image_small"), path)
             return None
-        img = cv2.resize(img, (THUMB_W, THUMB_H), interpolation=cv2.INTER_AREA)
+        img = fit_picture(img, *(px(v) for v in self.pic))
         self.thumbs[sid] = img
         if len(self.thumbs) > 600:
             self.thumbs.popitem(last=False)
@@ -209,18 +219,14 @@ class CollectionScreen:
         y0, y1 = TOOLBAR_Y, TOOLBAR_Y + 36
         p.input_box((LIST_X0, y0, 300, y1), self.search, "Search name, set or number", self.focus == "search", "search")
         x = 310
-        specs = [("set", "Set", self.filters.get("set_code", "").upper() or "All"),
-                 ("finish", "Finish", finish_label(self.filters["finish"]) if "finish" in self.filters else "All"),
-                 ("condition", "Cond.", COND_SHORT.get(self.filters.get("condition"), "All")),
-                 ("rarity", "Rarity", (self.filters.get("rarity") or "All").title()),
+        specs = [("rarity", "Rarity", (self.filters.get("rarity") or "All").title()),
                  ("colour", "Colour", COLOURS.get(self.filters.get("colour"), "All")),
                  ("type", "Type", self.filters.get("type") or "All")]
         anchors = {}
         for dd, label, value in specs:
             text = f"{label}: {value}"
             w = max(92, p.f["button"].getlength(text) + 34)
-            active = (dd == "set" and "set_code" in self.filters) or (dd != "set" and dd in self.filters)
-            p.dropdown((x, y0, x + w, y1), text, f"dd:{dd}", active=active or self.open_dd == dd)
+            p.dropdown((x, y0, x + w, y1), text, f"dd:{dd}", active=dd in self.filters or self.open_dd == dd)
             anchors[dd] = x
             x += w + 6
         if self.filters or self.search:
@@ -237,15 +243,6 @@ class CollectionScreen:
         if dd == "collection":
             items = [(None, "All collections")] + [(c["id"], c["name"]) for c in cols] + [("new", "+ New collection...")]
             sel, top, width = self.collection_id, 50, 284
-        elif dd == "set":
-            items = [(None, "All sets")] + [(c, c.upper()) for c in self.store.set_codes(self.collection_id)[:13]]
-            sel, top, width = self.filters.get("set_code"), y1 + 4, 160
-        elif dd == "finish":
-            items = [(None, "All finishes")] + [(f, finish_label(f)) for f in FINISHES]
-            sel, top, width = self.filters.get("finish"), y1 + 4, 170
-        elif dd == "condition":
-            items = [(None, "All conditions")] + [(c, CONDITION_LABELS[c]) for c in CONDITIONS]
-            sel, top, width = self.filters.get("condition"), y1 + 4, 200
         elif dd == "rarity":
             items = [(None, "All rarities")] + [(r, r.title()) for r in RARITIES]
             sel, top, width = self.filters.get("rarity"), y1 + 4, 170
@@ -268,14 +265,14 @@ class CollectionScreen:
             msg = ("No cards match - try clearing the search or filters" if (self.search or self.filters)
                    else "No cards here yet - scan some and press Add to Collection")
             p.text(((x0 + x1) / 2, y + 140), msg, font="body", fill=MUTED, anchor="mm")
-        w = (x1 - 14 - x0 - 8 * (COLS - 1)) // COLS
+        w, row_h, (pw, ph) = (x1 - 14 - x0 - 8 * (COLS - 1)) // COLS, self.row_h, self.pic
         for i, r in enumerate(rows):
-            cx, cy = x0 + i % COLS * (w + 8), y + i // COLS * ROW_H
-            box = (cx, cy, cx + w, cy + ROW_H - 8)
+            cx, cy = x0 + i % COLS * (w + 8), y + i // COLS * row_h
+            box = (cx, cy, cx + w, cy + row_h - 8)
             chosen = r["id"] == self.selected
             p.d.rounded_rectangle(box, radius=10, fill=ROW_SEL if chosen else CARD_BG, outline=GREEN if chosen else EDGE)
-            p.paste(self.thumb(r), cx + 5, cy + 5, THUMB_W, THUMB_H, radius=6, card=r["scryfall_id"])
-            tx, right = cx + THUMB_W + 18, cx + w - 12
+            p.paste(self.thumb(r), cx + 5, cy + 5, pw, ph, radius=6, card=r["scryfall_id"])
+            tx, right = cx + pw + 18, cx + w - 12
             for j, line in enumerate(_wrap2(p, r["card_name"], "name", right - tx)):
                 p.text((tx, cy + 9 + j * 22), line, font="name")
             p.text((tx, cy + 58), f"{r['set_code'].upper()} #{num(r['collector_number'])}", font="row", fill=MUTED,
@@ -289,14 +286,14 @@ class CollectionScreen:
                    width=right - tx - 118)
             price = r["market_price"]
             each = self.money(price) if price is not None else "no price"
-            p.text((tx, cy + 124), f"{r['quantity']} x {each}" if r["quantity"] > 1 else "1 copy", font="row", fill=MUTED,
+            p.text((tx, cy + row_h - 30), f"{r['quantity']} x {each}" if r["quantity"] > 1 else "1 copy", font="row", fill=MUTED,
                    anchor="lm")
-            p.text((right, cy + 122), self.money(r["value"]) if price is not None else "-", font="price", anchor="rm",
+            p.text((right, cy + row_h - 32), self.money(r["value"]) if price is not None else "-", font="price", anchor="rm",
                    fill=GOLD if r["value"] >= HIGH_VALUE else TEXT)
             p.hit(box, ("row", r["id"]))
         # scrollbar
         n, vis = len(self.ids), self.visible_cards
-        track = (x1 - 8, y, x1 - 2, y + vis // COLS * ROW_H - 8)
+        track = (x1 - 8, y, x1 - 2, y + vis // COLS * row_h - 8)
         p.d.rounded_rectangle(track, radius=3, fill=CARD_BG)
         if n > vis:
             h = max(24, (track[3] - track[1]) * vis / n)
@@ -467,7 +464,7 @@ class CollectionScreen:
         elif isinstance(action, tuple) and action[0] == "row":
             self.selected = None if self.selected == action[1] else action[1]
         elif action == "scrollbar":
-            frac = (y - LIST_Y0) / max(1, self.visible_cards // COLS * ROW_H)
+            frac = (y - LIST_Y0) / max(1, self.visible_cards // COLS * self.row_h)
             self.scroll_to(int(frac * len(self.ids)) - self.visible_cards // 2)
         elif action == "close":
             self.selected = None
@@ -480,15 +477,13 @@ class CollectionScreen:
             if value == "new":
                 return self.new_collection()
             self.collection_id = value
-            self.filters.pop("set_code", None)
         elif dd == "sort":
             return self.set_sort(value)
         else:
-            key = "set_code" if dd == "set" else dd
             if value is None:
-                self.filters.pop(key, None)
+                self.filters.pop(dd, None)
             else:
-                self.filters[key] = value
+                self.filters[dd] = value
         self.scroll = 0
         self.refresh(False)
 
@@ -862,7 +857,7 @@ class ImportPreview(Dialog):
     def draw(self, canvas_bgr):
         import numpy as np
         from PIL import Image
-        H, W = canvas_bgr.shape[:2]
+        H, W = design_size(canvas_bgr)
         p = Painter(W, H)
         p.img = Image.fromarray(cv2.cvtColor((canvas_bgr * 0.35).astype(np.uint8), cv2.COLOR_BGR2RGB))
         p.d = SmoothDraw(p.img)
@@ -997,7 +992,7 @@ class PrintingPicker(Dialog):
     def draw(self, canvas_bgr):
         import numpy as np
         from PIL import Image
-        H, W = canvas_bgr.shape[:2]
+        H, W = design_size(canvas_bgr)
         p = Painter(W, H)
         p.img = Image.fromarray(cv2.cvtColor((canvas_bgr * 0.35).astype(np.uint8), cv2.COLOR_BGR2RGB))
         p.d = SmoothDraw(p.img)

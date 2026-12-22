@@ -211,6 +211,56 @@ class ScanControlTests(unittest.TestCase):
         self.assertFalse(s2.auto_scan)
         self.assertEqual(s2.bg_state, "ok")  # background still loaded after the restart
 
+    # ---- a big window ----
+
+    def test_big_window_draws_and_clicks_at_its_real_size(self):
+        s = self.new_scanner()
+        self.addCleanup(setattr, scanner.Zoom, "k", 1.0)
+        s.fit_window(1920, 1017)
+        frame = np.zeros((1080, 1920, 3), np.uint8)
+        s.draw_window(frame)
+        for tab, x in (("collection", 150), ("decks", 238), ("analyse", 318), ("scanner", 54)):
+            s.on_mouse(cv2.EVENT_LBUTTONDOWN, int(x * scanner.Zoom.k), int(20 * scanner.Zoom.k), 0, None)
+            self.assertEqual(s.tab, tab)
+            h, w = s.draw_window(frame).shape[:2]
+            self.assertEqual(w, 1920)
+            self.assertLess(abs(h - 1017), 3)
+        s.fit_window(0, 0)  # minimised: keeps its size
+        self.assertGreater(scanner.Zoom.k, 1.3)
+
+    # ---- "do I already have this?" ----
+
+    def test_label_and_skipping_cards_i_have(self):
+        s = self.new_scanner()
+        db = tb._shared["db"]
+        bolts, counters = db.printings("Lightning Bolt"), db.printings("Counterspell")
+        own = bolts[-1]  # another version than the one scanned
+        s.userdb.add_card(own["id"], own["name"], own["set_code"], own["collector_number"], quantity=1)
+        kinds = lambda: [e["have"]["kind"] for e in s.entries]
+
+        s.add_card(bolts, None)  # skipping is off: labelled, still added
+        self.assertEqual(kinds(), ["spare"])
+        self.assertIn("another version", s.have_text(s.entries[0])[1])
+        self.assertEqual(len(s.pending_entries()), 1)
+        s.entries = []
+
+        s.toggle_skip()
+        s.add_card(bolts, None)     # the one I own: skipped
+        s.add_card(bolts, None)     # a second one can't be the same card: added
+        s.add_card(counters, None)  # new
+        self.assertEqual(kinds(), ["spare", "copy", "new"])
+        self.assertEqual([bool(e.get("skipped")) for e in s.entries], [True, False, False])
+        self.assertEqual(len(s.pending_entries()), 2)
+        view, _ = s.panel_view()
+        self.assertEqual((view["count"], view["skipped"]), (2, 1))
+
+        s.add_to_collection()
+        self.assertEqual(s.userdb.copies_owned("Lightning Bolt"), 2)
+        self.assertEqual(s.userdb.copies_owned("Counterspell"), 1)
+        s.unskip(s.entries[0])  # it really was an extra copy
+        self.assertEqual(len(s.pending_entries()), 1)
+        self.assertEqual(s.skipped(), [])
+
 
 if __name__ == "__main__":
     unittest.main()

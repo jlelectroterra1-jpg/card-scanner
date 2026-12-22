@@ -120,13 +120,6 @@ class CollectionStore:
                 {self._from(self._needs_join)} WHERE {where}""", args).fetchone()
         return dict(cards=r[0], unique=r[1], value=r[2], lots=r[3])
 
-    def set_codes(self, collection_id=None):
-        """Set codes present (for the Set filter), most cards first."""
-        where, args = self._where({"collection_id": collection_id})
-        return [r[0] for r in self.conn.execute(
-            f"SELECT ci.set_code {self._from(False)} WHERE {where} GROUP BY ci.set_code "
-            f"ORDER BY SUM(ci.quantity) DESC, ci.set_code", args)]
-
     # ---- statistics ---------------------------------------------------------------
 
     def stats(self, collection_id=None):

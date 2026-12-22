@@ -152,7 +152,6 @@ class BrowseTests(Base):
         self.assertEqual(self.names({"colour": "M"}), ["Atraxa, Praetors' Voice"])
         self.assertEqual(set(self.names({"type": "Creature"})), {"Atraxa, Praetors' Voice", "Goblin Guide"})
         self.assertEqual(self.names({"type": "Artifact", "rarity": "uncommon"}), ["Sol Ring"])
-        self.assertEqual(self.store.set_codes(main)[0], "m10")  # most cards first
 
     def test_sorting(self):
         self.assertEqual(self.names(sort="value")[0], "Mana Crypt")            # 180

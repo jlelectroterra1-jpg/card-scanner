@@ -12,7 +12,7 @@ import cv2
 import numpy as np
 import requests
 
-from ui import SmoothDraw, BUTTON, BUTTON_HI, MUTED, TEXT, YELLOW, Dialog, Painter
+from ui import design_size, px, SmoothDraw, BUTTON, BUTTON_HI, MUTED, TEXT, YELLOW, Dialog, Painter
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 XL_DIR = os.path.join(HERE, "data", "img_xl")
@@ -140,10 +140,12 @@ class CardViewer(Dialog):
 
     def draw(self, canvas_bgr):
         from PIL import Image
-        H, W = canvas_bgr.shape[:2]
+        H, W = design_size(canvas_bgr)
         dim = (canvas_bgr.astype(np.float32) * 0.18).astype(np.uint8)
         x, y, cw, ch = self.card_box(W, H)
         img, full = self.current()
+        design = x, y, cw, ch, W, H
+        x, y, cw, ch, (H, W) = px(x), px(y), px(cw), px(ch), dim.shape[:2]  # the picture: real pixels
         if img is not None:
             key = (self.faces[self.face], cw, ch, full)
             sized = self._sized.get(key)
@@ -167,6 +169,7 @@ class CardViewer(Dialog):
                 region = dim[dy0:dy0 + h, dx0:dx0 + w]
                 m = mask[sy0:sy0 + h, sx0:sx0 + w]
                 region[m] = big[sy0:sy0 + h, sx0:sx0 + w][m]
+        x, y, cw, ch, W, H = design
         p = Painter(W, H)
         p.img = Image.fromarray(cv2.cvtColor(dim, cv2.COLOR_BGR2RGB))
         p.d = SmoothDraw(p.img)

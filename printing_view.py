@@ -3,7 +3,7 @@ similar first (from printing.py), with picture, set, number, finishes, price and
 closely each printing's picture matches the photo. Click one to use it."""
 import cv2
 
-from ui import SmoothDraw, BUTTON, BUTTON_HI, CARD_BG, GOLD, GREEN, MUTED, TEXT, YELLOW, Dialog, Painter
+from ui import design_size, SmoothDraw, BUTTON, BUTTON_HI, CARD_BG, GOLD, GREEN, MUTED, TEXT, YELLOW, Dialog, Painter
 
 FINISH_LABEL = {"nonfoil": "Non-foil", "foil": "Foil", "etched": "Etched"}
 
@@ -28,7 +28,7 @@ class ChoosePrintingDialog(Dialog):
     def draw(self, canvas_bgr):
         import numpy as np
         from PIL import Image
-        H, W = canvas_bgr.shape[:2]
+        H, W = design_size(canvas_bgr)
         p = Painter(W, H)
         p.img = Image.fromarray(cv2.cvtColor((canvas_bgr * 0.35).astype(np.uint8), cv2.COLOR_BGR2RGB))
         p.d = SmoothDraw(p.img)

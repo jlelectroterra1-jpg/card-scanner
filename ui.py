@@ -9,7 +9,7 @@ import numpy as np
 from PIL import Image, ImageDraw
 
 from panel import (BG, BUTTON, BUTTON_HI, CARD_BG, EDGE, GOLD, GREEN, MUTED, RARITY, RED, TEXT, YELLOW,  # noqa: F401
-                   SmoothDraw, _font)
+                   RawDraw, SmoothDraw, _font, design_size, fit_picture, px)
 
 NAV_BG = (9, 10, 17)
 INPUT_BG = (9, 10, 17)
@@ -37,7 +37,7 @@ class Painter:
 
     def __init__(self, w, h, bg=BG):
         self.w, self.h = w, h
-        self.img = Image.new("RGB", (w, h), bg)
+        self.img = Image.new("RGB", (px(w), px(h)), bg)
         self.d = SmoothDraw(self.img)
         self.f = Fonts.get()
         self.hits = []
@@ -115,14 +115,15 @@ class Painter:
         if bgr is None:
             self.d.rounded_rectangle((x, y, x + w, y + h), radius=radius, fill=BUTTON)
             return
-        tile = Image.fromarray(cv2.cvtColor(cv2.resize(bgr, (w, h), interpolation=cv2.INTER_AREA), cv2.COLOR_BGR2RGB))
+        w, h = px(w), px(h)
+        tile = Image.fromarray(cv2.cvtColor(fit_picture(bgr, w, h), cv2.COLOR_BGR2RGB))
         mask = Image.new("L", (w, h), 0)
-        ImageDraw.Draw(mask).rounded_rectangle((0, 0, w - 1, h - 1), radius=radius, fill=255)
-        self.img.paste(tile, (int(x), int(y)), mask)
+        ImageDraw.Draw(mask).rounded_rectangle((0, 0, w - 1, h - 1), radius=px(radius), fill=255)
+        self.img.paste(tile, (px(x), px(y)), mask)
 
     def art_banner(self, bgr, box, radius=12):
         """A card's artwork, softened and darkened, filling a box and fading out to the left."""
-        x0, y0, x1, y1 = (int(v) for v in box)
+        x0, y0, x1, y1 = (px(v) for v in box)
         w, h = x1 - x0, y1 - y0
         ih, iw = bgr.shape[:2]
         art = bgr[int(ih * 0.12):int(ih * 0.54), int(iw * 0.08):int(iw * 0.92)]
@@ -134,7 +135,7 @@ class Painter:
         base = np.asarray(CARD_BG, np.float32)
         out = (cv2.cvtColor(art, cv2.COLOR_BGR2RGB) * fade + base * (1 - fade)).astype(np.uint8)
         mask = Image.new("RGB", (w, h), (0, 0, 0))
-        SmoothDraw(mask).rounded_rectangle((0, 0, w - 1, h - 1), radius=radius, fill=(255, 255, 255))
+        RawDraw(mask).rounded_rectangle((0, 0, w - 1, h - 1), radius=px(radius), fill=(255, 255, 255))
         self.img.paste(Image.fromarray(out), (x0, y0), mask.convert("L"))
 
     def rarity_dot(self, x, y, rarity):
@@ -159,18 +160,18 @@ class Painter:
 def highlight(canvas_bgr, box):
     """Lighten a button or row (the one under the mouse), in place, keeping its rounded corners."""
     H, W = canvas_bgr.shape[:2]
-    x0, y0, x1, y1 = max(0, int(box[0])), max(0, int(box[1])), min(W, int(box[2]) + 1), min(H, int(box[3]) + 1)
+    x0, y0, x1, y1 = max(0, px(box[0])), max(0, px(box[1])), min(W, px(box[2]) + 1), min(H, px(box[3]) + 1)
     if x1 - x0 < 4 or y1 - y0 < 4:
         return
     mask = Image.new("RGB", (x1 - x0, y1 - y0), (0, 0, 0))
-    SmoothDraw(mask).rounded_rectangle((0, 0, x1 - x0 - 1, y1 - y0 - 1), radius=8, fill=(26, 24, 22))
+    RawDraw(mask).rounded_rectangle((0, 0, x1 - x0 - 1, y1 - y0 - 1), radius=px(8), fill=(26, 24, 22))
     canvas_bgr[y0:y1, x0:x1] = cv2.add(canvas_bgr[y0:y1, x0:x1], np.asarray(mask))
 
 
 def pop_card(canvas_bgr, img, box, top=0):
     """Draw a card picture, big enough to read, beside box (the small picture under the mouse), in place."""
-    H, W = canvas_bgr.shape[:2]
-    h, w = img.shape[:2]
+    H, W = design_size(canvas_bgr)
+    h, w = design_size(img)
     x = int(box[2]) + 12 if box[2] + 12 + w <= W - 8 else max(8, int(box[0]) - 12 - w)
     y = int(max(top + 8, min((box[1] + box[3] - h) / 2, H - h - 8)))
     p = Painter(1, 1)
@@ -206,7 +207,7 @@ class Dialog:
 
     def draw(self, canvas_bgr):
         """Draw the dialog over a BGR canvas (dimming everything else)."""
-        H, W = canvas_bgr.shape[:2]
+        H, W = design_size(canvas_bgr)
         dim = (canvas_bgr.astype(np.float32) * 0.35).astype(np.uint8)
         p = Painter(W, H)
         p.img = Image.fromarray(cv2.cvtColor(dim, cv2.COLOR_BGR2RGB))
