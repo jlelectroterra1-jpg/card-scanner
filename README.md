@@ -390,9 +390,9 @@ analysis),
 `python tests/test_scanner_smoke.py` (auto-scan loop).
 
 ## Your decks on your phone (phone/, webapp.py)
-Double-click **Start Web App.bat**. Your decks open in the browser; **Open on my phone** shows a code to scan with the
+Double-click **Start Web App.bat**. Your decks open in the browser; **On my phone** shows a code to scan with the
 phone (same Wi-Fi, PC on, window left open). It shows each deck's cards, bracket estimate, mana curve, card types, colours
-and tokens. Tap a card for **Find a replacement**, or use **Make this deck weaker** on the Stats page: Claude looks on the PC, and the
+and tokens. Tap a card for **Find a replacement**, or open a deck's **Swaps** page: it shows the swaps already found in the PC app, and **Make it weaker**. Claude looks on the PC, and the
 deck only changes when you press a Swap button (Undo appears straight after). It answers only this PC and the home network.
 There is no password: anyone on the same Wi-Fi can look, swap cards and use your Claude plan, so use it at home.
 

@@ -263,6 +263,13 @@ class BriefTests(unittest.TestCase):
                 webapp.act(db.path, what, deck, said)
         webapp.act(db.path, "undo", deck, dict(undo=undo))
         self.assertTrue("Ponder" in names() and "Opt" not in names())
+        stamp = advisor.list_stamp(webapp.coached(st, deck))  # what the PC app found shows on the page too, and stays after a swap of its own
+        advisor.save_state(db, deck, confirmed=stamp, results={"4": dict(plan="p", stamps=[stamp], when=None, swaps=[swap("Ponder", "Opt")])})
+        with mock.patch.object(webapp.brackets, "of_decks", lambda *_a: {deck: dict(number=4, why=[], explain=[], checked=True, changers=[], down={}, combos=[])}):
+            web = webapp.Decks(db.path)
+            self.addCleanup(web.close)
+            self.assertEqual([(s["key"], s["fresh"], [x["add"]["name"] for x in s["swaps"]]) for s in web.deck(deck)["saved"]], [("4", True, ["Opt"])])
+            self.assertEqual([d["swaps"] for d in web.list()], [1])
         said = [json.dumps(dict(swaps=[dict(swap("Mana Vault", "Opt"), keep=True)])),
                 json.dumps(dict(plan="p", problems=[], swaps=[swap("Mana Vault", "Opt")], cards=[dict(name="Mana Vault", does="d", rating="core")]))]
         with mock.patch.object(advisor.ask, "__defaults__", ("improve", "", "", lambda _t: said.pop(), lambda t: None)):
@@ -409,6 +416,13 @@ class BriefTests(unittest.TestCase):
         sc.select_deck(deck)
         sc.render()
         self.assertEqual([s["add"] for s in co.swaps()], ["Opt"])
+        now = advisor.list_stamp(rows())
+        advisor.save_state(db, deck, confirmed=now)
+        undo = advisor.make_swaps(db, st, deck, [dict(cut="Ponder", add="Opt")])
+        advisor.list_changed(db, deck, rows(), now)
+        self.assertTrue(undo and advisor.saved_swaps(db, deck, 2, rows())[0]["fresh"])
+        analyser.undo_last(db, st, deck)
+        self.assertTrue(advisor.saved_swaps(db, deck, 2, rows())[0]["fresh"])  # the list Claude read is back
 
 
 if __name__ == "__main__":

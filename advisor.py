@@ -504,11 +504,17 @@ def list_changed(udb, deck_id, rows, before):
     """You made swaps from the app's own list: the saved answers are still about this deck.
     before: the card list's stamp just before."""
     stamp, state = list_stamp(rows), load_state(udb, deck_id)
-    changes = {}
-    if state.get("confirmed") == before:
+    changes, confirmed = {}, state.get("confirmed")
+    if confirmed == before:
         changes["confirmed"] = stamp
+
+    def seen(r):  # an older answer has no stamps of its own: it was about the confirmed list
+        stamps = r.get("stamps") or [confirmed]
+        return dict(r, stamps=stamps + [stamp]) if before in stamps else r
     if state.get("results"):
-        changes["results"] = {k: dict(r, stamps=r["stamps"] + [stamp]) if before in r.get("stamps", []) else r for k, r in state["results"].items()}
+        changes["results"] = {k: seen(r) for k, r in state["results"].items()}
+    elif state.get("result"):
+        changes["result"] = seen(state["result"])
     if changes:
         save_state(udb, deck_id, **changes)
 

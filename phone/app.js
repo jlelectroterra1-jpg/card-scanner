@@ -1,13 +1,23 @@
-// Pages: #/ (all decks), #/brackets, #/deck/7 (stats), #/deck/7/cards. The PC answers /api/...; a deck only changes when you press a button that says Swap.
+// Pages: #/ (all decks), #/brackets, #/deck/7 (overview), #/deck/7/swaps, #/deck/7/cards. The PC answers /api/...; a deck only changes when you press a button that says Swap.
 const app = document.getElementById("app"), big = document.getElementById("big");
-const COLOURS = { W: ["White", "#efe3b0"], U: ["Blue", "#4d9be6"], B: ["Black", "#8b7a99"], R: ["Red", "#e8604c"], G: ["Green", "#4fb477"] };
+const COLOURS = { W: ["White", "#f5ecca"], U: ["Blue", "#64a5f0"], B: ["Black", "#96829b"], R: ["Red", "#f06e5a"], G: ["Green", "#5fc37d"] };
 const TYPES = { Land: ["Lands", "#b89b6c"], Creature: ["Creatures", "#4fb477"], Sorcery: ["Sorceries", "#e8604c"], Instant: ["Instants", "#4d9be6"],
   Artifact: ["Artifacts", "#9aa3b5"], Enchantment: ["Enchantments", "#d9b8f0"], Planeswalker: ["Planeswalkers", "#ffc857"],
   Battle: ["Battles", "#ff9d5c"], Other: ["Other", "#5b6478"] };
 
+// Simple line pictures, like the ones in the PC app.
+const ICONS = { decks: "M12 3 3 8l9 5 9-5zM3 12l9 5 9-5M3 16l9 5 9-5", star: "m12 3 2.8 5.8 6.2.9-4.5 4.4 1 6.3L12 17.4 6.5 20.4l1-6.3L3 9.7l6.2-.9z",
+  swap: "M4 8h15l-4-4M20 16H5l4 4", yes: "m4 12.5 5.5 5.5L20 7", no: "M5 5l14 14M19 5 5 19", right: "M4 12h16m-6-6 6 6-6 6", back: "M20 12H4m6-6-6 6 6 6",
+  why: "M8.5 8.5a3.5 3.5 0 1 1 5 3.2c-1 .6-1.5 1.3-1.5 2.8M12 18.5v.2", saved: "M4 4h13l3 3v13H4zM8 4v5h7V4M8 20v-6h8v6", phone: "M7 2h10v20H7zM11 18.5h2",
+  chart: "M4 20V10M10 20V4M16 20v-7M21 20H3", cards: "M4 5h11v15H4zM8 5V2h12v15h-5", down: "M12 4v16m-6-6 6 6 6-6", warn: "M12 3 2 20h20zM12 10v5M12 17.5v.2",
+  combo: "M10 14a4 4 0 0 0 6 .5l3-3a4 4 0 0 0-6-6l-1 1M14 10a4 4 0 0 0-6-.5l-3 3a4 4 0 0 0 6 6l1-1", search: "M10.5 4a6.5 6.5 0 1 0 0 13 6.5 6.5 0 0 0 0-13M15.5 15.5 21 21",
+  undo: "M4 9h10a6 6 0 0 1 0 12H8M4 9l5-5M4 9l5 5" };
+const icon = (name) => `<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="${ICONS[name]}"/></svg>`;
+const badge = (b) => b.number ? `<i class="level b${b.number}">${b.label}</i>` : "";
+
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 const get = async (url, options) => {
-  const r = await fetch(url, options).catch(() => { throw Error("Can't reach your PC. Is the web app still open on it, and are you on the same Wi-Fi?"); });
+  const r = await fetch(url, options).catch(() => { throw Error("Can't reach your PC. Is the web app open there? Is this phone on the same Wi-Fi?"); });
   const data = await r.json();
   if (!r.ok) throw Error(data.error);
   return data;
@@ -15,8 +25,8 @@ const get = async (url, options) => {
 const post = (what, body) => get(`/api/${what}/${deckId()}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
 const deckId = () => (location.hash.match(/^#\/deck\/(\d+)/) || [])[1];
 const dots = (s) => `<span class="dots">${[...(s || "")].filter((c) => COLOURS[c]).map((c) =>
-  `<i class="dot" title="${COLOURS[c][0]}" style="background:${COLOURS[c][1]}"></i>`).join("")}</span>`;
-const art = (url) => `background-image:linear-gradient(transparent 30%,#0d1018e6)${url ? `,url('${esc(url)}')` : ""}`;
+  `<i class="pip" title="${COLOURS[c][0]}" style="background:${COLOURS[c][1]}">${c}</i>`).join("")}</span>`;
+const art = (url) => `background-image:linear-gradient(#0e101930 20%,#0e1019f2)${url ? `,url('${esc(url)}')` : ""}`;
 const picture = (src, name, under = "", badge = "") =>
   `<button class="pic" data-big="${esc(src)}" data-name="${esc(name)}"><img loading="lazy" src="${esc(src)}" alt="${esc(name)}">${badge}${under}</button>`;
 
@@ -28,22 +38,24 @@ function donut(parts, middle, under) {
     <ul>${parts.map(([name, colour, n]) => `<li><i class="dot" style="background:${colour}"></i>${name}<b>${n}</b></li>`).join("")}</ul></div>`;
 }
 
-const pages = (on) => `<nav class="tabs"><a href="#/" ${on ? "" : 'aria-current="page"'}>Decks</a>
-  <a href="#/brackets" ${on ? 'aria-current="page"' : ""}>Brackets</a></nav>`;
-const tile = (d) => `<a class="art" href="#/deck/${d.id}" style="${art(d.art)}">${d.bracket.number ? `<i class="level">${d.bracket.label}</i>` : ""}
-  <b>${esc(d.name)}</b><span class="line"><span>${d.count} cards · ${esc(d.value)}</span>${dots(d.colours)}</span></a>`;
+const nav = (links, on) => `<nav class="tabs">${links.map(([href, name, pic]) =>
+  `<a href="${href}" ${href === on ? 'aria-current="page"' : ""}>${icon(pic)}${name}</a>`).join("")}</nav>`;
+const pages = (on) => nav([["#/", "Decks", "decks"], ["#/brackets", "Brackets", "star"]], on);
+const tile = (d) => `<a class="art" href="#/deck/${d.id}" style="${art(d.art)}">${badge(d.bracket)}
+  ${d.swaps ? `<span class="chip" title="${d.swaps} swaps saved">${icon("saved")}${d.swaps}</span>` : ""}
+  <b>${esc(d.name)}</b><span class="line"><span class="gold">${esc(d.value)}</span>${dots(d.colours)}</span></a>`;
 
 async function brackets() {
   const r = await get("/api/rules");
   const mine = (c) => c.free ? '<span class="have">You have one free</span>'
     : `<span class="soft">${c.decks.length ? `In ${esc(c.decks.join(", "))}` : c.owned ? "You own it" : "Not owned"}</span>`;
-  return `<div class="top"><h1>Brackets</h1></div>${pages(true)}<p class="soft gap">Wizards' rules of ${esc(r.date)}</p>
-    <div class="panels">${r.brackets.map((b) => `<section class="panel bracket"><b>${b.number}</b><div><h2>${esc(b.name)}</h2>
+  return `<div class="top"><h1>Brackets</h1></div>${pages("#/brackets")}
+    <div class="panels">${r.brackets.map((b) => `<section class="panel bracket"><b class="b${Math.max(2, b.number)}">${b.number}</b><div><h2>${esc(b.name)}</h2>
       <ul class="rules">${b.rules.map((x) => `<li>${esc(x)}</li>`).join("")}</ul></div></section>`).join("")}</div>
-    <h2 class="group">Game Changers <span class="soft">${r.changers.length} cards, list updated ${esc(r.updated)}</span></h2>
-    <p class="soft gap">Wizards' list of extra-strong cards. They decide most of your bracket.</p>
+    <h2 class="group">Game Changers <span class="soft">${r.changers.length}</span></h2><p class="soft gap">Extra-strong cards. Green = you have one free.</p>
     <div class="cards">${r.changers.map((c) => picture(`/img/${c.id}`, c.name, `${esc(c.name.split(" // ")[0])}<br>${mine(c)}`,
-      c.fast ? '<span class="badge gc">Fast mana</span>' : "")).join("")}</div>`;
+      c.fast ? '<span class="badge gc">Fast mana</span>' : "")).join("")}</div>
+    <p class="soft gap">From Wizards, ${esc(r.date)}. List updated ${esc(r.updated)}.</p>`;
 }
 
 let asked = false;  // two-card combos are looked up once per visit, for new or changed decks
@@ -55,50 +67,53 @@ async function home() {
     get("/api/combos").then((c) => c.allowed && /^(#\/)?$/.test(location.hash) && show(true)).catch(() => {});
   }
   const here = ["localhost", "127.0.0.1"].includes(location.hostname);
-  return `<div class="top"><h1>My decks</h1>${here ? '<button class="pill" id="phone">Open on my phone</button>' : ""}</div>${pages(false)}
-    ${missing ? `<p class="soft gap">Two-card combos aren't checked for every deck yet, so a bracket may still go up.</p>` : ""}
-    ${decks.length ? "" : '<p class="soft">No decks yet. Make one in the desktop app and it shows up here.</p>'}
-    ${order.map((n) => decks.filter((d) => d.bracket.number === n)).filter((g) => g.length).map((g) => `<h2 class="group">${esc(g[0].bracket.group)}
-      <span class="soft">${g.length} deck${g.length > 1 ? "s" : ""}</span></h2><div class="decks">${g.map(tile).join("")}</div>`).join("")}`;
+  return `<div class="top"><h1>My decks</h1>${here ? `<button class="pill" id="phone">${icon("phone")}On my phone</button>` : ""}</div>${pages("#/")}
+    ${missing ? `<p class="soft gap">Still checking some decks for combos.</p>` : ""}
+    ${decks.length ? "" : '<p class="soft">No decks yet. Make one in the PC app.</p>'}
+    ${order.map((n) => decks.filter((d) => d.bracket.number === n)).filter((g) => g.length).map((g) => `<h2 class="group b${g[0].bracket.number}-text">${badge(g[0].bracket)}${esc(g[0].bracket.group)}</h2><div class="decks">${g.map(tile).join("")}</div>`).join("")}`;
 }
 
 const bracketPanel = (d) => {
   const b = d.bracket, strong = d.groups.filter((g) => !["Sideboard", "Maybe", "Companion"].includes(g.name)).flatMap((g) => g.cards).filter((c) => c.changer);
-  return `<section class="panel"><div class="bracket"><b>${b.label}</b><div><h2>${esc(b.group)}</h2>
-    ${b.why.map((w) => `<p class="soft">${esc(w)}</p>`).join("")}
-    ${b.checked ? "" : `<p class="soft">Two-card combos weren't checked, so it could be higher.</p>`}</div></div>
-    <details class="why"><summary>Why is it a ${b.label}, and how do I change it?</summary>${b.explain.map(([h, said]) =>
+  return `<section class="panel"><div class="bracket"><b class="b${b.number}">${b.label}</b><div><h2 class="b${b.number}-text">${esc(b.group)}</h2>
+    ${b.checked ? '<p class="soft">Bracket</p>' : `<p class="soft">Combos not checked yet</p>`}</div></div>
+    <details class="why"><summary>${icon("why")}Why?</summary>${b.explain.map(([h, said]) =>
       `<h3>${esc(h)}</h3>${said.map((x) => `<p>${esc(x)}</p>`).join("")}`).join("")}</details>
-    ${strong.length ? `<h3>Game Changers in this deck</h3><div class="tokens">${strong.map((c) => picture(`/img/${c.id}`, c.name, esc(c.name))).join("")}</div>` : ""}
-    ${d.combos.length ? `<h3>Combos in this deck (${d.combos.length})</h3><p class="soft">Tap one to see how it works.</p>${d.combos.map((c) => `<details class="combo">
+    ${strong.length ? `<h3>Game Changers</h3><div class="tokens">${strong.map((c) => picture(`/img/${c.id}`, c.name, esc(c.name))).join("")}</div>` : ""}
+    ${d.combos.length ? `<h3>Combos (${d.combos.length})</h3>${d.combos.map((c) => `<details class="combo">
       <summary><b>${esc(c.title)}</b><span class="${c.strong ? "strong" : "have"}">${esc(c.grade)}</span><span class="soft">${esc(c.does.join(", "))}</span></summary>
       <div class="tokens">${c.cards.map((x) => picture(`/img/${x.id}`, x.name)).join("")}</div>${c.needs ? `<p class="soft"><b>You need:</b> ${esc(c.needs)}</p>` : ""}
       <ol class="rules">${c.how.map((x) => `<li>${esc(x)}</li>`).join("")}</ol></details>`).join("")}` : ""}
-    <details><summary>What ${esc(b.group.split(":")[0].toLowerCase())} means</summary><ul class="rules">${b.rules.map((r) => `<li>${esc(r)}</li>`).join("")}</ul>
-    <a class="more" href="#/brackets">All brackets and Game Changers</a></details></section>`;
+    <details><summary>The rules of bracket ${b.label}</summary><ul class="rules">${b.rules.map((r) => `<li>${esc(r)}</li>`).join("")}</ul>
+    <a class="more" href="#/brackets">All brackets</a></details></section>`;
 };
 
 // ---- swaps: Claude looks on the PC, we ask now and then how far it is
 let jobs = {}, cuts = new Set(), opened = "", card = "", at = 0, timer = 0;
 
-const swapRow = (n, s) => `<label class="swap"><input type="checkbox" checked data-of="${n}" data-cut="${esc(s.cut.name)}" data-add="${esc(s.add.name)}">
-  <span class="pair">${picture(`/img/${s.cut.id}`, s.cut.name)}<i>→</i>${picture(`/img/${s.add.id}`, s.add.name)}</span>
-  <span><b class="strong">Take out ${esc(s.cut.name)}</b><br><b class="have">Put in ${esc(s.add.name)}</b><br>${esc(s.why)}
-  ${s.loss ? `<br><span class="soft">You lose: ${esc(s.loss)}</span>` : ""}</span></label>`;
-const count = (n) => `Swap ${n} card${n === 1 ? "" : "s"}`;
-const weakerPanel = (d) => `<section class="panel" id="weaker"><h2>Make this deck weaker</h2><p class="soft">For a friendlier table. Swaps only use cards you own that no other deck is using.</p>
+const swapTile = (n, s) => `<article class="swap"><label><input type="checkbox" data-of="${n}" data-cut="${esc(s.cut.name)}" data-add="${esc(s.add.name)}">
+  <span class="pair">${picture(`/img/${s.cut.id}`, s.cut.name, "", `<i class="mark out">${icon("no")}</i>`)}${icon("right")}${
+    picture(`/img/${s.add.id}`, s.add.name, "", `<i class="mark in">${icon("yes")}</i>`)}</span>
+  <span class="says">${esc(s.short)}</span><span class="plain yes">${icon("yes")}Yes</span></label>
+  <details class="why"><summary>Why?</summary><p><b class="have">In:</b> ${esc(s.add.name)}</p><p><b class="strong">Out:</b> ${esc(s.cut.name)}</p>
+  <p>${esc(s.why)}</p>${s.loss ? `<p><b class="strong">You lose:</b> ${esc(s.loss)}</p>` : ""}</details></article>`;
+const count = (n) => n ? `Make ${n} swap${n === 1 ? "" : "s"}` : "Press Yes on the ones you like";
+const swapList = (n, swaps) => `<div class="swaps">${swaps.map((s) => swapTile(n, s)).join("")}</div><button class="go sticky" data-make="${n}" disabled>${count(0)}</button>`;
+const swapsTab = (d) => `${d.saved.map((s, i) => `<h2 class="group">${icon(i || s.label.startsWith("Go") ? "star" : "saved")}${esc(s.label)}</h2>
+    <p class="gap"><span class="chip ${s.fresh ? "" : "old"}">${icon(s.fresh ? "saved" : "warn")}${s.fresh ? `Saved ${esc(s.when)}` : "Deck changed since"}</span></p>
+    ${swapList(s.key, s.swaps)}`).join("") || `<p class="empty">${icon("swap")}<b>No swaps saved yet</b><span class="soft">Press Get swaps in the PC app. They show up here.</span></p>`}
+  ${d.weaker.length ? `<h2 class="group">${icon("down")}Make it weaker</h2>` : ""}
   ${d.weaker.map((w) => {
-    const job = d.jobs[`down:${w.number}`] || {}, ask = (text, style) => `<button class="${style}" data-weaker="${w.number}">${text}</button>`;
-    return `<details class="why" data-down="${w.number}" ${opened === String(w.number) ? "open" : ""}><summary>Weaker: bring it down to bracket ${w.label}</summary>
+    const job = d.jobs[`down:${w.number}`] || {}, ask = (text, style) => `<button class="${style}" data-weaker="${w.number}">${icon("swap")}${text}</button>`;
+    return `<details class="panel weaker" data-down="${w.number}" ${opened === String(w.number) || job.busy ? "open" : ""}><summary>${badge(d.bracket)}${icon("right")}<i class="level b${w.number}">${w.label}</i>
+        <b>Down to ${w.label}</b>${w.swaps.length ? `<span class="chip">${icon("saved")}${w.swaps.length}</span>` : ""}</summary>
       ${w.steps.map((x) => `<p>${esc(x)}</p>`).join("")}
-      ${w.swaps.map((s) => swapRow(w.number, s)).join("")}
-      ${w.swaps.length ? (w.left.length ? `<p class="soft">Still to do after these: ${esc(w.left.join(" "))}</p>` : `<p class="have">With all of these swaps it's bracket ${w.label}.</p>`)
-        : w.asked && !job.busy ? '<p class="soft">Claude has no swaps for this right now.</p>' : ""}
+      ${w.swaps.length ? `<p class="${w.left.length ? "soft" : "have"}">${w.left.length ? `Then still: ${esc(w.left.join(" "))}` : `All of these together make it a ${w.label}.`}</p>${swapList(w.number, w.swaps)}`
+        : w.asked && !job.busy ? '<p class="soft">Nothing found right now.</p>' : ""}
       ${job.error ? `<p class="strong">${esc(job.error)}</p>` : ""}
-      ${w.swaps.length ? `<button class="go" data-make="${w.number}">${count(w.swaps.length)}</button>` : ""}
-      ${job.busy ? `<p class="busy" data-step="down:${w.number}">${esc(job.step)}…</p><p class="soft">This takes a few minutes. You can keep looking around.</p>`
-        : ask(w.asked ? "Get new swaps" : "Get swaps", w.swaps.length ? "plain" : "go")}</details>`;
-  }).join("")}</section>`;
+      ${job.busy ? `<p class="busy" data-step="down:${w.number}">${esc(job.step)}…</p><p class="soft">A few minutes. You can look around.</p>`
+        : ask(w.asked ? "Look again" : "Get swaps", w.swaps.length ? "plain" : "go")}</details>`;
+  }).join("")}`;
 
 function toast(text, button, then) {
   const t = document.getElementById("toast");
@@ -135,15 +150,15 @@ function replacement() {  // the part under the big picture
   const box = document.getElementById("swap"), job = jobs[`card:${card}`] || {}, s = job.picks?.[at % job.picks.length], img = big.querySelector("img");
   big.classList.toggle("found", !!s);
   if (!card) box.innerHTML = "";
-  else if (job.busy) box.innerHTML = '<p class="busy">Finding a card you own…</p><p class="soft">About a minute. You can close this and keep looking.</p>';
-  else if (!s) box.innerHTML = `${job.error ? `<p class="strong">${esc(job.error)}</p>` : ""}<button class="go" data-do="find">Find a replacement</button>`;
+  else if (job.busy) box.innerHTML = '<p class="busy">Finding a card you own…</p><p class="soft">About a minute. You can close this.</p>';
+  else if (!s) box.innerHTML = `${job.error ? `<p class="strong">${esc(job.error)}</p>` : ""}<button class="go" data-do="find">${icon("swap")}Find a replacement</button>`;
   else {
     img.src = `/img/${s.id}`;
     img.alt = s.name;
     big.querySelector("p").innerHTML = `<span class="soft">Take out ${esc(card)}, put in</span><br><b class="have">${esc(s.name)}</b>`;
-    box.innerHTML = `<p>${esc(s.why)}</p>${s.loss ? `<p class="soft">You lose: ${esc(s.loss)}</p>` : ""}<p class="soft">Deck would be bracket ${esc(job.left)}</p>
-      <button class="go" data-do="swap">Swap them</button>${job.picks.length > 1 ? `<button class="plain" data-do="next">Another one (${at % job.picks.length + 1} of ${job.picks.length})</button>` : ""}
-      <button class="plain" data-do="close">Never mind</button>`;
+    box.innerHTML = `<details class="why"><summary>Why?</summary><p>${esc(s.why)}</p>${s.loss ? `<p class="soft">You lose: ${esc(s.loss)}</p>` : ""}</details>
+      <p class="soft">Bracket after: ${esc(job.left)}</p><button class="go" data-do="swap">${icon("yes")}Swap them</button>${job.picks.length > 1 ? `<button class="plain" data-do="next">Next one (${at % job.picks.length + 1} of ${job.picks.length})</button>` : ""}
+      <button class="plain" data-do="close">No</button>`;
   }
 }
 
@@ -158,14 +173,13 @@ async function makeSwaps(swaps) {
 
 const statsTab = (d) => {
   const most = Math.max(1, ...d.curve);
-  return `<div class="panels">
+  return `${d.saved.length ? `<a class="plain see" href="#/deck/${d.id}/swaps">${icon("saved")}See ${d.saved[0].swaps.length} saved swaps</a>` : ""}<div class="panels">
     ${d.bracket.number ? bracketPanel(d) : ""}
-    ${d.weaker.length ? weakerPanel(d) : ""}
-    <section class="panel"><h2>Mana curve</h2><div class="bars">${d.curve.map((n, i) =>
+    <section class="panel"><h2>Mana cost</h2><div class="bars">${d.curve.map((n, i) =>
       `<div>${n}<i style="height:${n / most * 110}px"></i>${i === 7 ? "7+" : i}</div>`).join("")}</div>
-      <p class="soft">Average cost ${d.average}, without lands</p></section>
+      <p class="soft">Average ${d.average}, without lands</p></section>
     <section class="panel"><h2>Card types</h2>${donut(d.types.map(([t, n]) => [...TYPES[t], n]), d.count, "cards")}</section>
-    ${d.pips.length ? `<section class="panel"><h2>Colours your cards cost</h2>${donut(d.pips.map(([c, n]) => [...COLOURS[c], n]),
+    ${d.pips.length ? `<section class="panel"><h2>Colours</h2>${donut(d.pips.map(([c, n]) => [...COLOURS[c], n]),
       d.pips.reduce((t, p) => t + p[1], 0), "symbols")}</section>` : ""}
     <section class="panel" id="tokens"><h2>Tokens to bring</h2><p class="soft">Looking them up…</p></section>
     ${d.leaders.length ? `<section class="panel"><h2>Commander</h2><div class="commander">${d.leaders.map((c) =>
@@ -184,7 +198,7 @@ function fillTokens(x) {
     ? '<p class="soft">Couldn\'t look them up just now. Open the deck again to retry.</p>'
     : !x.tokens.length ? '<p class="soft">This deck makes no tokens.</p>'
     : `<div class="tokens">${x.tokens.map((t) => picture(t.image || "", `${t.name} ${t.pt}`,
-        `<b>${esc(t.name)} ${esc(t.pt)}</b><br><span class="soft">${esc(t.made_by.length > 1 ? `${t.made_by.length} cards` : t.made_by[0])}</span>`,
+        `<b>${esc(t.name)} ${esc(t.pt)}</b>`,
         ).replace("data-name=", `data-by="${esc(t.made_by.join(", "))}" data-name=`)).join("")}</div>`);
 }
 
@@ -197,16 +211,16 @@ async function show(stay) {
     if (location.hash === "#/brackets") [html, title] = [await brackets(), "Brackets"];
     else if (!id) html = await home();
     else {
-      const d = await get(`/api/deck/${id}`), cards = tab === "cards";
+      const d = await get(`/api/deck/${id}`), cards = tab === "cards", swaps = tab === "swaps";
       if (turn !== shown) return;
       jobs = d.jobs;
       cuts = new Set(d.groups.filter((g) => !["Commander", "Companion", "Sideboard", "Maybe"].includes(g.name)).flatMap((g) => g.cards.map((c) => c.name)));
       title = d.name;
-      html = `<header class="art hero" style="${art(d.art)}"><a class="back" href="#/" aria-label="All decks">←</a><h1>${esc(d.name)}</h1>
-        <span class="line"><span>${d.count} cards · ${esc(d.value)}</span>${dots(d.colours)}</span></header>
-        <nav class="tabs"><a href="#/deck/${id}" ${cards ? "" : 'aria-current="page"'}>Stats</a>
-        <a href="#/deck/${id}/cards" ${cards ? 'aria-current="page"' : ""}>Cards</a></nav>${cards ? cardsTab(d) : statsTab(d)}`;
-      if (!cards) get(`/api/tokens/${id}`).catch(() => ({ tokens: null })).then((x) => turn === shown && fillTokens(x));
+      html = `<header class="art hero" style="${art(d.art)}"><a class="back" href="#/" aria-label="All decks">${icon("back")}</a>${badge(d.bracket)}<h1>${esc(d.name)}</h1>
+        <span class="line"><span>${d.count} cards <b class="gold">${esc(d.value)}</b></span>${dots(d.colours)}</span></header>
+        ${nav([[`#/deck/${id}`, "Deck", "chart"], [`#/deck/${id}/swaps`, "Swaps", "swap"], [`#/deck/${id}/cards`, "Cards", "cards"]],
+          `#/deck/${id}${cards ? "/cards" : swaps ? "/swaps" : ""}`)}${cards ? cardsTab(d) : swaps ? swapsTab(d) : statsTab(d)}`;
+      if (!cards && !swaps) get(`/api/tokens/${id}`).catch(() => ({ tokens: null })).then((x) => turn === shown && fillTokens(x));
     }
   } catch (e) {
     html = `<div class="top"><h1>Hmm</h1></div><p>${esc(e.message)}</p><p><button class="pill" onclick="show()">Try again</button></p>`;
@@ -232,7 +246,7 @@ app.addEventListener("click", async (e) => {
   const pic = e.target.closest("[data-big]");
   const b = e.target.closest("[data-weaker], [data-make]");
   if (pic) {
-    e.preventDefault();  // a picture inside a swap's label must not untick it
+    e.preventDefault();  // a picture inside a swap's label must not tick it
     const mine = deckId() && !pic.dataset.by && !pic.closest(".swap") && cuts.has(pic.dataset.name);
     enlarge(pic.dataset.big, pic.dataset.by ? `${pic.dataset.name}, made by ${pic.dataset.by}` : pic.dataset.name, false, mine ? pic.dataset.name : "");
   } else if (b) {
@@ -246,11 +260,12 @@ app.addEventListener("click", async (e) => {
 });
 app.addEventListener("change", (e) => {
   const n = e.target.dataset.of, on = n && app.querySelectorAll(`[data-of="${n}"]:checked`).length, b = n && app.querySelector(`[data-make="${n}"]`);
-  if (b) [b.textContent, b.disabled] = [count(on), !on];
+  if (b) [b.innerHTML, b.disabled] = [(on ? icon("yes") : "") + count(on), !on];
 });
 app.addEventListener("toggle", (e) => { const n = e.target.dataset?.down; if (n && e.target.isConnected) opened = e.target.open ? n : opened === n ? "" : opened; }, true);
 big.addEventListener("click", async (e) => {
   if (!e.target.closest("#swap")) return big.close();
+  if (e.target.closest("details")) return;
   const b = e.target.closest("[data-do]"), job = jobs[`card:${card}`];
   if (!b) return;
   if (b.dataset.do === "close") return big.close();

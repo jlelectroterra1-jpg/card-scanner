@@ -26,6 +26,7 @@ import brackets
 import deckrules
 from currency import money
 from decks import DeckStore
+from decks_view import advisor_short, when
 from userdb import CARDS_DB_PATH, USER_DB_PATH, UserDB, UserDBError
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -107,10 +108,9 @@ def act(path, what, deck_id, said):
             swaps = [dict(cut=str(s["cut"]), add=str(s["add"])) for s in said["swaps"]][:advisor.MAX_SWAPS]
             if not swaps:
                 raise advisor.AdviceError("Choose at least one swap.")
-            was = advisor.load_state(db, deck_id).get("confirmed") == advisor.list_stamp(coached(store, deck_id))
+            before = advisor.list_stamp(coached(store, deck_id))
             undo = advisor.make_swaps(db, store, deck_id, swaps)
-            if was:  # you had confirmed the list in the PC app, and this is the only change since
-                advisor.save_state(db, deck_id, confirmed=advisor.list_stamp(coached(store, deck_id)))
+            advisor.list_changed(db, deck_id, coached(store, deck_id), before)
             for s in swaps:
                 JOBS.pop((deck_id, f"card:{s['cut']}"), None)
             return dict(undo=undo)
@@ -179,14 +179,16 @@ class Decks:
                                            WHERE dc.deck_id = ? AND dc.role IN ('commander', 'partner')""", (d["deck_id"],))
             count = self.db.conn.execute("""SELECT COALESCE(SUM(quantity), 0) FROM deck_cards WHERE deck_id = ?
                                             AND role IN ('commander', 'partner', 'main')""", (d["deck_id"],)).fetchone()[0]
-            out.append(dict(id=d["deck_id"], name=d["name"], count=count, value=self.money(d["value"]), art=self.art(card),
+            number = (found.get(d["deck_id"]) or {}).get("number") or 2
+            saved = advisor.saved_swaps(self.db, d["deck_id"], number, coached(self.store, d["deck_id"])) if advisor.load_state(self.db, d["deck_id"]) else []
+            out.append(dict(id=d["deck_id"], name=d["name"], count=count, swaps=len(saved[0]["swaps"]) if saved else 0, value=self.money(d["value"]), art=self.art(card),
                             commander=card.get("name") or "", bracket=self.bracket(found.get(d["deck_id"])), colours=deckrules.colour_identity(*(r[0] for r in rows))))
         return out
 
     def bracket(self, b):
         b = b or dict(number=0, why=[], explain=[], checked=False, changers=[])
         n = b["number"]
-        return dict(number=n, label=brackets.SHORT.get(n, ""), group=brackets.GROUPS[n], why=b["why"], explain=b["explain"], checked=b["checked"],
+        return dict(number=n, label=brackets.SHORT.get(n, ""), group="Friendly" if n == 2 else brackets.GROUPS[n].split(": ")[-1], why=b["why"], explain=b["explain"], checked=b["checked"],
                     changers=len(b["changers"]), rules=brackets.RULES.get(n, []))
 
     def shown_combos(self, b, main):
@@ -231,9 +233,19 @@ class Decks:
             known = (brackets.known_pairs(names) or []) + [c for c in (res or {}).get("pairs") or [] if isinstance(c, dict)]
             there = brackets.bracket(cards, known, names)[0] <= n
             out.append(dict(number=n, label=brackets.SHORT[n], steps=steps, asked=bool(res), left=[] if there else brackets.steps(cards, known, n),
-                            swaps=[dict(cut=dict(id=ids[s["cut"]], name=s["cut"]), add=self.shown(s["add"]), why=s["why"], loss=s.get("loss") or "")
-                                   for s in swaps]))
+                            swaps=self.shown_swaps(swaps, ids)))
         return out
+
+    def shown_swaps(self, swaps, ids):
+        return [dict(cut=dict(id=ids[s["cut"]], name=s["cut"]), add=self.shown(s["add"]), why=s["why"], loss=s.get("loss") or "",
+                     short=s.get("short") or advisor_short(s["why"])) for s in swaps]
+
+    def saved(self, deck_id, found, main):
+        """The swaps Claude found in the PC app (going down a bracket has its own list, in weaker)."""
+        now, ids = (found or {}).get("number") or 2, {r["name"]: r["scryfall_id"] for r in main}
+        return [dict(key=s["key"], label=f"Go up to {s['key']}" if int(s["key"]) > now else "Stronger, same bracket", fresh=s["fresh"], when=when(s["when"]),
+                     plan=s["result"].get("plan") or "", swaps=self.shown_swaps(s["swaps"], ids))
+                for s in advisor.saved_swaps(self.db, deck_id, now, main) if s["swaps"] and not s["key"].startswith("down")]
 
     def _cards(self, deck_id):
         rows = self.store.deck_cards(deck_id)
@@ -267,7 +279,7 @@ class Decks:
         return dict(id=deck_id, name=info["name"], count=sum(r["qty"] for r in main),
                     value=self.money(sum(r["value"] for r in main)), art=self.art(leaders[0] if leaders else None),
                     colours=deckrules.colour_identity(*(r["color_identity"] for r in leaders)),
-                    bracket=self.bracket(found), weaker=self.weaker(deck_id, found, main), jobs=self.jobs(deck_id),
+                    bracket=self.bracket(found), weaker=self.weaker(deck_id, found, main), saved=self.saved(deck_id, found, main), jobs=self.jobs(deck_id),
                     combos=self.shown_combos(found, main),
                     leaders=[dict(id=r["scryfall_id"], name=r["name"]) for r in leaders],
                     groups=[dict(name=g, count=sum(c["qty"] for c in groups[g]), cards=groups[g]) for g in order if g in groups],
