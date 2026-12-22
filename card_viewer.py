@@ -12,7 +12,7 @@ import cv2
 import numpy as np
 import requests
 
-from ui import BUTTON, BUTTON_HI, MUTED, TEXT, YELLOW, Dialog, Painter
+from ui import SmoothDraw, BUTTON, BUTTON_HI, MUTED, TEXT, YELLOW, Dialog, Painter
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 XL_DIR = os.path.join(HERE, "data", "img_xl")
@@ -139,7 +139,7 @@ class CardViewer(Dialog):
         return (W - cw) // 2, (H - ch) // 2 + 6, cw, ch
 
     def draw(self, canvas_bgr):
-        from PIL import Image, ImageDraw
+        from PIL import Image
         H, W = canvas_bgr.shape[:2]
         dim = (canvas_bgr.astype(np.float32) * 0.18).astype(np.uint8)
         x, y, cw, ch = self.card_box(W, H)
@@ -169,7 +169,7 @@ class CardViewer(Dialog):
                 region[m] = big[sy0:sy0 + h, sx0:sx0 + w][m]
         p = Painter(W, H)
         p.img = Image.fromarray(cv2.cvtColor(dim, cv2.COLOR_BGR2RGB))
-        p.d = ImageDraw.Draw(p.img)
+        p.d = SmoothDraw(p.img)
         if img is None:
             p.d.rounded_rectangle((x, y, x + cw, y + ch), radius=14, fill=BUTTON)
         state = self.state.get(self.faces[self.face])

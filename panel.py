@@ -10,16 +10,17 @@ from PIL import Image, ImageDraw, ImageFont
 
 FONT_DIR = os.path.join(os.environ.get("WINDIR", r"C:\Windows"), "Fonts")
 
-BG = (22, 23, 26)
-CARD_BG = (32, 34, 39)
-BUTTON = (44, 47, 54)
-BUTTON_HI = (64, 68, 78)
-TEXT = (238, 238, 242)
-MUTED = (150, 153, 162)
-GREEN = (88, 200, 120)
-YELLOW = (255, 196, 70)
-RED = (240, 96, 96)
-GOLD = (255, 186, 60)
+BG = (14, 16, 25)
+CARD_BG = (25, 28, 42)
+BUTTON = (41, 46, 66)
+BUTTON_HI = (66, 74, 106)
+EDGE = (45, 51, 73)  # thin outline round cards
+TEXT = (240, 242, 250)
+MUTED = (156, 164, 188)
+GREEN = (76, 211, 138)
+YELLOW = (255, 203, 92)
+RED = (255, 112, 112)
+GOLD = (255, 192, 74)
 RARITY = {"common": (160, 164, 172), "uncommon": (170, 200, 222), "rare": (228, 196, 100),
           "mythic": (240, 130, 60), "special": (180, 140, 240), "bonus": (180, 140, 240)}
 HIGH_VALUE = 5.0
@@ -32,6 +33,42 @@ def _font(names, size):
         except OSError:
             continue
     return ImageFont.load_default(size)
+
+
+class SmoothDraw(ImageDraw.ImageDraw):
+    """ImageDraw whose rounded corners and circles have smooth edges (Pillow's own are jagged)."""
+    _masks = {}
+
+    def _corner(self, r):
+        if r not in self._masks:
+            big = Image.new("L", (r * 8, r * 8), 0)
+            ImageDraw.Draw(big).ellipse((0, 0, r * 16 - 1, r * 16 - 1), fill=255)
+            tl = big.resize((r, r), Image.LANCZOS)
+            tr = tl.transpose(Image.FLIP_LEFT_RIGHT)
+            self._masks[r] = (tl, tr, tl.transpose(Image.FLIP_TOP_BOTTOM), tr.transpose(Image.FLIP_TOP_BOTTOM))
+        return self._masks[r]
+
+    def rounded_rectangle(self, xy, radius=0, fill=None, outline=None, width=1, **kw):
+        x0, y0, x1, y1 = (int(round(v)) for v in xy)
+        if outline is not None and fill is not None and x1 - x0 > 2 * width and y1 - y0 > 2 * width:
+            self.rounded_rectangle((x0, y0, x1, y1), radius, outline)
+            return self.rounded_rectangle((x0 + width, y0 + width, x1 - width, y1 - width), max(radius - width, 0), fill)
+        r = min(int(radius), (x1 - x0 + 1) // 2, (y1 - y0 + 1) // 2)
+        if fill is None or outline is not None or kw or r < 1 or self.im.mode != "RGB":
+            return super().rounded_rectangle((x0, y0, x1, y1), radius, fill, outline, width, **kw)
+        if x1 - x0 >= 2 * r:
+            self.rectangle((x0 + r, y0, x1 - r, y1), fill=fill)
+        if y1 - y0 >= 2 * r:
+            self.rectangle((x0, y0 + r, x1, y1 - r), fill=fill)
+        for mask, (x, y) in zip(self._corner(r), ((x0, y0), (x1 - r + 1, y0), (x0, y1 - r + 1),
+                                                  (x1 - r + 1, y1 - r + 1))):
+            self._image.paste(fill, (x, y), mask)
+
+    def ellipse(self, xy, fill=None, outline=None, width=1):
+        x0, y0, x1, y1 = xy
+        if fill is None or outline is not None or abs((x1 - x0) - (y1 - y0)) > 0.5 or self.im.mode != "RGB":
+            return super().ellipse(xy, fill, outline, width)
+        self.rounded_rectangle(xy, radius=(x1 - x0 + 1) // 2, fill=fill)
 
 
 def _money(view, usd):
@@ -91,7 +128,7 @@ class Panel:
     @staticmethod
     def _paste(img, bgr, x, y, w, h, radius=6):
         if bgr is None:
-            ImageDraw.Draw(img).rounded_rectangle((x, y, x + w, y + h), radius=radius, fill=BUTTON)
+            SmoothDraw(img).rounded_rectangle((x, y, x + w, y + h), radius=radius, fill=BUTTON)
             return
         tile = Image.fromarray(cv2.cvtColor(cv2.resize(bgr, (w, h), interpolation=cv2.INTER_AREA), cv2.COLOR_BGR2RGB))
         mask = Image.new("L", (w, h), 0)
@@ -157,7 +194,7 @@ class Panel:
         p = 16
         last = v["last"]
         if last is None:
-            d.rounded_rectangle((p, top, self.W - p, top + 250), radius=12, fill=CARD_BG)
+            d.rounded_rectangle((p, top, self.W - p, top + 250), radius=12, fill=CARD_BG, outline=EDGE)
             d.text((self.W / 2, top + 95), "Put a card in the box", font=self.f["name"], fill=TEXT, anchor="mm")
             for i, line in enumerate(["Press Start Scan, then it scans by itself" if not v.get("auto_scan") else
                                       "It scans by itself when the card holds still.",
@@ -165,7 +202,7 @@ class Panel:
                                       "and keep going."]):
                 d.text((self.W / 2, top + 130 + i * 20), line, font=self.f["small"], fill=MUTED, anchor="mm")
             return top + 262
-        d.rounded_rectangle((p, top, self.W - p, top + 250), radius=12, fill=CARD_BG)
+        d.rounded_rectangle((p, top, self.W - p, top + 250), radius=12, fill=CARD_BG, outline=EDGE)
         iw, ih = 148, 206
         self._paste(img, last["image"], p + 10, top + 10, iw, ih)
         buttons.append((p + 10, top + 10, p + 10 + iw, top + 10 + ih, "view_last"))  # click = large viewer
@@ -392,7 +429,7 @@ class Panel:
         if key == self._key and self._cache is not None:
             return self._cache
         img = Image.new("RGB", (self.W, self.H), BG)
-        d = ImageDraw.Draw(img)
+        d = SmoothDraw(img)
         buttons = []
         if view.get("deck_mode"):
             self._deck_header(d, view)

@@ -255,14 +255,16 @@ class DeckWorkflowTest(unittest.TestCase):
         self.assertTrue(text.startswith("Commander\n1 Atraxa, Praetors' Voice"))
         self.assertIn("2 Island", text)
 
-        # 15-16. delete the deck: Collection cards stay, its copies become free
+        # 15-16. take the deck apart: Collection cards stay, its copies become free
         owned_before_delete = {n: udb.copies_owned(n) for n in names}
-        s.decks_screen.delete()
-        self.answer(s, True)
+        s.decks_screen.take_apart()
+        self.answer(s, "apart")
         self.assertIsNone(udb.deck(deck))
-        self.assertEqual({n: udb.copies_owned(n) for n in names}, owned_before_delete)
+        # the scanned Rhystic Study that was only in the deck joins the Collection
+        self.assertEqual({n: udb.copies_owned(n) for n in names},
+                         dict(owned_before_delete, **{"Rhystic Study": owned_before_delete["Rhystic Study"] + 1}))
         self.assertEqual(udb.availability(sol_lot)["available"], 1)
-        self.assertEqual(udb.availability(rhystic_lot)["available"], 0)  # Other Deck untouched
+        self.assertEqual(udb.availability(rhystic_lot)["available"], 1)  # the scanned copy; Other Deck keeps its own
         used = udb.conn.execute("SELECT COUNT(*) FROM deck_cards WHERE collection_item_id IS NOT NULL").fetchone()[0]
         self.assertEqual(used, 1)  # only Other Deck's Rhystic Study is still allocated
         # the scanned cards that were added to the Collection are still there

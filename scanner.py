@@ -186,6 +186,8 @@ class Scanner:
         self.collection_screen = None
         self._screen_hits = []
         self._nav_hits = []
+        self.mouse = (-1, -1)
+        self._footer = (None, None)
         # Permanent collection/deck database (not used by the scanner screen yet). A
         # problem with it must never stop scanning, so failures are only reported.
         self.userdb = None
@@ -626,14 +628,14 @@ class Scanner:
         self.tab = tab
 
     def draw_nav(self, width):
-        from ui import BUTTON_HI, MUTED as UI_MUTED, NAV_BG, Painter
+        from ui import GOLD, MUTED as UI_MUTED, NAV_BG, Painter
         p = Painter(width, NAV_H, NAV_BG)
         x = 12
         for key, label in TABS:
             w = p.f["tab"].getlength(label) + 30
             active = key == self.tab
             if active:
-                p.d.rounded_rectangle((x, 5, x + w, NAV_H - 5), radius=8, fill=BUTTON_HI)
+                p.d.rounded_rectangle((x + 12, NAV_H - 4, x + w - 12, NAV_H - 1), radius=2, fill=GOLD)
             p.text((x + w / 2, NAV_H / 2), label, font="tab", fill=(238, 238, 242) if active else UI_MUTED,
                    anchor="mm")
             p.hit((x, 0, x + w, NAV_H), ("tab", key))
@@ -677,7 +679,29 @@ class Scanner:
         canvas = np.vstack([self.draw_nav(width), body])
         if self.dialog is not None:
             canvas = self.dialog.draw(canvas)
+        box = self.hovered()
+        if box:
+            from ui import highlight
+            highlight(canvas, box)
         return canvas
+
+    def hovered(self):
+        """The clickable box under the mouse (the smallest, if they overlap), or None."""
+        if self.dialog is not None:
+            hits, dx, dy = getattr(self.dialog, "hits", []), 0, 0
+        elif self.mouse[1] < NAV_H:
+            hits, dx, dy = self._nav_hits, 0, 0
+        elif self.tab == "scanner":
+            hits, dx, dy = self.panel_buttons, VIEW_W, NAV_H
+        else:
+            hits, dx, dy = self._screen_hits, 0, NAV_H
+        x, y = self.mouse[0] - dx, self.mouse[1] - dy
+        under = [h[:4] for h in hits if h[4] is not None and h[0] <= x <= h[2] and h[1] <= y <= h[3]
+                 and h[3] - h[1] < 200]  # (not a full-size card picture)
+        if not under:
+            return None
+        x0, y0, x1, y1 = min(under, key=lambda b: (b[2] - b[0]) * (b[3] - b[1]))
+        return x0 + dx, y0 + dy, x1 + dx, y1 + dy
 
     # ---- camera ---------------------------------------------------------
 
@@ -1124,12 +1148,30 @@ class Scanner:
         else:
             put(canvas, "Drag a box where your cards will land", (20, 40), YELLOW, 0.8)
 
-        put(canvas, self.status, (12, VIEW_H + 24), self.status_color, 0.6)
-        put(canvas, "P = start/stop scanning  -  SPACE = scan one card now  -  R = another identical copy  -  "
-                    "B = learn background  -  C = next / reload camera  -  drag the video to move the box  -  Q = quit",
-            (12, VIEW_H + 52), GREY, 0.42)
+        canvas[VIEW_H:, :VIEW_W] = self.draw_footer()
         self.draw_panel(canvas)
         return canvas
+
+    def draw_footer(self):
+        """The status line and the keyboard keys under the camera picture (redrawn when the status changes)."""
+        key = (self.status, self.status_color)
+        if self._footer[0] != key:
+            from ui import BUTTON, MUTED as UI_MUTED, NAV_BG, Painter
+            p = Painter(VIEW_W, FOOTER_H, NAV_BG)
+            p.d.ellipse((14, 16, 24, 26), fill=tuple(self.status_color[::-1]))
+            p.text((34, 21), self.status, font="name", anchor="lm", width=VIEW_W - 50)
+            x = 14
+            for k, what in (("P", "start / stop"), ("Space", "scan one"), ("R", "same card again"),
+                            ("B", "learn background"), ("C", "next / reload camera"), ("Q", "quit")):
+                w = p.f["label"].getlength(k) + 14
+                p.d.rounded_rectangle((x, 42, x + w, 61), radius=5, fill=BUTTON)
+                p.text((x + w / 2, 51), k, font="label", anchor="mm")
+                p.text((x + w + 6, 51), what, font="small", fill=UI_MUTED, anchor="lm")
+                x += w + 6 + p.f["small"].getlength(what) + 16
+            p.text((x, 51), "Drag the video to move the box", font="small", fill=UI_MUTED, anchor="lm",
+                   width=VIEW_W - x - 8)
+            self._footer = (key, p.to_bgr())
+        return self._footer[1]
 
     def draw_panel(self, canvas):
         view, key = self.panel_view()
@@ -1241,6 +1283,7 @@ class Scanner:
     # ---- input ----------------------------------------------------------
 
     def on_mouse(self, event, x, y, flags, _):
+        self.mouse = (x, y)
         if self.dialog is not None:
             if event == cv2.EVENT_LBUTTONDOWN:
                 self.dialog.click(x, y)

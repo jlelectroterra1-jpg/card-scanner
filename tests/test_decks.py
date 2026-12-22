@@ -402,6 +402,75 @@ Deck
         self.assertEqual(sum(r["quantity"] for r in again), 7)
 
 
+class OwnedDeckTests(DeckBase):
+    """An imported deck is owned; deleting it removes its copies; taking it apart frees them."""
+    LIST = "Commander\n1 Atraxa, Praetors' Voice\nDeck\n1 Sol Ring\n1 Arcane Signet\n6 Island\nMaybeboard\n1 Ponder"
+    NAMES = ("Atraxa, Praetors' Voice", "Sol Ring", "Arcane Signet", "Island", "Ponder")
+
+    def owned(self):
+        return [self.db.copies_owned(n) for n in self.NAMES]
+
+    def used(self):
+        return self.db.conn.execute("SELECT COALESCE(SUM(quantity), 0) FROM deck_cards "
+                                    "WHERE collection_item_id IS NOT NULL").fetchone()[0]
+
+    def imported(self, name):
+        deck = self.st.create_deck(name)
+        self.st.commit_import(deck, self.st.parse_decklist(self.LIST), physical=True)
+        return deck, self.st.collect(deck)
+
+    def setUp(self):
+        super().setUp()
+        self.own(self.card("Sol Ring"), quantity=2)
+        self.own(self.card("Arcane Signet"))
+        self.other = self.st.create_deck("Other")
+        self.st.add_card(self.other, self.card("Arcane Signet"))  # the only copy is in another deck
+        self.own(self.card("Island"), quantity=2)
+        self.before = self.owned()
+
+    def test_import_adds_only_what_you_lack(self):
+        deck, added = self.imported("Mine")
+        self.assertEqual(added, 1 + 0 + 1 + 4)  # commander, a second Signet, 4 more Islands; Sol Ring was free
+        self.assertEqual(self.owned(), [1, 2, 2, 6, 0])  # the maybeboard isn't owned
+        self.assertEqual(self.st.collect(deck), 0)  # never counted twice
+
+    def test_delete_takes_only_this_decks_copies(self):
+        deck, _ = self.imported("Mine")
+        self.assertEqual(self.st.delete_with_cards(deck), 9)
+        self.assertIsNone(self.db.deck(deck))
+        self.assertEqual(self.owned(), [0, 1, 1, 0, 0])  # the spare Sol Ring and Other's Signet stay
+        self.assertEqual(self.used(), 1)
+        self.assertTrue(os.listdir(userdb.BACKUP_DIR))
+
+    def test_take_apart_keeps_the_cards(self):
+        deck, _ = self.imported("Mine")
+        have = self.owned()
+        self.st.take_apart(deck)
+        self.assertEqual((self.owned(), self.used(), self.db.deck(deck)), (have, 1, None))
+
+    def test_take_apart_adds_scanned_but_not_planned_cards(self):
+        deck = self.st.create_deck("Scanned")
+        self.st.add_card(deck, self.card("Ponder"), physical=True, source="scan")
+        self.st.add_card(deck, self.card("Counterspell"))  # planned, not owned
+        self.assertEqual(self.st.take_apart(deck), 1)
+        self.assertEqual((self.db.copies_owned("Ponder"), self.db.copies_owned("Counterspell")), (1, 0))
+
+    def test_i_own_all_these(self):
+        deck = self.st.create_deck("Earlier import")
+        self.st.commit_import(deck, self.st.parse_decklist(self.LIST))
+        self.assertEqual(self.owned(), self.before)
+        self.st.collect(deck, everything=True)
+        self.assertEqual(self.owned(), [1, 2, 2, 6, 0])
+
+    def test_no_backup_no_change(self):
+        deck, _ = self.imported("Mine")
+        have = self.owned()
+        self.db.backup = lambda reason: (_ for _ in ()).throw(OSError("disk full"))
+        for fn in (self.st.delete_with_cards, self.st.take_apart):
+            self.assertRaises(userdb.UserDBError, fn, deck)
+        self.assertEqual((self.owned(), self.db.deck(deck)["name"]), (have, "Mine"))
+
+
 class PhaseFourQuestionsTests(DeckBase):
     def test_queries_the_analyser_will_need(self):
         self.own(self.card("Sol Ring"), quantity=2)

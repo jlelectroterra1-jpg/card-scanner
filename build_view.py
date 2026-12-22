@@ -132,7 +132,7 @@ class BuildPanel:
             r = self.running
             p.d.rounded_rectangle((x0, by, x1, by + 44), radius=10, fill=BUTTON_HI)
             p.d.rounded_rectangle((x0, by, x0 + max(20, (x1 - x0) * r["progress"]), by + 44), radius=10,
-                                  fill=(52, 120, 76))
+                                  fill=(40, 120, 84))
             p.text(((x0 + x1) / 2, by + 22), r["text"], font="button", anchor="mm")
         else:
             p.button((x0, by, x1, by + 44), "Rebuild Deck" if self.result else "Build Deck",

@@ -12,7 +12,7 @@ from currency import display_currency, money
 from decks import DeckStore
 from decks_view import Images, _wrap, confirm_undo
 from providers import CommanderSpellbookProvider, edhrec_url
-from ui import (BG, BUTTON, BUTTON_HI, CARD_BG, GOLD, GREEN, MUTED, RED, TEXT, YELLOW, Dialog, Painter)
+from ui import (SmoothDraw, BG, BUTTON, BUTTON_HI, CARD_BG, GOLD, GREEN, MUTED, RED, TEXT, YELLOW, Dialog, Painter)
 from userdb import UserDB, UserDBError
 
 LEFT_W = 340
@@ -213,7 +213,7 @@ class AnalyseScreen:
             text, colour = toast
             w = p.f["body"].getlength(text) + 30
             x0 = RX + (self.W - RX - w) / 2
-            p.d.rounded_rectangle((x0, self.H - 44, x0 + w, self.H - 12), radius=16, fill=(40, 42, 48))
+            p.d.rounded_rectangle((x0, self.H - 44, x0 + w, self.H - 12), radius=16, fill=(46, 52, 75))
             p.text((x0 + 15, self.H - 28), text, fill=colour, anchor="lm")
         self._key, self._cache = key, (p.to_bgr(), p.hits)
         return self._cache
@@ -304,7 +304,7 @@ class AnalyseScreen:
         if self.running:
             r = self.running
             p.d.rounded_rectangle((x0, by, x1, by + 44), radius=10, fill=BUTTON)
-            p.d.rounded_rectangle((x0, by, x0 + max(20, LEFT_W * r["progress"]), by + 44), radius=10, fill=(52, 120, 76))
+            p.d.rounded_rectangle((x0, by, x0 + max(20, LEFT_W * r["progress"]), by + 44), radius=10, fill=(40, 120, 84))
             p.text(((x0 + x1) / 2, by + 22), r["text"], font="button", anchor="mm")
         else:
             label = "Re-analyse Deck" if (self.result is not None and self.stale) else "Analyse Deck"
@@ -1365,11 +1365,11 @@ class TagDialog(Dialog):
     def draw(self, canvas_bgr):
         import cv2
         import numpy as np
-        from PIL import Image, ImageDraw
+        from PIL import Image
         H, W = canvas_bgr.shape[:2]
         p = Painter(W, H)
         p.img = Image.fromarray(cv2.cvtColor((canvas_bgr * 0.35).astype(np.uint8), cv2.COLOR_BGR2RGB))
-        p.d = ImageDraw.Draw(p.img)
+        p.d = SmoothDraw(p.img)
         bw, bh = 640, 400
         x0, y0 = (W - bw) // 2, (H - bh) // 2
         p.d.rounded_rectangle((x0, y0, x0 + bw, y0 + bh), radius=14, fill=CARD_BG, outline=BUTTON_HI)
@@ -1430,11 +1430,11 @@ class InteractionsDialog(Dialog):
     def draw(self, canvas_bgr):
         import cv2
         import numpy as np
-        from PIL import Image, ImageDraw
+        from PIL import Image
         H, W = canvas_bgr.shape[:2]
         p = Painter(W, H)
         p.img = Image.fromarray(cv2.cvtColor((canvas_bgr * 0.35).astype(np.uint8), cv2.COLOR_BGR2RGB))
-        p.d = ImageDraw.Draw(p.img)
+        p.d = SmoothDraw(p.img)
         x0, y0, x1, y1 = 160, 30, W - 160, H - 30
         p.d.rounded_rectangle((x0, y0, x1, y1), radius=14, fill=CARD_BG, outline=BUTTON_HI)
         p.text((x0 + 24, y0 + 18), self.title, font="name", fill=YELLOW, width=x1 - x0 - 48)
@@ -1497,11 +1497,11 @@ class FindCutDialog(Dialog):
     def draw(self, canvas_bgr):
         import cv2
         import numpy as np
-        from PIL import Image, ImageDraw
+        from PIL import Image
         H, W = canvas_bgr.shape[:2]
         p = Painter(W, H)
         p.img = Image.fromarray(cv2.cvtColor((canvas_bgr * 0.35).astype(np.uint8), cv2.COLOR_BGR2RGB))
-        p.d = ImageDraw.Draw(p.img)
+        p.d = SmoothDraw(p.img)
         x0, y0, x1, y1 = 80, 16, W - 80, H - 16
         p.d.rounded_rectangle((x0, y0, x1, y1), radius=14, fill=CARD_BG, outline=BUTTON_HI)
         f = self.found
@@ -1537,7 +1537,7 @@ class FindCutDialog(Dialog):
         self.scroll = max(0, min(self.scroll, max(0, len(opts) - vis)))
         for k in range(self.scroll, min(len(opts), self.scroll + vis)):
             o = opts[k]
-            p.d.rounded_rectangle((x0 + 20, y, x1 - 20, y + box_h - 8), radius=10, fill=(40, 42, 48))
+            p.d.rounded_rectangle((x0 + 20, y, x1 - 20, y + box_h - 8), radius=10, fill=(46, 52, 75))
             oid, oimg = sc.printing(o["out"])
             p.paste(sc.images.small(oid, oimg), x0 + 30, y + 8, 56, 78, radius=4)
             p.hit((x0 + 30, y + 8, x0 + 86, y + 86), ("view", o["out"]))

@@ -12,7 +12,7 @@ import requests
 
 from collection import (COLOURS, CONDITION_LABELS, RARITIES, SORTS, TYPES, CollectionStore, finish_label)
 from currency import display_currency
-from ui import (BG, BUTTON, BUTTON_HI, CARD_BG, GOLD, GREEN, MUTED, RED, ROW_ALT, ROW_SEL, TEXT, YELLOW, Dialog,
+from ui import (SmoothDraw, BG, BUTTON, BUTTON_HI, CARD_BG, GOLD, GREEN, MUTED, RED, ROW_ALT, ROW_SEL, TEXT, YELLOW, Dialog,
                 Painter, open_folder)
 from userdb import CONDITIONS, FINISHES, UserDBError
 
@@ -165,7 +165,7 @@ class CollectionScreen:
             text, colour = toast
             w = p.f["body"].getlength(text) + 30
             x0 = (LIST_X0 + LIST_X1 - w) / 2
-            p.d.rounded_rectangle((x0, self.H - 44, x0 + w, self.H - 12), radius=16, fill=(40, 42, 48))
+            p.d.rounded_rectangle((x0, self.H - 44, x0 + w, self.H - 12), radius=16, fill=(46, 52, 75))
             p.text((x0 + 15, self.H - 28), text, fill=colour, anchor="lm")
         self._key, self._cache = key, (p.to_bgr(), p.hits)
         return self._cache
@@ -859,11 +859,11 @@ class ImportPreview(Dialog):
 
     def draw(self, canvas_bgr):
         import numpy as np
-        from PIL import Image, ImageDraw
+        from PIL import Image
         H, W = canvas_bgr.shape[:2]
         p = Painter(W, H)
         p.img = Image.fromarray(cv2.cvtColor((canvas_bgr * 0.35).astype(np.uint8), cv2.COLOR_BGR2RGB))
-        p.d = ImageDraw.Draw(p.img)
+        p.d = SmoothDraw(p.img)
         x0, y0, x1, y1 = 80, 30, W - 80, H - 30
         p.d.rounded_rectangle((x0, y0, x1, y1), radius=14, fill=CARD_BG, outline=BUTTON_HI)
         p.text((x0 + 24, y0 + 20), f"Import {self.filename} into {self.collection_name}", font="name", fill=YELLOW,
@@ -994,11 +994,11 @@ class PrintingPicker(Dialog):
 
     def draw(self, canvas_bgr):
         import numpy as np
-        from PIL import Image, ImageDraw
+        from PIL import Image
         H, W = canvas_bgr.shape[:2]
         p = Painter(W, H)
         p.img = Image.fromarray(cv2.cvtColor((canvas_bgr * 0.35).astype(np.uint8), cv2.COLOR_BGR2RGB))
-        p.d = ImageDraw.Draw(p.img)
+        p.d = SmoothDraw(p.img)
         x0, y0, x1, y1 = 60, 20, W - 60, H - 20
         p.d.rounded_rectangle((x0, y0, x1, y1), radius=14, fill=CARD_BG, outline=BUTTON_HI)
         p.text((x0 + 24, y0 + 18), self.title, font="name", fill=YELLOW, width=x1 - x0 - 48)

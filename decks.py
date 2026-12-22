@@ -11,6 +11,7 @@ import io
 import json
 import os
 import re
+import sqlite3
 from datetime import datetime
 
 import deckrules
@@ -423,6 +424,45 @@ class DeckStore:
                 self.udb.log_import("deck_scan", collection_id or self.udb.default_collection_id(), n, _conn=c)
         return n
 
+    def collect(self, deck_id, collection_id=None, everything=False):
+        """Put the deck's cards you really have (physical) in the Collection: free copies you already own
+        are linked first, only the rest are added. everything=True: you have the whole deck (not its
+        maybeboard). Returns copies added."""
+        if everything:
+            with self.udb.transaction() as c:
+                c.execute("UPDATE deck_cards SET physical = 1 WHERE deck_id = ? AND role != 'maybe' "
+                          "AND collection_item_id IS NULL", (deck_id,))
+        self.allocate(deck_id)
+        ids = [r[0] for r in self.conn.execute("SELECT id FROM deck_cards WHERE deck_id = ? AND physical = 1 "
+                                               "AND collection_item_id IS NULL", (deck_id,))]
+        return self.add_to_collection(ids, collection_id)
+
+    def _backup(self, reason):
+        try:
+            self.udb.backup(reason)
+        except (OSError, sqlite3.Error) as e:
+            raise UserDBError(f"Nothing changed - couldn't make a safety backup first ({e})") from e
+
+    def take_apart(self, deck_id, collection_id=None):
+        """The real deck was taken apart: its cards stay in (or join) the Collection as free copies and
+        the deck goes. Returns copies added to the Collection."""
+        self._backup("before-taking-deck-apart")
+        n = self.collect(deck_id, collection_id)
+        self.udb.delete_deck(deck_id)
+        return n
+
+    def delete_with_cards(self, deck_id):
+        """Delete a deck and take the copies it was using out of the Collection. Other copies, and
+        copies in other decks, stay. Returns copies removed."""
+        self._backup("before-deleting-deck")
+        with self.udb.transaction() as c:
+            used = c.execute("SELECT collection_item_id, SUM(quantity) FROM deck_cards WHERE deck_id = ? AND role != 'maybe' "
+                             "AND collection_item_id IS NOT NULL GROUP BY collection_item_id", (deck_id,)).fetchall()
+            c.execute("DELETE FROM decks WHERE id = ?", (deck_id,))
+            for lot, n in used:
+                c.execute("UPDATE collection_items SET quantity = MAX(quantity - ?, 0) WHERE id = ?", (n, lot))
+        return sum(n for _, n in used)
+
     # ---- import / export -------------------------------------------------------------------
 
     LINE = re.compile(r"^\s*(?:(\d+)\s*x?\s+)?(.+?)(?:\s+\(([A-Za-z0-9]{2,6})\)(?:\s+([0-9A-Za-z★\-]+))?)?"
@@ -528,16 +568,18 @@ class DeckStore:
                     r["role"] = "main"
         return rows
 
-    def commit_import(self, deck_id, parsed):
+    def commit_import(self, deck_id, parsed, physical=False):
         """Add the matched rows of a parsed decklist to a deck, then link free collection
-        copies. Rows that didn't match are skipped. Returns cards added."""
+        copies. Rows that didn't match are skipped. physical=True: you have these cards (see
+        collect). Returns cards added."""
         n = 0
         for r in parsed:
             if r["card"] is None or r["role"] not in ("commander", "partner", "companion", "main", "sideboard",
                                                        "maybe"):
                 continue
             self.add_card(deck_id, r["card"], r["finish"], quantity=1 if r["role"] in ("commander", "partner")
-                          else r["quantity"], role=r["role"], source="import", allocate=False)
+                          else r["quantity"], role=r["role"], source="import", allocate=False,
+                          physical=physical and r["role"] != "maybe")
             n += r["quantity"]
         self.allocate(deck_id)
         return n

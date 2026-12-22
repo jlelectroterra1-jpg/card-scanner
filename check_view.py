@@ -2,10 +2,10 @@
 You tick what's right; nothing is written until Update deck, and that can be undone."""
 import cv2
 import numpy as np
-from PIL import Image, ImageDraw
+from PIL import Image
 
 from decks_view import Images
-from ui import BUTTON_HI, CARD_BG, GREEN, MUTED, ROW_ALT, YELLOW, Dialog, Painter
+from ui import SmoothDraw, BUTTON_HI, CARD_BG, GREEN, MUTED, ROW_ALT, YELLOW, Dialog, Painter
 
 ROW_H, HEAD_H = 60, 32
 GROUPS = [("added", "IN YOUR DECK, NOT IN THE APP"), ("count", "DIFFERENT NUMBER OF COPIES"),
@@ -48,7 +48,7 @@ class CheckDeckDialog(Dialog):
         H, W = canvas_bgr.shape[:2]
         p = Painter(W, H)
         p.img = Image.fromarray(cv2.cvtColor((canvas_bgr * 0.35).astype(np.uint8), cv2.COLOR_BGR2RGB))
-        p.d = ImageDraw.Draw(p.img)
+        p.d = SmoothDraw(p.img)
         x0, y0, x1, y1 = 130, 14, W - 130, H - 14
         p.d.rounded_rectangle((x0, y0, x1, y1), radius=14, fill=CARD_BG, outline=BUTTON_HI)
         p.text((x0 + 24, y0 + 14), self.title, font="title", width=x1 - x0 - 48)

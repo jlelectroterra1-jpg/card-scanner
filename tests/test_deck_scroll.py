@@ -197,6 +197,18 @@ class DeckScrollTests(unittest.TestCase):
         on_mouse(fake, cv2.EVENT_MOUSEWHEEL, 500, 300, -120 << 16, None)
         self.assertEqual(calls, [("drag", 300 - scanner.NAV_H), "up", "wheel"])
 
+    def test_hover_finds_the_button_under_the_mouse(self):
+        import scanner
+        row, button = (0, 100, 900, 166, ("row", 1)), (10, 110, 60, 140, ("btn", 1))
+        fake = types.SimpleNamespace(dialog=None, tab="decks", _screen_hits=[button, row], _nav_hits=[], panel_buttons=[])
+        for (x, y), hit in (((20, 120), button), ((500, 120), row), ((500, 300), None)):
+            fake.mouse = (x, y + scanner.NAV_H)
+            want = hit and (hit[0], hit[1] + scanner.NAV_H, hit[2], hit[3] + scanner.NAV_H)
+            self.assertEqual(scanner.Scanner.hovered(fake), want)
+        fake.dialog = types.SimpleNamespace()  # a pop-up covers the screen: nothing behind it lights up
+        fake.mouse = (20, 120 + scanner.NAV_H)
+        self.assertIsNone(scanner.Scanner.hovered(fake))
+
     def test_wheel_reaches_every_screen(self):
         """The wheel used to crash inside the mouse handler (cv2.getMouseWheelDelta is gone
         in OpenCV 5), so it never scrolled anything."""

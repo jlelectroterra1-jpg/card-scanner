@@ -7,7 +7,7 @@ import threading
 
 import printdeck
 from decks_view import _wrap
-from ui import BUTTON, BUTTON_HI, CARD_BG, GREEN, MUTED, RED, TEXT, YELLOW, Dialog, Painter, open_folder
+from ui import SmoothDraw, BUTTON, BUTTON_HI, CARD_BG, GREEN, MUTED, RED, TEXT, YELLOW, Dialog, Painter, open_folder
 
 
 class PrintDialog(Dialog):
@@ -32,11 +32,11 @@ class PrintDialog(Dialog):
     def draw(self, canvas_bgr):
         import cv2
         import numpy as np
-        from PIL import Image, ImageDraw
+        from PIL import Image
         H, W = canvas_bgr.shape[:2]
         p = Painter(W, H)
         p.img = Image.fromarray(cv2.cvtColor((canvas_bgr * 0.35).astype(np.uint8), cv2.COLOR_BGR2RGB))
-        p.d = ImageDraw.Draw(p.img)
+        p.d = SmoothDraw(p.img)
         w, h = 640, 510
         x0, y0 = (W - w) // 2, max(10, (H - h) // 2)
         x1, y1 = x0 + w, y0 + h
@@ -88,7 +88,7 @@ class PrintDialog(Dialog):
             r = self.running
             p.d.rounded_rectangle((x0 + 24, y1 - 54, x1 - 24, y1 - 22), radius=8, fill=BUTTON)
             p.d.rounded_rectangle((x0 + 24, y1 - 54, x0 + 24 + max(16, (w - 48) * r["progress"]), y1 - 22), radius=8,
-                                  fill=(52, 120, 76))
+                                  fill=(40, 120, 84))
             p.text(((x0 + x1) / 2, y1 - 38), r["text"], font="small", anchor="mm", width=w - 70)
         else:
             p.button((x1 - 250, y1 - 54, x1 - 140, y1 - 20), "Cancel", ("cancel", None))

@@ -99,9 +99,11 @@ identity, warnings (count, colour identity, Commander legality, duplicates - nev
 changed automatically), value and most valuable cards. Click a card to change quantity,
 finish, printing, make it commander/partner, link/unlink a collection copy or remove it.
 Add Card searches by name and printing. More: rename, duplicate (the copy only uses free
-copies), import (a copied ManaBox deck link, or plain/Moxfield/Archidekt/ManaBox text or CSV, with a preview), export
-(decklist + CSV), link owned copies, delete (confirmation; Collection cards stay, their
-copies become free).
+copies), import (a copied ManaBox deck link, or plain/Moxfield/Archidekt/ManaBox text or CSV, with a preview; the
+cards also go into your Collection, using free copies you own first), export (decklist + CSV), link owned copies,
+**I own all these cards** (adds the missing ones to the Collection), delete (the copies the deck uses leave the
+Collection too). **Take apart** removes the deck but keeps its cards in the Collection as free copies. Both back up
+`data/user.db` first.
 
 **Check my deck** (the green button on a full deck, or **More** on any deck) is for when the real
 deck changed but the app didn't. Scan the whole deck again, basic lands too (**R** adds another

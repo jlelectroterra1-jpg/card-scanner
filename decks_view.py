@@ -12,7 +12,7 @@ import deckrules
 import manabox_link
 from collection import CONDITION_LABELS, finish_label
 from decks import OWNERSHIP_LABELS, DeckStore
-from ui import (BG, BUTTON, BUTTON_HI, CARD_BG, GOLD, GREEN, MUTED, RED, ROW_ALT, ROW_SEL, TEXT, YELLOW, Dialog,
+from ui import (SmoothDraw, EDGE, BG, BUTTON, BUTTON_HI, CARD_BG, GOLD, GREEN, MUTED, RED, ROW_ALT, ROW_SEL, TEXT, YELLOW, Dialog,
                 Painter, open_folder)
 from userdb import FINISHES, UserDBError
 
@@ -219,7 +219,7 @@ class DecksScreen:
             text, colour = toast
             w = p.f["body"].getlength(text) + 30
             x0 = (LIST_X0 + LIST_X1 - w) / 2
-            p.d.rounded_rectangle((x0, self.H - 44, x0 + w, self.H - 12), radius=16, fill=(40, 42, 48))
+            p.d.rounded_rectangle((x0, self.H - 44, x0 + w, self.H - 12), radius=16, fill=(46, 52, 75))
             p.text((x0 + 15, self.H - 28), text, fill=colour, anchor="lm")
         self._key, self._cache = key, (p.to_bgr(), p.hits)
         return self._cache
@@ -257,34 +257,44 @@ class DecksScreen:
             p.text((self.W / 2, y + 170), "Click New Deck, choose the commander, then Scan Deck and feed the cards "
                                           "through the scanner.", font="body", fill=MUTED, anchor="mm")
             return
-        tile_h = 96
-        vis = (self.H - y - 8) // tile_h
-        self.list_scroll = max(0, min(self.list_scroll, max(0, len(self.decks) - vis)))
-        for i, d in enumerate(self.decks[self.list_scroll:self.list_scroll + vis]):
-            ty = y + i * tile_h
-            box = (LIST_X0, ty, self.W - 16, ty + tile_h - 8)
-            p.d.rounded_rectangle(box, radius=12, fill=CARD_BG)
-            p.paste(self.images.small(d.get("commander_scryfall_id"), d.get("commander_image")), LIST_X0 + 10, ty + 6,
-                    56, 78, radius=5)
-            p.text((LIST_X0 + 80, ty + 12), d["name"], font="name", width=520)
+        # two decks side by side, so the big pictures still leave six decks on screen
+        tile_h, cols, gap = 174, 2, 10
+        tile_w = (self.W - 16 - LIST_X0 - gap) // cols
+        rows, vis = -(-len(self.decks) // cols), max(1, (self.H - y - 8) // tile_h)
+        self.list_scroll = max(0, min(self.list_scroll, rows - vis))  # counted in rows of decks
+        first = self.list_scroll * cols
+        shown = self.decks[first:first + vis * cols]
+        for i, d in enumerate(shown):
+            tx, ty = LIST_X0 + (i % cols) * (tile_w + gap), y + i // cols * tile_h
+            box = (tx, ty, tx + tile_w, ty + tile_h - 8)
+            p.d.rounded_rectangle(box, radius=12, fill=CARD_BG, outline=EDGE)
+            card = self.images.small(d.get("commander_scryfall_id"), d.get("commander_image"))
+            if card is not None:
+                p.art_banner(card, (tx + 1, ty + 1, tx + tile_w, ty + tile_h - 8), radius=11)
+            p.paste(card, tx + 10, ty + 5, 112, 156, radius=7)
+            x, room = tx + 138, tile_w - 138 - 16
+            p.text((x, ty + 18), d["name"], font="name", width=room - 120)
+            p.text((tx + tile_w - 16, ty + 30), self.money(d["value"]), font="big", anchor="rm",
+                   fill=GOLD if d["value"] >= 100 else TEXT)
             cmd = d["commander"] or "No commander yet"
             if d.get("partner"):
                 cmd += " + " + d["partner"]
-            p.text((LIST_X0 + 80, ty + 38), cmd, font="body", fill=MUTED if d["commander"] else YELLOW, width=520)
-            p.text((LIST_X0 + 80, ty + 62), f"{d['card_count']} cards", font="row", fill=TEXT)
-            ox = LIST_X0 + 80 + p.f["row"].getlength(f"{d['card_count']} cards") + 16
-            p.text((ox, ty + 62), f"{d['owned']} owned", font="row", fill=GREEN)
+            p.text((x, ty + 52), cmd, font="body", fill=MUTED if d["commander"] else YELLOW, width=room)
+            p.text((x, ty + 86), f"{d['card_count']} cards", font="row", fill=TEXT)
+            ox = x + p.f["row"].getlength(f"{d['card_count']} cards") + 16
+            p.text((ox, ty + 86), f"{d['owned']} owned", font="row", fill=GREEN)
             ox += p.f["row"].getlength(f"{d['owned']} owned") + 10
-            p.text((ox, ty + 62), f"/ {d['missing']} missing", font="row", fill=RED if d["missing"] else MUTED)
-            p.text((self.W - 34, ty + 30), self.money(d["value"]), font="big", anchor="rm",
-                   fill=GOLD if d["value"] >= 100 else TEXT)
-            p.text((self.W - 34, ty + 64), f"{d['format'].title()} - updated {when(d['updated_at'])}", font="small",
-                   fill=MUTED, anchor="rm")
+            p.text((ox, ty + 86), f"/ {d['missing']} missing", font="row", fill=RED if d["missing"] else MUTED)
+            if d["card_count"]:  # how much of the deck you own
+                share = min(1, d["owned"] / d["card_count"])
+                p.d.rounded_rectangle((x, ty + 112, x + 220, ty + 117), radius=3, fill=BUTTON)
+                if share:
+                    p.d.rounded_rectangle((x, ty + 112, x + max(6, 220 * share), ty + 117), radius=3, fill=GREEN)
+            p.text((x, ty + 130), f"{d['format'].title()} - updated {when(d['updated_at'])}", font="small", fill=MUTED)
             p.hit(box, ("open", d["deck_id"]))
-        if len(self.decks) > vis:
-            p.text((LIST_X0, self.H - 14), f"{self.list_scroll + 1}-{min(len(self.decks), self.list_scroll + vis)} of "
-                                           f"{len(self.decks)} decks (scroll for more)", font="small", fill=MUTED,
-                   anchor="lm")
+        if rows > vis:
+            p.text((LIST_X0, self.H - 14), f"{first + 1}-{first + len(shown)} of {len(self.decks)} decks (scroll for "
+                                           "more)", font="small", fill=MUTED, anchor="lm")
 
     def _deck_view(self, p, pending):
         info = self.info
@@ -292,8 +302,8 @@ class DecksScreen:
             return None
         # top bar
         p.button((LIST_X0, 10, LIST_X0 + 90, 44), "< Decks", "back")
-        p.text((LIST_X0 + 104, 27), info["name"], font="title", anchor="lm", width=430)
-        tx = LIST_X0 + 104 + min(430, p.f["title"].getlength(info["name"])) + 14
+        p.text((LIST_X0 + 104, 27), info["name"], font="title", anchor="lm", width=300)
+        tx = LIST_X0 + 104 + min(300, p.f["title"].getlength(info["name"])) + 14
         tx = p.chip(tx, 17, info["format"].title(), MUTED)
         self._pips(p, tx + 4, 18, info["identity"])
         x = self.W - 16
@@ -304,6 +314,7 @@ class DecksScreen:
         for label, action, style in reversed([(scan_label, "check" if full and not scanning_this else "scan", "primary"), ("Get swaps", "improve", "primary"),
                                               ("Add Card", "add", "normal"),
                                               ("Print Deck", "print", "normal"),
+                                              ("Take apart", "apart", "normal"),
                                               ("Commander", "dd:commander", "dd"), ("More", "dd:more", "dd")]):
             w = p.f["button"].getlength(label) + (40 if style == "dd" else 28)
             if style == "dd":
@@ -358,7 +369,8 @@ class DecksScreen:
             if self.app.userdb.last_applied(self.deck_id):
                 items.append(("undo", "Undo last change"))
             items += [("rename", "Rename deck"), ("duplicate", "Duplicate deck"), ("import_into", "Import cards into deck"),
-                     ("export", "Export deck"), ("link_all", "Link owned copies now"), ("delete", "Delete deck")]
+                     ("export", "Export deck"), ("link_all", "Link owned copies now"),
+                      ("own_all", "I own all these cards"), ("delete", "Delete deck")]
             width = 230
         x0 = min(anchors.get(self.open_dd, self.W - width - 16), self.W - width - 8)
         return lambda pp: pp.popup_list(x0, 48, width, items, "menu", None, max_rows=10)
@@ -739,7 +751,7 @@ class DecksScreen:
          "import_into": lambda: self.import_deck(into=self.deck_id), "export": self.export,
          "check": lambda: self.action("check"), "scan_more": lambda: self.action("scan"),
          "undo": lambda: confirm_undo(self.app, self.store, self.deck_id, self.refresh),
-         "link_all": self.link_all, "delete": self.delete}.get(item, lambda: None)()
+         "link_all": self.link_all, "own_all": self.own_all, "delete": self.delete}.get(item, lambda: None)()
 
     def action(self, action):
         if action == "new":
@@ -762,6 +774,8 @@ class DecksScreen:
             self.app.switch_tab("analyse")
             self.app.analyse_screen.mode = "coach"
             return self.app.analyse_screen.select_deck(self.deck_id)
+        if action == "apart":
+            return self.take_apart()
         if action == "print":
             return self.print_deck()
         r = next((x for x in self.rows if x["id"] == self.selected), None)
@@ -844,6 +858,21 @@ class DecksScreen:
                            GREEN if n else MUTED)
         self.refresh()
 
+    def own_all(self):
+        deck, name, dest = self.deck_id, self.info["name"], self.app.destination_name()
+
+        def done(ok, _t):
+            if ok:
+                n = self._guard(self.store.collect, deck, self.app.destination_id(), everything=True)
+                if n is not FAILED:
+                    self.app.toast(f"Added {n} cards to {dest}" if n else "They were all in your Collection already", GREEN)
+            self.refresh()
+        self.app.open_dialog(Dialog(
+            f"Do you own every card in {name}?",
+            [f"Cards that aren't in your Collection yet are added to {dest}. Copies you own that no other deck is "
+             "using are used first, so nothing is counted twice."],
+            buttons=[("Cancel", None, "normal"), ("Yes, I own them all", True, "primary")], on_done=done))
+
     def pick_commander(self, partner):
         def picked(card, finish):
             self._after(self._guard(self.store.add_card, self.deck_id, card, finish,
@@ -907,21 +936,41 @@ class DecksScreen:
                                     on_done=done))
 
     def delete(self):
-        info = self.info
-        deck = self.deck_id
-
-        def done(v, _t):
-            if v and self._guard(self.app.userdb.delete_deck, deck) is not FAILED:
-                if (self.app.pending_deck_scan() or {}).get("deck_id") == deck:
-                    self.app.discard_deck_scan()
-                self.view, self.deck_id, self.selected = "list", None, None
-                self.app.toast(f"Deleted {info['name']} - your Collection is unchanged", GREEN)
-            self.refresh()
+        info, n = self.info, sum(r["quantity"] for r in self.rows if r["collection_item_id"] and r["role"] != "maybe")
         self.app.open_dialog(Dialog(
             f"Delete {info['name']}?",
-            [f"The deck and its list of {info['count']} cards are deleted. Cards in your Collection stay there - "
-             "copies this deck was using simply become free again."],
-            buttons=[("Cancel", None, "normal"), ("Delete deck", True, "danger")], on_done=done))
+            [f"The deck is deleted and the {n} cards it uses are taken out of your Collection too. Other copies you "
+             "own stay.", "Still have the cards? Choose Take it apart: the deck goes, the cards stay in your Collection."],
+            buttons=[("Cancel", None, "normal"), ("Take it apart", "apart", "normal"),
+                     ("Delete deck and cards", "delete", "danger")], on_done=self._remove_deck(self.deck_id, info["name"])))
+
+    def take_apart(self):
+        info = self.info
+        planned = sum(r["quantity"] for r in self.rows if not r["collection_item_id"] and not r["physical"]
+                      and r["role"] != "maybe")
+        self.app.open_dialog(Dialog(
+            f"Did you take {info['name']} apart?",
+            ["The deck goes, and its cards stay in your Collection, free to use in other decks. Export the deck first "
+             "(More menu) if you want to keep the list."] +
+            ([f"{planned} cards you don't own are not added. If you do own them, press More > I own all these cards "
+              "first."] if planned else []),
+            buttons=[("Cancel", None, "normal"), ("Yes, take it apart", "apart", "primary")],
+            on_done=self._remove_deck(self.deck_id, info["name"])))
+
+    def _remove_deck(self, deck, name):
+        def done(how, _t):
+            if how:
+                n = self._guard(self.store.take_apart, deck, self.app.destination_id()) if how == "apart" else \
+                    self._guard(self.store.delete_with_cards, deck)
+                if n is not FAILED:
+                    if (self.app.pending_deck_scan() or {}).get("deck_id") == deck:
+                        self.app.discard_deck_scan()
+                    self.view, self.deck_id, self.selected = "list", None, None
+                    self.app.toast(f"Took {name} apart - its cards are free in your Collection" +
+                                   (f" ({n} added)" if n else "") if how == "apart" else
+                                   f"Deleted {name} and took {n} cards out of your Collection", GREEN)
+            self.refresh()
+        return done
 
     def print_deck(self):
         """Print Deck: this deck's exact printings and quantities, as a Word document of real-size
@@ -1035,11 +1084,11 @@ class CardPicker(Dialog):
 
     def draw(self, canvas_bgr):
         import numpy as np
-        from PIL import Image, ImageDraw
+        from PIL import Image
         H, W = canvas_bgr.shape[:2]
         p = Painter(W, H)
         p.img = Image.fromarray(cv2.cvtColor((canvas_bgr * 0.35).astype(np.uint8), cv2.COLOR_BGR2RGB))
-        p.d = ImageDraw.Draw(p.img)
+        p.d = SmoothDraw(p.img)
         bw, bh = 620, 470
         x0, y0 = (W - bw) // 2, (H - bh) // 2
         x1, y1 = x0 + bw, y0 + bh
@@ -1139,11 +1188,11 @@ class DeckImportPreview(Dialog):
 
     def draw(self, canvas_bgr):
         import numpy as np
-        from PIL import Image, ImageDraw
+        from PIL import Image
         H, W = canvas_bgr.shape[:2]
         p = Painter(W, H)
         p.img = Image.fromarray(cv2.cvtColor((canvas_bgr * 0.35).astype(np.uint8), cv2.COLOR_BGR2RGB))
-        p.d = ImageDraw.Draw(p.img)
+        p.d = SmoothDraw(p.img)
         x0, y0, x1, y1 = 120, 30, W - 120, H - 30
         p.d.rounded_rectangle((x0, y0, x1, y1), radius=14, fill=CARD_BG, outline=BUTTON_HI)
         target = (self.screen.app.userdb.deck(self.into) or {}).get("name") if self.into else f"a new deck '{self.name}'"
@@ -1175,6 +1224,12 @@ class DeckImportPreview(Dialog):
         if len(rows) > vis:
             p.text((x0 + 24, y1 - 66), f"{self.scroll + 1}-{min(len(rows), self.scroll + vis)} of {len(rows)} lines "
                                        "(mouse wheel to scroll)", font="small", fill=MUTED)
+        cmd = next((r["card"]["name"] for r in ok if r["role"] == "commander"), None)
+        twin = next((d["name"] for d in self.screen.decks if cmd and not self.into and d["commander"] == cmd), None)
+        p.text((x0 + 24, y1 - 40), f"You already have this commander's deck ({twin}). This adds a second deck, and "
+                                   "its cards again." if twin else f"The cards also go into "
+                                   f"{self.screen.app.destination_name()}. Free copies you own are used first.",
+               font="small", fill=YELLOW if twin else TEXT, width=x1 - x0 - 370)
         n = sum(r["quantity"] for r in ok)
         p.button((x1 - 24 - 200, y1 - 50, x1 - 24, y1 - 16), f"Import {n} cards", ("btn", True),
                  style="primary" if n else "disabled")
@@ -1207,9 +1262,10 @@ class DeckImportPreview(Dialog):
             deck = sc._guard(sc.store.create_deck, self.name or "Imported deck")
             if deck is FAILED:
                 return
-        n = sc._guard(sc.store.commit_import, deck, self.parsed)
-        if n is not FAILED:
-            sc.app.toast(f"Imported {n} cards", GREEN)
+        n = sc._guard(sc.store.commit_import, deck, self.parsed, physical=True)
+        added = sc._guard(sc.store.collect, deck, sc.app.destination_id()) if n is not FAILED else FAILED
+        if added is not FAILED:
+            sc.app.toast(f"Imported {n} cards - {added} new in your Collection", GREEN)
         sc.open_deck(deck)
 
 
