@@ -11,7 +11,7 @@ from decks import plain_first
 
 NAMES = {1: "Exhibition", 2: "Battlecruiser", 3: "Clash", 4: "High-Power", 5: "Unlimited"}
 RULES_DATE = "14 December 2026"
-_LOW = ["No Game Changers", "No two-card combos", "No plan to take extra turns in a row", "No cards that wreck everyone's lands"]
+_LOW = ["No Game Changers", "No two-card combos on purpose", "No plan to take extra turns in a row", "No cards that wreck everyone's lands"]
 RULES = {
     1: ["You can play about 9 turns before losing"] + _LOW,
     2: ["You can play about 8 turns before losing"] + _LOW,
@@ -33,29 +33,45 @@ LAND_DENIAL = {"Armageddon", "Ravages of War", "Catastrophe", "Ruination", "Sund
                "Burning of Xinye", "Destructive Force", "Contamination", "Winter Moon"}
 
 
+STRONG, MILD = "Strong: can end a game", "Mild: won't win alone"
+
+
 def pairs(combos):
     """The real two-card combos (Commander Spellbook's answer) among the complete and one-card-away ones."""
-    return [c["cards"] for c in combos if len(c["cards"]) == 2 and not c.get("also_needs")]
+    return [dict(cards=c["cards"], strong=c.get("strong", True)) for c in combos if len(c["cards"]) == 2 and not c.get("also_needs")]
 
 
-def bracket(cards, two_card):
-    """(number, reasons) for cards [dict(name, text, changer)]. two_card: pairs of names; those not in the deck don't count."""
+def title(combo):
+    return " + ".join(n.split(" // ")[0] for n in combo["cards"])
+
+
+def bracket(cards, two_card, before=None):
+    """(number, reasons) for cards [dict(name, text, changer)]. two_card: from pairs(); those not in the deck don't count.
+    Wizards' rule is about combos you MEANT to play. Ones that just happen to be in a deck don't make it a 4, but a strong
+    one makes it at least a 3 (our own choice: it can end a game out of nowhere). before: the deck before some swaps;
+    a combo those swaps would add is on purpose, so that is a 4."""
     here = {c["name"] for c in cards}
-    two_card = [c for c in two_card if set(c) <= here]
+    two_card = [c for c in two_card if set(c["cards"]) <= here]
+    meant = [c for c in two_card if before is not None and not set(c["cards"]) <= set(before)]
+    strong = [c for c in two_card if c["strong"] or c in meant]
     changers = [c["name"] for c in cards if c["changer"]]
     fast = [n for n in changers if n in FAST_MANA]
     denial = [c["name"] for c in cards if c["name"] in LAND_DENIAL or re.search(r"destroy all (nonbasic )?lands", c["text"], re.I)]
     turns = [c["name"] for c in cards if re.search(r"\btakes? (an|two|three|that many|x) extra turns?\b", c["text"], re.I)]
     n = 2
-    if changers:
+    if changers or strong:
         n = 3
-    if len(changers) > 3 or fast or two_card or len(turns) > 1:
+    if len(changers) > 3 or fast or meant or len(turns) > 1:
         n = 4
     if len(changers) > 6 or len(fast) > 3 or denial:
         n = 5
     why = [f"{len(changers)} Game Changer{'s' if len(changers) > 1 else ''}: {', '.join(changers)}"] if changers else ["No Game Changers"]
     why += [f"Fast mana: {', '.join(fast)}"] if fast else []
-    why += [f"Two-card combo: {' + '.join(c)}" for c in two_card[:3]]
+    if strong:
+        why += ["Strong two-card combos: " + "; ".join(title(c) for c in strong[:3]) + (f"; and {len(strong) - 3} more" if len(strong) > 3 else "")]
+        why += ["If you play to win with those combos, call it bracket 4"] if n < 4 else []
+    mild = len(two_card) - len(strong)
+    why += [f"{mild} mild two-card combo{'s' if mild > 1 else ''} that won't win alone"] if mild else []
     why += [f"Extra turns: {', '.join(turns)}"] if len(turns) > 1 else []
     why += [f"Hurts everyone's lands: {', '.join(denial)}"] if denial else []
     return n, why
@@ -64,7 +80,7 @@ def bracket(cards, two_card):
 # ---------------------------------------------------------------- your decks (both apps use these)
 
 def _stamp(names):
-    return hashlib.sha1("|".join(sorted(set(names))).encode()).hexdigest()[:16]
+    return "v2-" + hashlib.sha1("|".join(sorted(set(names))).encode()).hexdigest()[:16]  # v2: with what each combo does
 
 
 def _known():
@@ -77,14 +93,17 @@ def _known():
 
 def known_pairs(names):
     """The two-card combos remembered for this card list (some need one more card), or None if not looked up."""
-    return _known().get(_stamp(names))
+    found = _known().get(_stamp(names))
+    return None if found is None else pairs(found)
 
 
 def remember(names, combos):
-    """Keep the two-card combos found for exactly this card list; an edited deck is looked up again."""
+    """Keep the combos found for exactly this card list; an edited deck is looked up again."""
     with _lock:
-        known = _known()  # shortcut: lists of old deck versions stay in the file (about 1 KB each)
-        known[_stamp(names)] = pairs(combos)
+        known = {k: v for k, v in _known().items() if k.startswith("v2-")}
+        # shortcut: lists of old deck versions stay in the file (a few KB each)
+        known[_stamp(names)] = [c if c["status"] == "in_deck" else dict(cards=c["cards"], strong=c.get("strong", True), status=c["status"])
+                                for c in combos if c["status"] == "in_deck" or pairs([c])]
         os.makedirs(os.path.dirname(COMBOS_PATH), exist_ok=True)
         with open(COMBOS_PATH + ".part", "w", encoding="utf-8") as f:
             json.dump(known, f)
@@ -92,8 +111,8 @@ def remember(names, combos):
 
 
 def of_decks(conn, deck_id=None):
-    """{deck id: dict(number, why, changers, checked, names, leaders)} worked out on this PC. number 0 = no commander.
-    checked: its two-card combos have been looked up. conn: the collection database with cards.db attached as scry."""
+    """{deck id: dict(number, why, changers, combos, checked, names, leaders)} worked out on this PC. number 0 = no commander.
+    combos: the complete ones, strongest first. checked: they have been looked up. conn: the collection database with cards.db attached as scry."""
     decks, known = {}, _known()
     for d, name, role, text, changer in conn.execute(
             f"""SELECT dc.deck_id, dc.card_name, dc.role, o.oracle_text, o.game_changer FROM deck_cards dc
@@ -106,9 +125,11 @@ def of_decks(conn, deck_id=None):
     out = {}
     for d, deck in decks.items():
         found = known.get(_stamp(deck["cards"]))
-        number, why = bracket(list(deck["cards"].values()), found or [])
+        number, why = bracket(list(deck["cards"].values()), pairs(found or []))
         out[d] = dict(number=number if deck["leaders"] else 0, why=why, checked=found is not None, leaders=deck["leaders"],
-                      changers=[n for n, c in deck["cards"].items() if c["changer"]], names=list(deck["cards"]))
+                      changers=[n for n, c in deck["cards"].items() if c["changer"]],
+                      combos=sorted((dict(c, does=[re.sub(r"\bETB\b", "entering", re.sub(r"\bLTB\b", "leaving", x)) for x in c.get("does", [])])
+                                     for c in found or [] if c["status"] == "in_deck"), key=lambda c: (not c["strong"], len(c["cards"]))), names=list(deck["cards"]))
     return out
 
 

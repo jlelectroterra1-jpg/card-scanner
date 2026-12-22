@@ -105,6 +105,11 @@ class Decks:
         return dict(number=n, label=brackets.SHORT.get(n, ""), group=brackets.GROUPS[n], why=b["why"], checked=b["checked"],
                     changers=len(b["changers"]), rules=brackets.RULES.get(n, []))
 
+    def shown_combos(self, b, main):
+        ids = {r["name"]: r["scryfall_id"] for r in main}
+        return [dict(title=brackets.title(c), strong=c["strong"], grade=brackets.STRONG if c["strong"] else brackets.MILD, does=c["does"], needs=c["needs"],
+                     how=c["how"].split("\n"), cards=[dict(id=ids[n], name=n) for n in c["cards"] if n in ids]) for c in (b or {}).get("combos", [])]
+
     def combos(self):
         """Look up the two-card combos of new or changed decks, if the owner said yes to that in the PC app."""
         allowed = self.db.meta_get("player_stats") == "yes"
@@ -143,11 +148,13 @@ class Decks:
                 foil=r["finish"] in ("foil", "etched"), changer=r["changer"], missing=r["ownership"] == "missing"))
         order = ["Commander", "Companion", "Creature", "Planeswalker", "Battle", "Instant", "Sorcery", "Artifact", "Enchantment",
                  "Other", "Land", "Sideboard", "Maybe"]
+        found = brackets.of_decks(self.db.conn, deck_id).get(deck_id)
         leaders = [r for r in main if r["role"] in ("commander", "partner")]
         return dict(id=deck_id, name=info["name"], count=sum(r["qty"] for r in main),
                     value=self.money(sum(r["value"] for r in main)), art=self.art(leaders[0] if leaders else None),
                     colours=deckrules.colour_identity(*(r["color_identity"] for r in leaders)),
-                    bracket=self.bracket(brackets.of_decks(self.db.conn, deck_id).get(deck_id)),
+                    bracket=self.bracket(found),
+                    combos=self.shown_combos(found, main),
                     leaders=[dict(id=r["scryfall_id"], name=r["name"]) for r in leaders],
                     groups=[dict(name=g, count=sum(c["qty"] for c in groups[g]), cards=groups[g]) for g in order if g in groups],
                     **stats(main))

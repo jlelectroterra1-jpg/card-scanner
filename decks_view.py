@@ -3,6 +3,7 @@ and the dialogs for creating, searching, importing, exporting and managing decks
 Scanning a deck itself happens on the Scanner tab (Scan Deck mode, see deckscan.py)."""
 import os
 import threading
+import webbrowser
 from datetime import datetime, timezone
 
 import cv2
@@ -199,6 +200,7 @@ class DecksScreen:
 
     def open_deck(self, deck_id):
         self.view, self.deck_id, self.selected, self.scroll = "deck", deck_id, None, 0
+        self.grouping = "type" if self.grouping == "combos" else self.grouping
         self.refresh()
 
     def money(self, usd):
@@ -228,8 +230,13 @@ class DecksScreen:
                 out += [("card", r) for r in part]
         return out
 
+    def combos(self):
+        return (self.brackets.get(self.deck_id) or {}).get("combos", [])
+
     def grid_lines(self):
-        """display_rows as lines on screen: ('group', label, count) and ('cards', [one or two rows])."""
+        """display_rows as lines on screen: ('group', label, count) and ('cards', [one or two rows]); or ('combo', combo)."""
+        if self.grouping == "combos":
+            return [("combo", c) for c in self.combos()]
         out = []
         for line in self.display_rows():
             if line[0] == "group":
@@ -307,8 +314,8 @@ class DecksScreen:
                                           "through the scanner.", font="body", fill=MUTED, anchor="mm")
             return
         if any(b["leaders"] and not b["checked"] for b in self.brackets.values()):
-            p.text((LIST_X0 + 170, 30), "Checking for two-card combos..." if self._checking else
-                   "Two-card combos aren't checked yet. " + ("" if self.app.userdb.meta_get("player_stats") == "yes" else
+            p.text((LIST_X0 + 170, 30), "Checking for combos..." if self._checking else
+                   "Combos aren't checked yet. " + ("" if self.app.userdb.meta_get("player_stats") == "yes" else
                                                              "Turn on Other players' stats in Analyse."),
                    font="small", fill=YELLOW, anchor="lm")
         # two decks side by side under their bracket's heading; scrolled a line at a time
@@ -359,7 +366,8 @@ class DecksScreen:
                 if share:
                     p.d.rounded_rectangle((x, ty + 112, x + max(6, 220 * share), ty + 117), radius=3, fill=GREEN)
             n = len(b["changers"])
-            combo = " + two-card combo" if any(w.startswith("Two-card") for w in b.get("why", ())) else ""
+            k = len(b.get("combos", ()))
+            combo = f", {k} combo{'s' if k != 1 else ''}" if k else ""
             p.text((x, ty + 130), (f"{n} Game Changer{'s' if n != 1 else ''}{combo} - " if b["number"] else "")
                    + f"updated {when(d['updated_at'])}", font="small", fill=MUTED)
             if b["number"]:
@@ -420,7 +428,8 @@ class DecksScreen:
                anchor="lm")
         # grouping / sorting toggles
         gx = LIST_X1 - 12
-        for label, action, on in reversed([("By type", ("group", "type"), self.grouping == "type"),
+        for label, action, on in reversed([(f"Combos ({len(self.combos())})", ("group", "combos"), self.grouping == "combos"),
+                                           ("By type", ("group", "type"), self.grouping == "type"),
                                            ("All A-Z", ("group", "all"), self.grouping == "all"),
                                            ("Name", ("sort", "name"), self.sort == "name"),
                                            ("Price", ("sort", "price"), self.sort == "price")]):
@@ -468,7 +477,8 @@ class DecksScreen:
         self._sb = dict(top=top, bottom=self.H - 8, total=len(lines), maxs=maxs, visible=0, thumb=None)
         y = top
         if not lines:
-            p.text(((LIST_X0 + LIST_X1) / 2, top + 120), "No cards yet - press Scan Deck, Add Card or Import",
+            p.text(((LIST_X0 + LIST_X1) / 2, top + 120), "No combos found in this deck" if self.grouping == "combos" else
+                   "No cards yet - press Scan Deck, Add Card or Import",
                    font="body", fill=MUTED, anchor="mm")
         problem = {w["card"] for w in (self.info or {}).get("warnings", []) if w.get("card")}
         for i in range(self.scroll, len(lines)):
@@ -480,6 +490,10 @@ class DecksScreen:
                 p.text((LIST_X0 + 4, y + 15), f"{line[1].upper()}  ({line[2]})", font="label", fill=YELLOW, anchor="lm")
                 y += h
                 continue
+            if line[0] == "combo":
+                self._combo_row(p, line[1], y)
+                y += h
+                continue
             w = (LIST_X1 - 14 - LIST_X0 - 8 * (COLS - 1)) // COLS
             for k, r in enumerate(line[1]):
                 self._card_tile(p, r, LIST_X0 + k * (w + 8), y, w, problem)
@@ -487,6 +501,28 @@ class DecksScreen:
         self._sb["visible"] = sum(1 for i in range(self.scroll, len(lines))
                                   if top + sum(heights[self.scroll:i + 1]) <= self.H - 6)
         self._scrollbar(p)
+
+    def _combo_row(self, p, c, y):
+        """One combo: its cards, what it does, and what else you need."""
+        x, right = LIST_X0, LIST_X1 - 14
+        box = (x, y, right, y + ROW_H - 8)
+        p.d.rounded_rectangle(box, radius=10, fill=CARD_BG, outline=EDGE)
+        have = {r["card_name"]: r for r in self.rows}
+        for n in c["cards"][:4]:
+            r = have.get(n) or {}
+            p.paste(self.images.small(r.get("scryfall_id"), r.get("image_small"), PIC_W, PIC_H), x + 5, y + 5, PIC_W, PIC_H, radius=6,
+                    card=r.get("scryfall_id"))
+            x += PIC_W + 5
+        x, w, y = x + 14, right - x - 28, y + 9
+        for font, colour, text, most in (("name", TEXT, brackets.title(c), 2), ("label", RED if c["strong"] else GREEN, brackets.STRONG if c["strong"]
+                                         else brackets.MILD, 1), ("row", TEXT, ", ".join(c["does"]), 2),
+                                         ("small", MUTED, "You need: " + c["needs"] if c["needs"] else "", 1)):
+            lines = _wrap(p, text, font, w) if text else []
+            for i, line in enumerate(lines[:most]):
+                p.text((x, y), line + (" ..." if i == most - 1 and len(lines) > most else ""), font=font, fill=colour, width=w)
+                y += 22 if font == "name" else 20
+        p.text((x, box[3] - 12), "Click to see how it works", font="small", fill=MUTED, anchor="ls")
+        p.hit(box, ("combo", c["url"]))
 
     def _card_tile(self, p, r, x, y, w, problem):
         box = (x, y, x + w, y + ROW_H - 8)
@@ -778,6 +814,8 @@ class DecksScreen:
                 self._drag = y - thumb[0]
             elif thumb:
                 self.scroll_by(-self.page() if y < thumb[0] else self.page())
+        elif isinstance(action, tuple) and action[0] == "combo":
+            self.explain_combo(next(c for c in self.combos() if c["url"] == action[1]))
         elif isinstance(action, tuple) and action[0] == "group":
             self.grouping, self.scroll = action[1], 0
         elif isinstance(action, tuple) and action[0] == "sort":
@@ -908,13 +946,36 @@ class DecksScreen:
             return self.confirm_remove(r)
         self.refresh()
 
+    def explain_combo(self, c):
+        lines = ["Does: " + ", ".join(c["does"])] + (["You need: " + c["needs"]] if c["needs"] else [])
+        room = 16 - sum(1 + len(t) // 60 for t in lines)  # lines left in the pop-up
+        for i, step in enumerate(c["how"].split("\n"), 1):
+            room -= 1 + len(step) // 60
+            if room < 0:
+                lines.append("... the rest is on Commander Spellbook")
+                break
+            lines.append(f"{i}. {step}")
+
+        def done(v, _t):
+            if v:
+                webbrowser.open(c["url"])
+        self.app.open_dialog(Dialog(brackets.title(c), lines, buttons=[("Open on Commander Spellbook", True, "normal"), ("OK", None, "primary")],
+                                    on_done=done))
+
     def explain_bracket(self):
         b = self.brackets[self.deck_id]
         lines = [f"- {w}" for w in b["why"]] + ["" if b["checked"] else "- Two-card combos weren't checked, so it could be higher."]
         lines += [f"{brackets.GROUPS[b['number']]} means:"] + [f"- {r}" for r in brackets.RULES[b["number"]]]
+
+        def done(v, _t):
+            if v == "rules":
+                self.app.switch_tab("brackets")
+            elif v == "combos":
+                self.grouping, self.scroll = "combos", 0
+                self.bump()
         self.app.open_dialog(Dialog(f"Why bracket {brackets.SHORT[b['number']]}?", [x for x in lines if x],
-                                    buttons=[("All rules and Game Changers", "rules", "normal"), ("OK", None, "primary")],
-                                    on_done=lambda v, _t: v and self.app.switch_tab("brackets")))
+                                    buttons=([("See combos", "combos", "normal")] if self.combos() else [])
+                                    + [("All rules", "rules", "normal"), ("OK", None, "primary")], on_done=done))
 
     def _after(self, result, message=None):
         if result is not FAILED and message:

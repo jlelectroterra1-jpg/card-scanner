@@ -392,6 +392,8 @@ phone (same Wi-Fi, PC on, window left open). It shows each deck's cards, bracket
 and tokens. It opens the databases read-only, so it can't change anything, and answers only this PC and the home network.
 There is no password: anyone on the same Wi-Fi can look, so use it at home.
 
+- A combo that just happens to be in a deck is listed with what it does but does not make it a 4 (the rule is about combos you
+  mean to play); a strong one makes it at least a 3. Strong or mild is Commander Spellbook's own grade.
 - Decks are grouped by bracket, here and on the PC app's Decks tab. The **Brackets** page has the rules of 14 December 2026 (typed
   into brackets.py) and every Game Changer (from Scryfall, refreshed by Update Prices). Two-card combos come from Commander
   Spellbook, only when **Other players' stats** is on, and are remembered in data/deck_combos.json.

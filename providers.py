@@ -56,13 +56,17 @@ class CommanderSpellbookProvider(AnalysisProvider):
         deck = {c.lower() for c in list(commanders) + list(cards)}
         out = []
         for status, key_name in (("in_deck", "included"), ("one_away", "almostIncluded")):
-            for v in sorted(res.get(key_name, []), key=lambda v: len(v.get("uses", [])))[:25]:  # the shortest combos first
+            for v in sorted(res.get(key_name, []), key=lambda v: len(v.get("uses", [])))[:None if status == "in_deck" else 25]:  # the shortest combos first
                 pieces = [u["card"]["name"] for u in v.get("uses", []) if u.get("card")]
                 missing = [p for p in pieces if p.lower() not in deck]
                 out.append(dict(
                     name=" + ".join(pieces), cards=pieces, missing=missing, status=status,
                     also_needs=len(v.get("requires") or []),  # e.g. "any permanent that costs 1"
                     produces=[p.get("feature", {}).get("name") for p in v.get("produces", []) if p.get("feature")][:3],
+                    does=[p["feature"]["name"] for p in v.get("produces", []) if p.get("feature")],
+                    needs=" ".join(x for x in (v.get("easyPrerequisites"), v.get("notablePrerequisites")) if x).replace("\n", " "),
+                    how=v.get("description") or "",
+                    strong=v.get("bracketTag") in ("R", "S", "P"),  # Spellbook's own grades: Ruthless, Spicy, Powerful
                     url=f"https://commanderspellbook.com/combo/{v.get('id')}/", source=self.name))
         self._cache[key] = out
         return out

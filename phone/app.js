@@ -66,6 +66,10 @@ const bracketPanel = (d) => {
     ${b.why.map((w) => `<p class="soft">${esc(w)}</p>`).join("")}
     ${b.checked ? "" : `<p class="soft">Two-card combos weren't checked, so it could be higher.</p>`}</div></div>
     ${strong.length ? `<h3>Game Changers in this deck</h3><div class="tokens">${strong.map((c) => picture(`/img/${c.id}`, c.name, esc(c.name))).join("")}</div>` : ""}
+    ${d.combos.length ? `<h3>Combos in this deck (${d.combos.length})</h3><p class="soft">Tap one to see how it works.</p>${d.combos.map((c) => `<details class="combo">
+      <summary><b>${esc(c.title)}</b><span class="${c.strong ? "strong" : "have"}">${esc(c.grade)}</span><span class="soft">${esc(c.does.join(", "))}</span></summary>
+      <div class="tokens">${c.cards.map((x) => picture(`/img/${x.id}`, x.name)).join("")}</div>${c.needs ? `<p class="soft"><b>You need:</b> ${esc(c.needs)}</p>` : ""}
+      <ol class="rules">${c.how.map((x) => `<li>${esc(x)}</li>`).join("")}</ol></details>`).join("")}` : ""}
     <details><summary>What ${esc(b.group.split(":")[0].toLowerCase())} means</summary><ul class="rules">${b.rules.map((r) => `<li>${esc(r)}</li>`).join("")}</ul>
     <a class="more" href="#/brackets">All brackets and Game Changers</a></details></section>`;
 };

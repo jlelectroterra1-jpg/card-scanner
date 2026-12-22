@@ -192,7 +192,7 @@ def bracket_with(b, swaps=()):
     out = {s.get("cut") for s in swaps}
     names = [n for n in b["commanders"] + b["main"] if n not in out] + [s["add"] for s in swaps]
     return brackets.bracket([dict(name=n, text=(b["info"](n) or {}).get("oracle_text") or "", changer=n in b["changers"])
-                             for n in names], b["pairs"])
+                             for n in names], b["pairs"], b["commanders"] + b["main"])
 
 
 def check(b, answer, limit=None):

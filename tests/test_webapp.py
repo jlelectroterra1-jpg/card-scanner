@@ -19,11 +19,14 @@ def card(name, text="", changer=False):
 class WebAppTests(unittest.TestCase):
     def test_bracket_follows_the_december_2026_rules(self):
         plain, gc = [card("Opt")], [card(f"GC{i}", changer=True) for i in range(7)]
+        ab, mild = [dict(cards=["A", "B"], strong=True)], [dict(cards=["A", "B"], strong=False)]
         turn = [card(f"T{i}", "Take an extra turn after this one.") for i in range(2)]
         for cards, combos, want in ((plain, [], 2), (gc[:1], [], 3), (gc[:3], [], 3), (gc[:4], [], 4), (gc[:6], [], 4), (gc, [], 5),
-                                    ([card("Mox Opal", changer=True)], [], 4), (plain, [["A", "B"]], 2), ([card("A"), card("B")], [["A", "B"]], 4), (turn[:1], [], 2), (turn, [], 4),
+                                    ([card("Mox Opal", changer=True)], [], 4), (plain, ab, 2), ([card("A"), card("B")], ab, 3), ([card("A"), card("B")], mild, 2), (turn[:1], [], 2), (turn, [], 4),
                                     ([card("Armageddon")], [], 5), ([card("Sol Ring")], [], 2)):
             self.assertEqual(webapp.brackets.bracket(cards, combos)[0], want, cards)
+        both = [card("A"), card("B")]
+        self.assertEqual([webapp.brackets.bracket(both, mild, had)[0] for had in (["A"], ["A", "B"])], [4, 2])  # added on purpose, or already there
 
     def test_deck_brackets_combos_and_the_changer_list(self):
         import sqlite3
@@ -50,13 +53,14 @@ class WebAppTests(unittest.TestCase):
                       [(f"c{i}", s) for i in range(12) for s in ("new", "old", "sld")])
         with tempfile.TemporaryDirectory() as d, mock.patch.object(b, "COMBOS_PATH", os.path.join(d, "c.json")), \
                 mock.patch("providers.CommanderSpellbookProvider.combos", return_value=[
-                    dict(cards=["Boss", "A"], status="in_deck", also_needs=0)]) as ask, mock.patch.object(b.time, "sleep"):
+                    dict(cards=["Boss", "A"], status="in_deck", also_needs=0, strong=True)]) as ask, mock.patch.object(b.time, "sleep"):
             got = b.of_decks(c)
             self.assertEqual([(got[d]["number"], got[d]["checked"], got[d]["changers"]) for d in (1, 2)], [(2, False, []), (0, False, ["Rift"])])
             for _ in range(2):
                 self.assertTrue(b.look_up(b.of_decks(c)))
             ask.assert_called_once()  # remembered, and a deck without a commander is never asked about
-            self.assertEqual([(x["number"], x["checked"]) for x in b.of_decks(c, 1).values()], [(4, True)])
+            self.assertEqual([(x["number"], x["checked"]) for x in b.of_decks(c, 1).values()], [(3, True)])
+            self.assertEqual(b.of_decks(c, 1)[1]["combos"][0]["cards"], ["Boss", "A"])
             c.execute("UPDATE deck_cards SET card_name = 'Rift' WHERE card_name = 'A'")
             self.assertEqual([(x["number"], x["checked"]) for x in b.of_decks(c, 1).values()], [(3, False)])  # edited: looked up again
         self.assertEqual([(x["id"], x["owned"], x["free"], x["decks"]) for x in b.changer_list(c)], [("base", 2, 1, ["One", "Two"])])

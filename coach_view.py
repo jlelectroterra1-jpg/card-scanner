@@ -69,7 +69,7 @@ class CoachPanel:
         self.trying = advisor.trying(self.udb, self.deck_id)
         self.fits = advisor.saved_scores(self.rows) if self.stats_on() else {}
         names = [r["card_name"] for r in self.rows] + [s["add"] for res in self.results() for s in res.get("swaps", [])]
-        self.pairs = (brackets.known_pairs(r["card_name"] for r in self.rows) or []) + [c for res in self.results() for c in res.get("pairs") or []]
+        self.pairs = (brackets.known_pairs(r["card_name"] for r in self.rows) or []) + [c for res in self.results() for c in res.get("pairs") or [] if isinstance(c, dict)]
         self.facts = {n: dict(name=n, text=t or "", changer=bool(g)) for n, t, g in self.udb.conn.execute(
             f"SELECT name, oracle_text, game_changer FROM scry.oracle_cards WHERE name IN ({','.join('?' * len(names))})", names)}
         self.s.bump()
@@ -78,7 +78,8 @@ class CoachPanel:
         """(number, reasons) of the deck now, or with these swaps made."""
         out = {s["cut"] for s in swaps}
         names = [r["card_name"] for r in self.rows if r["card_name"] not in out] + [s["add"] for s in swaps]
-        return brackets.bracket([self.facts[n] for n in dict.fromkeys(names) if n in self.facts], self.pairs)
+        return brackets.bracket([self.facts[n] for n in dict.fromkeys(names) if n in self.facts], self.pairs,
+                                [r["card_name"] for r in self.rows])
 
     def results(self):
         """Every saved answer: one per bracket you asked for, or the single one from before that was a choice."""

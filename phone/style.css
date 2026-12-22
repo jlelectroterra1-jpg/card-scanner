@@ -52,6 +52,11 @@ details { margin-top: 12px; }
 summary { cursor: pointer; padding: 10px 0; color: var(--gold); }
 .more { display: inline-block; padding: 12px 0 4px; color: var(--gold); text-decoration: underline; }
 .have { color: #5fd896; }
+.strong { color: #ff8a80; }
+.combo { border-top: 1px solid #ffffff1a; margin: 0; padding-bottom: 6px; }
+.combo summary { color: inherit; }
+.combo summary span { display: block; font-size: 14px; }
+.combo p { margin: 10px 0; }
 .bars { display: flex; gap: 8px; align-items: flex-end; text-align: center; font-size: 13px; }
 .bars div { flex: 1; }
 .bars i { display: block; background: var(--green); border-radius: 6px 6px 0 0; min-height: 2px; margin: 2px 0 4px; }
