@@ -14,6 +14,7 @@ sys.path.insert(0, os.path.dirname(HERE))
 sys.path.insert(0, HERE)
 import advisor  # noqa: E402
 import analyser  # noqa: E402
+import edhrec_paste  # noqa: E402
 from test_analyser_understanding import has_cards  # noqa: E402
 
 
@@ -44,6 +45,31 @@ class CheckTests(unittest.TestCase):
         good, failed, _ = advisor.check(b, dict(cards=cards, swaps=[swap(c, a) for c, a in zip("abcd", "uvwx")]))
         self.assertEqual([s["cut"] for s in good], ["b"])  # a is a key card, c was never read, d is in a combo
         self.assertEqual(advisor.readings(b, cards)["b"]["with"], ["boss"])
+
+
+class EdhrecPasteTests(unittest.TestCase):
+    NAMES = [f"Card {c}" for c in "ABCDEFGHIJKL"] + ["Sacrifice", "Front // Back", "Lim-D\u00fbl's Vault", "Boss, the Big"]
+
+    def test_reads_names_and_numbers_and_ignores_the_rest_of_the_page(self):
+        tiles = "".join(f"Card {c}\n$1.50\n{40 + i}% of 1,234 decks\n+{i + 1}% synergy\n" for i, c in enumerate("ABCDEFGH"))
+        page = ("Boss, the Big\nThemes\nSacrifice\n1.2K\nCard A\nHigh Synergy Cards\n" + tiles
+                + "Front\n12%\ninclusion\n\u22123%\nsynergy\nLim-D\u00fbl\u2019s Vault\n9% of 50 decks\n0% synergy\nCard I 30% +2%\n")
+        got = edhrec_paste.read(page, self.NAMES)
+        self.assertEqual(len(got["cards"]), 11)
+        self.assertEqual(got["cards"]["Card A"], [40, 1])  # its first mention has no numbers
+        self.assertEqual(got["cards"]["Front // Back"], [12, -3])
+        self.assertEqual(got["cards"]["Lim-D\u00fbl's Vault"], [9, 0])
+        self.assertEqual(got["cards"]["Card I"], [30, 2])
+        self.assertNotIn("Sacrifice", got["cards"])
+        self.assertEqual(edhrec_paste.label(got, "Front // Back"), "in 12% of decks, synergy -3%")
+        self.assertTrue(edhrec_paste.mentions(page, ["Boss, the Big"]))
+        self.assertFalse(edhrec_paste.mentions(page, ["Someone Else"]))
+
+    def test_reads_an_average_deck_and_refuses_anything_else(self):
+        names = [f"Thing {i}" for i in range(40)]
+        self.assertEqual(edhrec_paste.read("\n".join(f"1 {n}" for n in names), names)["average"], names)
+        for text in ("", "hello", "Thing 1\n50%\n+3%"):
+            self.assertEqual(edhrec_paste.read(text, names), dict(cards={}, average=[]))
 
 
 class ClaudeTests(unittest.TestCase):
@@ -152,6 +178,21 @@ class BriefTests(unittest.TestCase):
                 sc.render()
         self.assertEqual([s["add"] for s in co.swaps()], ["Opt"])  # the off-colour one never shows
         for view in ("cards", "buy", "swaps"):
+            co.click("c_view", view)
+            sc.render()
+        page = ("Opt", "Ponder", "Preordain", "Brainstorm", "Counterspell", "Negate", "Mana Leak", "Rapid Hybridization",
+                "Pongify", "Murmuring Mystic", "Archmage Emeritus")
+        app.clipboard_text = lambda: "Talrand, Sky Summoner\n" + "".join(f"{n}\n50% of 9 decks\n+{i}% synergy\n" for i, n in enumerate(page))
+        co.click("c_edhrec", None)
+        app.dialog.finish("paste")
+        self.assertIsNone(co.state.get("edhrec"))  # not before you've seen what was read
+        self.assertFalse([m for m in app.dialog.message if "Careful" in m])
+        app.dialog.finish(True)
+        self.assertEqual(co.state["edhrec"]["cards"]["Murmuring Mystic"], [50, 9])
+        facts = advisor.brief(db, st, deck, None, co.state["edhrec"])
+        self.assertEqual(facts["buy"][:2], ["Archmage Emeritus", "Murmuring Mystic"])  # best synergy first, only what isn't owned
+        self.assertIn("EDHREC in 50% of decks, synergy +0%", advisor.as_text(facts))
+        for view in ("cards", "swaps"):
             co.click("c_view", view)
             sc.render()
         co.click("c_wrong", "Ponder")

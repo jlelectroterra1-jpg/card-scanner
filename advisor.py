@@ -18,6 +18,8 @@ import sys
 import tempfile
 
 import analyser
+import edhrec_paste
+from deckrules import is_basic
 
 MAX_SWAPS = 20
 MAX_BUY = 8
@@ -48,7 +50,9 @@ Each "cut" must be under DECK and each "add" under OWNED AND FREE, copied exactl
 
 Statistics are hints, never reasons. "rank" is how much a card is played across ALL Commander decks (1 = most), so a
 card made for this plan can rank low and still be right. "fit" (0 to 1) is how well players' data says it suits this
-commander and list.
+commander and list. "EDHREC" is from this commander's own page: how many of its decks play the card, and its synergy, which
+is how much more it is played here than in other decks of these colours. High synergy means players found it works with this
+commander, so find out why in its text. A card with no EDHREC numbers just isn't on the page, which does not make it bad.
 
 Write for a player, in plain English, no jargon you do not explain. Answer with ONLY this JSON, in this order:
 {"plan": "how the deck wins, in two short sentences, at most 45 words together",
@@ -105,9 +109,10 @@ def player_stats(rows):
     return out
 
 
-def brief(udb, store, deck_id, stats=None):
+def brief(udb, store, deck_id, stats=None, edhrec=None):
     """The deck, its counts, and EVERY free card you own that is legal in it - no scoring, so
-    nothing useful is filtered out before it has been read. stats: from player_stats()."""
+    nothing useful is filtered out before it has been read. stats: from player_stats().
+    edhrec: the numbers from a page you pasted (edhrec_paste.read)."""
     stats = stats or dict(scores={}, combos=[], sources=[])
     cd = analyser.card_data(udb)
     rows = [r for r in store.deck_cards(deck_id) if r["role"] in ("commander", "partner", "main")]
@@ -124,6 +129,10 @@ def brief(udb, store, deck_id, stats=None):
     owned = [n for n, own in have.items() if own["free"] > 0 and fits(n)]
     # worth buying: what completes a combo here, then what suits the deck best
     wanted = [c["missing"][0] for c in stats["combos"] if c["status"] == "one_away" and len(c["missing"]) == 1]
+    page = edhrec or {}
+    synergy = {n: s for n, (_, s) in page.get("cards", {}).items() if s is not None}
+    wanted += [n for n in sorted(synergy, key=lambda n: -synergy[n]) if n not in have][:25]
+    wanted += [n for n in page.get("average", []) if not is_basic(n)]
     wanted += sorted(stats["scores"], key=lambda n: -stats["scores"][n])
     buy = [n for n in dict.fromkeys(wanted) if n not in have and fits(n)][:50]
     counts, curve, unknown = {}, {}, []
@@ -144,7 +153,7 @@ def brief(udb, store, deck_id, stats=None):
     return dict(commanders=commanders, identity=identity, main=sorted(in_deck - set(commanders)), counts=counts,
                 curve=dict(sorted(curve.items())), size=sum(r["quantity"] for r in rows), unknown=unknown,
                 owned=sorted(owned), buy=buy, prices=cd.prices, rank=cd.popularity, scores=stats["scores"],
-                combos=stats["combos"], sources=stats["sources"], rejected=rejected, info=cd.info,
+                combos=stats["combos"], edhrec=page, sources=stats["sources"] + (["EDHREC (the page you pasted)"] if page else []), rejected=rejected, info=cd.info,
                 never_cut={n for n, f in udb.card_flags(deck_id).items() if "never_cut" in f})
 
 
@@ -195,6 +204,7 @@ def as_text(b, adds=None):
         pt = f" {i['power']}/{i['toughness']}" if i.get("power") is not None and i.get("toughness") else ""
         hints = [f"rank {b['rank'][n]}"] if n in b["rank"] else []
         hints += [f"fit {b['scores'][n]:.2f}"] if n in b["scores"] else []
+        hints += [f"EDHREC {seen}"] if (seen := edhrec_paste.label(b["edhrec"], n)) else []
         hints += [f"${b['prices'][n]:.2f}"] if price and b["prices"].get(n) else []
         return f"{n} | {i['mana_cost'] or '-'} | {i['type_line']}{pt} | {text}" + (f" | {', '.join(hints)}" if hints else "")
     out = ["COMMANDER"] + [line(n) for n in b["commanders"]]

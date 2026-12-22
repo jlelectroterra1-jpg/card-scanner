@@ -132,7 +132,11 @@ Press **Sign in** the first time. Your deck list and free cards are sent to Clau
 **Other players' stats** (you are asked once; the button turns it on or off) sends the commander and
 card names to Recommander (recommander.cards) and Commander Spellbook (commanderspellbook.com) each
 time you press Get swaps. Claude uses the answers as hints, and picks **Worth buying** from them.
-EDHREC is never contacted.
+
+**Add an EDHREC page** opens the commander's page in your browser. You scroll to the bottom, press Ctrl+A and
+Ctrl+C, and paste it into the app, which keeps only the card names, % of decks and synergy scores for that deck
+(`edhrec_paste.py`). They show next to the cards and go to Claude as hints. An average deck list can be added the
+same way. The app itself never contacts EDHREC.
 
 **Analyse tab -> Details (Commander deck analyser).** The built-in analyser, no AI. Pick a deck,
 then choose:

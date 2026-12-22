@@ -73,8 +73,8 @@ def slug(name):
     return re.sub(r"[\s-]+", "-", t).strip("-")
 
 
-def edhrec_url(commanders):
+def edhrec_url(commanders, page="commanders"):
     """Link to the commander's EDHREC page, for opening in the user's own browser (manual
     reference only - the app never contacts EDHREC)."""
     names = sorted(slug(c) for c in commanders if c)
-    return "https://edhrec.com/commanders/" + "-".join(names) if names else "https://edhrec.com/"
+    return f"https://edhrec.com/{page}/" + "-".join(names) if names else "https://edhrec.com/"

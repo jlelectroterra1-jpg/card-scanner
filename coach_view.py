@@ -4,11 +4,14 @@ and your free cards (advisor.py), then say yes or no to each swap. Swaps you mak
 Nothing in a deck changes until you confirm it, and it can be undone."""
 import threading
 import time
+import webbrowser
 
 import advisor
 import analyser
+import edhrec_paste
 from decks import DeckStore
 from decks_view import _wrap
+from providers import edhrec_url
 from ui import BUTTON, CARD_BG, EDGE, GREEN, MUTED, RED, TEXT, YELLOW, Dialog
 from userdb import UserDB, UserDBError
 
@@ -115,7 +118,8 @@ class CoachPanel:
             db = None
             try:
                 db = UserDB(path)
-                facts = advisor.brief(db, DeckStore(db), deck_id, advisor.player_stats(rows) if stats_on else None)
+                facts = advisor.brief(db, DeckStore(db), deck_id, advisor.player_stats(rows) if stats_on else None,
+                                      state.get("edhrec"))
                 result = advisor.ask(facts, goal, state.get("plan_note", ""), "\n".join(notes), step=step)
                 advisor.save_state(db, deck_id, result=result)
                 self._done = (deck_id, None)
@@ -152,7 +156,9 @@ class CoachPanel:
         n = len(self.udb.protected_cards(self.deck_id))
         p.button((x0, y, x1, y + 34), f"Cards I won't cut ({n})", ("c_keep", None))
         p.button((x0, y + 42, x1, y + 76), f"Other players' stats: {'ON' if self.stats_on() else 'OFF'}", ("c_stats", None))
-        p.text((x0, y + 86), "Swaps only use cards you own that no other deck is using.", font="small", fill=MUTED, width=x1 - x0)
+        page = self.state.get("edhrec")
+        p.button((x0, y + 84, x1, y + 118), f"EDHREC page: added {page['when']}" if page else "Add an EDHREC page", ("c_edhrec", None))
+        p.text((x0, y + 128), "Swaps only use cards you own that no other deck is using.", font="small", fill=MUTED, width=x1 - x0)
         by = self.s.H - 120
         chosen = len(self.accepted)
         if self.started:
@@ -225,7 +231,7 @@ class CoachPanel:
             c = res.get("counts") or {}
             p.text((x0, y + 2), "   ".join(f"{c.get(k, 0)} {label}" for k, label in COUNTS), font="small", fill=MUTED)
             if res.get("sources"):
-                p.text((x1, y + 2), "Player data: " + " and ".join(res["sources"]), font="small", fill=MUTED, anchor="ra")
+                p.text((x1, y + 2), "Player data: " + ", ".join(res["sources"]), font="small", fill=MUTED, anchor="ra")
             y += 26
             p.text((x0, y), "WHAT'S HOLDING IT BACK", font="label", fill=MUTED)
             y += 18
@@ -250,8 +256,9 @@ class CoachPanel:
         if view == "cards":
             rows = [("read", c) for c in read] or [("head", "Press Get new swaps and Claude will explain every card in your deck")]
         elif view == "buy":
-            rows = [("buy", b) for b in buy] or [("head", "Nothing here yet" + (" - press Get new swaps" if self.stats_on() else
-                                                  " - turn on Other players' stats, then press Get new swaps"))]
+            rows = [("buy", b) for b in buy] or [("head", "Nothing here yet" + (
+                " - press Get new swaps" if self.stats_on() or self.state.get("edhrec") else
+                " - turn on Other players' stats or add an EDHREC page, then press Get new swaps"))]
         else:
             rows = [("swap", s) for s in swaps]
             if res and not swaps:
@@ -284,6 +291,15 @@ class CoachPanel:
             self._mine[name] = (sid, row[0]) if row else self.s.printing(name)
         return self._mine[name]
 
+    def edhrec(self, name):
+        """'EDHREC: in 52% of decks, synergy +34%' from the page you pasted, or ''."""
+        seen = edhrec_paste.label(self.state.get("edhrec") or {}, name)
+        return f"EDHREC: {seen}" if seen else ""
+
+    def _synergy(self, name):
+        s = ((self.state.get("edhrec") or {}).get("cards", {}).get(name) or (None, None))[1]
+        return "" if s is None else f"  ({s:+g}% synergy)"
+
     def _card(self, p, name, x, y, w=48, h=67):
         sid, url = self.mine(name)
         p.paste(self.s.images.small(sid, url), x, y, w, h, radius=4, card=sid)
@@ -296,9 +312,10 @@ class CoachPanel:
         self._card(p, s["add"], x0 + 93, y + 7, 79, 111)
         tx, right = x0 + 186, x1 - 130
         half = (right - tx) / 2
-        w = min(half, p.f["rowb"].getlength("Take out  " + s["cut"]))
-        p.text((tx, y + 9), "Take out  " + s["cut"], font="rowb", fill=RED, width=half)
-        p.text((tx + w + 18, y + 9), "Put in  " + s["add"], font="rowb", fill=GREEN, width=half - 18)
+        out, into = "Take out  " + s["cut"] + self._synergy(s["cut"]), "Put in  " + s["add"] + self._synergy(s["add"])
+        w = min(half, p.f["rowb"].getlength(out))
+        p.text((tx, y + 9), out, font="rowb", fill=RED, width=half)
+        p.text((tx + w + 18, y + 9), into, font="rowb", fill=GREEN, width=right - tx - w - 18)
         yy = y + 31
         for label, text, lines in (("You gain", s["why"], 3), ("You lose", s.get("loss"), 1),
                                    ("Works with", ", ".join(s.get("with") or []), 1)):
@@ -320,7 +337,8 @@ class CoachPanel:
         self._card(p, c["name"], x0 + 7, y + 4)
         tx, right = x0 + 68, x1 - 150
         label, colour = RATING[c["rating"]]
-        p.text((tx, y + 7), c["name"], font="rowb", width=right - tx - 100)
+        p.text((tx, y + 7), c["name"], font="rowb", width=right - tx - 420)
+        p.text((right - 90, y + 9), self.edhrec(c["name"]), font="small", fill=MUTED, anchor="ra")
         p.text((right, y + 9), label, font="label", fill=colour, anchor="ra")
         lines = _wrap(p, c["does"], "small", right - tx)
         for i, line in enumerate(lines[:2]):
@@ -340,6 +358,7 @@ class CoachPanel:
             p.text((tx, y + 31 + i * 16), line, font="small", width=right - tx)
         extra = [f"Instead of {b['cut']}"] if b.get("cut") else []
         extra += ["Works with " + ", ".join(b["with"])] if b.get("with") else []
+        extra += [self.edhrec(b["add"])] if self.edhrec(b["add"]) else []
         p.text((tx, y + 67), "   ".join(extra), font="small", fill=MUTED, width=x1 - 14 - tx)
 
     def _try(self, p, x0, x1, y, t):
@@ -382,6 +401,8 @@ class CoachPanel:
             self.view, self.scroll = v, 0
         elif kind == "c_stats":
             self.ask_stats()
+        elif kind == "c_edhrec":
+            self.edhrec_page()
         elif kind == "c_wrong":
             self.correct(v)
         elif kind == "c_yes":
@@ -413,6 +434,56 @@ class CoachPanel:
         self.app.open_dialog(Dialog(f"What does {card} do in this deck?", ["Say it in your own words."], kind="input",
                                     placeholder="It gets bigger every time I...",
                                     buttons=[("Cancel", None, "normal"), ("Save", True, "primary")], on_done=done))
+
+    def edhrec_page(self):
+        """You open EDHREC and copy the page yourself; the app only reads what you copied."""
+        leaders = [r["card_name"] for r in self.rows if r["role"] != "main"]
+        if not leaders:
+            return self.app.toast("Choose this deck's commander on the Decks tab first", YELLOW)
+
+        def done(v, _t):
+            if v in ("commanders", "average-decks"):
+                webbrowser.open(edhrec_url(leaders, v))
+                self.edhrec_page()  # still here when you come back with the page copied
+            elif v == "paste":
+                self.paste_edhrec(leaders)
+            elif v == "remove":
+                self.save(edhrec=None)
+                self.app.toast("EDHREC numbers removed from this deck", GREEN)
+        options = [("commanders", "1.  Open the commander's page", "normal"), ("paste", "2.  Paste what I copied", "primary"),
+                   ("average-decks", "Extra: open the average deck", "normal")]
+        options += [("remove", "Remove the EDHREC numbers", "normal")] if self.state.get("edhrec") else []
+        self.app.open_dialog(Dialog("Add an EDHREC page", [
+            "Open the page in your browser and scroll to the bottom so every card loads. Press Ctrl+A, then Ctrl+C, "
+            "come back here and paste."], kind="choice", options=options, buttons=[("Close", None, "normal")], on_done=done))
+
+    def paste_edhrec(self, leaders):
+        text = self.app.clipboard_text() or ""
+        names = [r[0] for r in self.udb.conn.execute("SELECT name FROM scry.oracle_cards WHERE legal_commander != 'not_legal'")]
+        got = edhrec_paste.read(text, names)
+        if not (got["cards"] or got["average"]):
+            return self.app.toast("No synergy numbers or deck list in what you copied. Copy the whole EDHREC page, then try again", RED)
+        for n in leaders:
+            got["cards"].pop(n, None)
+        if got["cards"]:
+            best = sorted((n for n, (_, s) in got["cards"].items() if s is not None), key=lambda n: -got["cards"][n][1])
+            lines = [f"Found {len(got['cards'])} cards with their numbers. The highest synergy:"]
+            lines += [f"{n}: {edhrec_paste.label(got, n)}" for n in best[:4]] + ["Do these match the page?"]
+        else:
+            here = {r["card_name"] for r in self.rows}
+            lines = [f"Found an average deck with {len(got['average'])} different cards. "
+                     f"{sum(n in here for n in got['average'])} of them are in your deck."]
+        if not edhrec_paste.mentions(text, leaders):
+            lines.insert(0, f"Careful: this page doesn't mention {' and '.join(leaders)}. Is it the right one?")
+
+        def done(ok, _t):
+            if ok:  # the commander page and the average deck are kept side by side
+                old = self.state.get("edhrec") or {}
+                self.save(edhrec=dict(cards=got["cards"] or old.get("cards", {}), average=got["average"] or old.get("average", []),
+                                      when=time.strftime("%d %b").lstrip("0")))
+                self.app.toast("Added. Press Get new swaps and Claude will use it", GREEN)
+        self.app.open_dialog(Dialog("Is this right?", lines, buttons=[("Cancel", None, "normal"), ("Use it", True, "primary")],
+                                    on_done=done))
 
     def ask_why(self, title, then):
         self.app.open_dialog(Dialog(title, ["A few words help the next swaps fit you better. You can leave it empty."],
