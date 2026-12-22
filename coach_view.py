@@ -221,7 +221,8 @@ class CoachPanel:
             p.text((x1, self.s.H - 4), "scroll for more", font="small", fill=MUTED, anchor="rs")
 
     def _card(self, p, name, x, y):
-        p.paste(self.s.images.small(*self.s.printing(name)), x, y, 48, 67, radius=4)
+        sid, url = self.s.printing(name)
+        p.paste(self.s.images.small(sid, url), x, y, 48, 67, radius=4, card=sid)
         p.hit((x, y, x + 48, y + 67), ("view", name))
 
     def _swap(self, p, x0, x1, y, s):

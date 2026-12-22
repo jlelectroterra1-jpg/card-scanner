@@ -37,6 +37,8 @@ DECK_SCAN_PATH = os.path.join(HERE, "data", "deck_scan.json")  # unfinished Scan
 VIEW_W, VIEW_H = 960, 540  # camera preview size on screen
 PANEL_W = 440
 FOOTER_H = 70
+POP_W, POP_H = 394, 550  # the readable card picture beside the mouse
+POP_DELAY = 0.25         # seconds the mouse rests first, so moving across a list doesn't flash cards
 WIN = "Card Scanner"
 NAV_H = 40  # tab bar across the top: Scanner | Collection | Decks | Analyse
 TABS = [("scanner", "Scanner"), ("collection", "Collection"), ("decks", "Decks"), ("analyse", "Analyse")]
@@ -186,7 +188,8 @@ class Scanner:
         self.collection_screen = None
         self._screen_hits = []
         self._nav_hits = []
-        self.mouse = (-1, -1)
+        self.mouse, self._cursor = (-1, -1), None
+        self._pop = dict(card=None)  # the card picture under the mouse: since when, its viewer, sized image
         self._footer = (None, None)
         # Permanent collection/deck database (not used by the scanner screen yet). A
         # problem with it must never stop scanning, so failures are only reported.
@@ -679,11 +682,43 @@ class Scanner:
         canvas = np.vstack([self.draw_nav(width), body])
         if self.dialog is not None:
             canvas = self.dialog.draw(canvas)
+        if self._cursor and cursor_moved(self._cursor):  # the mouse left the window (OpenCV doesn't say so)
+            self.mouse, self._cursor = (-1, -1), None
         box = self.hovered()
         if box:
             from ui import highlight
             highlight(canvas, box)
+        self.draw_pop(canvas)
         return canvas
+
+    def draw_pop(self, canvas):
+        """Rest the mouse on a card picture: the same printing shows beside it, big enough to read."""
+        screen = {"collection": self.collection_screen, "decks": self.decks_screen,
+                  "analyse": self.analyse_screen}.get(self.tab)
+        x, y = self.mouse[0], self.mouse[1] - NAV_H
+        under = next((z for z in getattr(screen, "zooms", ()) if z[0] <= x <= z[2] and z[1] <= y <= z[3]), None)
+        if under is None or self.dialog is not None:
+            self._pop = dict(card=None)
+            return
+        if self._pop["card"] != under[4]:
+            self._pop = dict(card=under[4], since=time.time(), viewer=None, img=None, sharp=False)
+        pop = self._pop
+        if time.time() - pop["since"] < POP_DELAY:
+            return
+        if pop["viewer"] is None:
+            card = self.db.by_id(under[4])
+            if card is None:
+                return
+            from card_viewer import CardViewer
+            pop["viewer"] = CardViewer(card)
+        if not pop["sharp"]:
+            img, pop["sharp"] = pop["viewer"].current()
+            if img is not None:
+                pop["img"] = cv2.resize(img, (POP_W, POP_H), interpolation=cv2.INTER_AREA if img.shape[0] > POP_H
+                                        else cv2.INTER_CUBIC)
+        if pop["img"] is not None:
+            from ui import pop_card
+            pop_card(canvas, pop["img"], (under[0], under[1] + NAV_H, under[2], under[3] + NAV_H), top=NAV_H)
 
     def hovered(self):
         """The clickable box under the mouse (the smallest, if they overlap), or None."""
@@ -1283,7 +1318,7 @@ class Scanner:
     # ---- input ----------------------------------------------------------
 
     def on_mouse(self, event, x, y, flags, _):
-        self.mouse = (x, y)
+        self.mouse, self._cursor = (x, y), cursor_pos()
         if self.dialog is not None:
             if event == cv2.EVENT_LBUTTONDOWN:
                 self.dialog.click(x, y)
@@ -1569,6 +1604,22 @@ class Scanner:
         self.cap.release()
         cv2.destroyAllWindows()
         print(f"Saved {len(self.entries)} cards. Press E next time to export, or they'll still be here.")
+
+
+def cursor_pos():
+    """Where the mouse is on the whole screen (Windows), or None."""
+    if os.name != "nt":
+        return None
+    import ctypes
+    from ctypes import wintypes
+    pt = wintypes.POINT()
+    return (pt.x, pt.y) if ctypes.windll.user32.GetCursorPos(ctypes.byref(pt)) else None
+
+
+def cursor_moved(old, far=60):
+    """True if the mouse is far from where the window last heard of it."""
+    now = cursor_pos()
+    return now is not None and max(abs(now[0] - old[0]), abs(now[1] - old[1])) > far
 
 
 def wheel_delta(flags):

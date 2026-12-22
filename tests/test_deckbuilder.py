@@ -251,10 +251,10 @@ class BuildScreenThumbnailTests(Base):
         locks = [h for h in hits if h[4] and h[4][0] == "b_lock"]
         names = [h for h in hits if h[4] and h[4][0] == "b_why"]
         self.assertTrue(thumbs and locks and names)
-        self.assertEqual(len({h[0] for h in thumbs}), 1)  # same columns on every row
-        self.assertEqual(len({h[0] for h in locks}), 1)
-        self.assertEqual(len({h[0] for h in names}), 1)
-        self.assertLess(thumbs[0][2], locks[0][0])  # [thumbnail] [Lock] [Qty] [Card Name]...
+        self.assertEqual(len({h[0] for h in thumbs}), 2)  # two cards side by side, lined up on every row
+        self.assertEqual(len({h[0] for h in locks}), 2)
+        self.assertEqual(len({h[0] for h in names}), 2)
+        self.assertLess(thumbs[0][2], locks[0][0])  # picture on the left of its name and Lock button
         x0, y0, x1, y1, action = thumbs[0]
         self.sc.click((x0 + x1) // 2, (y0 + y1) // 2, hits)
         self.assertIsInstance(self.app.dialog, CardViewer)

@@ -10,8 +10,8 @@ import threading
 
 import deckbuilder
 from decks import DeckStore
-from decks_view import THUMB_H, THUMB_W, _wrap
-from ui import BUTTON_HI, CARD_BG, GOLD, GREEN, MUTED, RED, TEXT, YELLOW, Dialog
+from decks_view import COLS, THUMB_H, THUMB_W, _wrap
+from ui import BUTTON_HI, CARD_BG, EDGE, GOLD, GREEN, MUTED, RED, TEXT, YELLOW, Dialog
 from userdb import UserDB
 
 STYLES = [("casual", "Casual"), ("balanced", "Balanced"), ("high", "High Power")]
@@ -95,7 +95,7 @@ class BuildPanel:
         y += 18
         if self.commander:
             cid, cimg = self.s.printing(self.commander)
-            p.paste(self.s.images.small(cid, cimg), x0, y, 64, 89, radius=5)
+            p.paste(self.s.images.small(cid, cimg), x0, y, 64, 89, radius=5, card=cid)
             p.hit((x0, y, x0 + 64, y + 89), ("view", self.commander))
             for i, line in enumerate(_wrap(p, self.commander, "rowb", x1 - x0 - 76)[:2]):
                 p.text((x0 + 76, y + i * 18), line, font="rowb")
@@ -157,7 +157,10 @@ class BuildPanel:
                 n = sum(x["qty"] for x in res["cards"] if x["section"] == c["section"])
                 rows.append(("section", c["section"], n))
                 last = c["section"]
-            rows.append(("card", c))
+            if rows[-1][0] == "cards" and len(rows[-1][1]) < COLS:
+                rows[-1][1].append(c)
+            else:
+                rows.append(("cards", [c]))
         return rows
 
     def right(self, p, x0, x1, top):
@@ -213,9 +216,9 @@ class BuildPanel:
             y += 16
         y += 4
         rows = self.rows()
-        heights = {"section": 22, "card": THUMB_H + 6}
+        heights = {"section": 22, "cards": THUMB_H + 14}
         self.scroll = max(0, min(self.scroll, max(0, len(rows) - 1)))
-        col_w = x1 - x0
+        w = (x1 - x0 - 8 * (COLS - 1)) // COLS
         self.visible = []  # card names drawn this frame (only these load a picture)
         i = self.scroll
         while i < len(rows) and y + heights[rows[i][0]] <= self.s.H - 8:
@@ -224,34 +227,33 @@ class BuildPanel:
             if r[0] == "section":
                 p.text((x0 + 2, y + 11), f"{r[1].upper()} ({r[2]})", font="label", fill=GOLD, anchor="lm")
             else:
-                c = r[1]
-                self.visible.append(c["name"])
-                mid = y + h // 2
-                # [thumbnail] [Lock] [Qty] [Card Name] [MV] [Role] [Ownership]
-                img = self.s.images.small(c.get("scryfall_id"), c.get("image_small"), THUMB_W, THUMB_H)
-                p.paste(img, x0, y + (h - THUMB_H) // 2, THUMB_W, THUMB_H, radius=3)
-                if c.get("scryfall_id"):
-                    p.hit((x0, y + (h - THUMB_H) // 2, x0 + THUMB_W, y + (h + THUMB_H) // 2), ("viewid", c["scryfall_id"]))
-                tx = x0 + THUMB_W + 8
-                locked = c["name"] in self.locked or c["locked"]
-                if c["section"] != "Lands" or c["qty"] == 1:
-                    p.button((tx, mid - 9, tx + 44, mid + 9), "Lock" if not locked else "\u2713 Lock",
-                             ("b_lock", c["name"]), font="label", style="selected" if locked else "ghost")
-                p.text((tx + 52, mid), f"{c['qty']}", font="small", fill=MUTED, anchor="lm")
-                p.text((tx + 68, mid), c["name"], font="row", anchor="lm", width=300)
-                p.hit((tx + 68, mid - 10, tx + 368, mid + 10), ("b_why", c["name"]))
-                p.text((tx + 376, mid), f"{int(c['cmc'])}" if c["section"] != "Lands" else "", font="small",
-                       fill=MUTED, anchor="lm")
-                p.text((tx + 400, mid), c["stage"], font="small", fill=MUTED, anchor="lm", width=200)
-                label, colour = STATUS.get(c["status"], ("", MUTED))
-                p.text((tx + 610, mid), c["label"] if c["status"] == "in_use" else label, font="small",
-                       fill=colour, anchor="lm", width=max(10, col_w - (tx - x0) - 620))
+                for k, c in enumerate(r[1]):
+                    self.visible.append(c["name"])
+                    self._card_tile(p, c, x0 + k * (w + 8), y, w)
             y += h
             i += 1
-        vis = i - self.scroll
-        if len(rows) > vis:
-            p.text((x1, self.s.H - 4), f"{self.scroll + 1}-{min(len(rows), self.scroll + vis)} of {len(rows)} "
-                                       "(scroll)", font="small", fill=MUTED, anchor="rs")
+        if len(rows) > i - self.scroll:
+            p.text((x1, self.s.H - 4), "scroll for more", font="small", fill=MUTED, anchor="rs")
+
+    def _card_tile(self, p, c, x, y, w):
+        """[picture] name, mana value and role, whose copy it is, Lock button."""
+        p.d.rounded_rectangle((x, y, x + w, y + THUMB_H + 8), radius=10, fill=CARD_BG, outline=EDGE)
+        sid = c.get("scryfall_id")
+        p.paste(self.s.images.small(sid, c.get("image_small"), THUMB_W, THUMB_H), x + 4, y + 4, THUMB_W, THUMB_H, radius=5,
+                card=sid)
+        if sid:
+            p.hit((x + 4, y + 4, x + 4 + THUMB_W, y + 4 + THUMB_H), ("viewid", sid))
+        tx, right = x + THUMB_W + 16, x + w - 12
+        p.text((tx, y + 9), c["name"] if c["qty"] == 1 else f"{c['qty']} x {c['name']}", font="name", width=right - tx)
+        p.hit((tx, y + 6, right, y + 32), ("b_why", c["name"]))
+        p.text((tx, y + 38), "Land" if c["section"] == "Lands" else f"Mana value {int(c['cmc'])}  -  {c['stage']}",
+               font="small", fill=MUTED, width=right - tx)
+        label, colour = STATUS.get(c["status"], ("", MUTED))
+        p.text((tx, y + 60), c["label"] if c["status"] == "in_use" else label, font="small", fill=colour, width=right - tx)
+        locked = c["name"] in self.locked or c["locked"]
+        if c["section"] != "Lands" or c["qty"] == 1:
+            p.button((tx, y + 86, tx + 76, y + 112), "Locked" if locked else "Lock", ("b_lock", c["name"]), font="label",
+                     style="selected" if locked else "normal")
 
     # ---- input ---------------------------------------------------------------------------
     def click(self, kind, v):
@@ -292,7 +294,7 @@ class BuildPanel:
         self.s.bump()
 
     def wheel(self, delta):
-        self.scroll = max(0, self.scroll + (-3 if delta > 0 else 3))
+        self.scroll = max(0, self.scroll + (-1 if delta > 0 else 1))
 
     def set_commander(self, name):
         if not name:

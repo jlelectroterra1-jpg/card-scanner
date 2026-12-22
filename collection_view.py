@@ -35,6 +35,8 @@ THUMB_W, THUMB_H = 98, 137  # card pictures (Magic card ratio 63:88)
 
 
 class CollectionScreen:
+    zooms = ()  # see ui.Painter.zooms
+
     def __init__(self, app, width, height, store=None):
         self.app = app
         self.W, self.H = width, height
@@ -172,6 +174,7 @@ class CollectionScreen:
             x0 = (LIST_X0 + LIST_X1 - w) / 2
             p.d.rounded_rectangle((x0, self.H - 44, x0 + w, self.H - 12), radius=16, fill=(46, 52, 75))
             p.text((x0 + 15, self.H - 28), text, fill=colour, anchor="lm")
+        self.zooms = [] if popup else p.zooms
         self._key, self._cache = key, (p.to_bgr(), p.hits)
         return self._cache
 
@@ -271,7 +274,7 @@ class CollectionScreen:
             box = (cx, cy, cx + w, cy + ROW_H - 8)
             chosen = r["id"] == self.selected
             p.d.rounded_rectangle(box, radius=10, fill=ROW_SEL if chosen else CARD_BG, outline=GREEN if chosen else EDGE)
-            p.paste(self.thumb(r), cx + 5, cy + 5, THUMB_W, THUMB_H, radius=6)
+            p.paste(self.thumb(r), cx + 5, cy + 5, THUMB_W, THUMB_H, radius=6, card=r["scryfall_id"])
             tx, right = cx + THUMB_W + 18, cx + w - 12
             for j, line in enumerate(_wrap2(p, r["card_name"], "name", right - tx)):
                 p.text((tx, cy + 9 + j * 22), line, font="name")
@@ -316,7 +319,7 @@ class CollectionScreen:
         x0, y0, x1, y1 = self._pane_box(p, "")
         p.button((x1 - 34, y0 + 8, x1 - 8, y0 + 34), "x", "close")
         iw, ih = 150, 209
-        p.paste(self.large(r), x0 + 14, y0 + 14, iw, ih, radius=8)
+        p.paste(self.large(r), x0 + 14, y0 + 14, iw, ih, radius=8, card=r["scryfall_id"])
         p.hit((x0 + 14, y0 + 14, x0 + 14 + iw, y0 + 14 + ih), ("view", r["scryfall_id"]))  # click = large viewer
         tx, tw = x0 + 14 + iw + 14, x1 - (x0 + 14 + iw + 14) - 40
         y = y0 + 16

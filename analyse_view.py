@@ -37,6 +37,8 @@ BUDGETS_USD = [0, 15, 30, 60]
 
 
 class AnalyseScreen:
+    zooms = ()  # see ui.Painter.zooms
+
     def __init__(self, app, width, height, store=None):
         self.app = app
         self.W, self.H = width, height
@@ -215,6 +217,7 @@ class AnalyseScreen:
             x0 = RX + (self.W - RX - w) / 2
             p.d.rounded_rectangle((x0, self.H - 44, x0 + w, self.H - 12), radius=16, fill=(46, 52, 75))
             p.text((x0 + 15, self.H - 28), text, fill=colour, anchor="lm")
+        self.zooms = [] if popup else p.zooms
         self._key, self._cache = key, (p.to_bgr(), p.hits)
         return self._cache
 
@@ -237,7 +240,8 @@ class AnalyseScreen:
             return None
         p.dropdown((x0, 46, x1, 80), d["name"] if d else "Select deck", "dd:deck", active=self.open_dd == "deck")
         y = 90
-        p.paste(self.images.small(d.get("commander_scryfall_id"), d.get("commander_image")), x0, y, 80, 112, radius=6)
+        p.paste(self.images.small(d.get("commander_scryfall_id"), d.get("commander_image")), x0, y, 80, 112, radius=6,
+                card=d.get("commander_scryfall_id"))
         if d.get("commander_scryfall_id"):
             p.hit((x0, y, x0 + 80, y + 112), ("viewid", d["commander_scryfall_id"]))
         tx = x0 + 92
@@ -592,10 +596,10 @@ class AnalyseScreen:
         p.hit((x0, y, x0 + 40, y + card_h - 8), ("toggle", i))
         half = x0 + 44 + (x1 - x0 - 44) // 2
         oid, oimg = self.printing(s["out"])
-        p.paste(self.images.small(oid, oimg), x0 + 44, y + 8, 50, 70, radius=4)
+        p.paste(self.images.small(oid, oimg), x0 + 44, y + 8, 50, 70, radius=4, card=oid)
         p.hit((x0 + 44, y + 8, x0 + 94, y + 78), ("view", s["out"]))
         iid, iimg = self.printing(s["into"])
-        p.paste(self.images.small(iid, iimg), half, y + 8, 50, 70, radius=4)
+        p.paste(self.images.small(iid, iimg), half, y + 8, 50, 70, radius=4, card=iid)
         p.hit((half, y + 8, half + 50, y + 78), ("view", s["into"]))
         tx, ix = x0 + 104, half + 60
         p.text((tx, y + 8), "OUT", font="label", fill=RED)
@@ -751,7 +755,7 @@ class AnalyseScreen:
         row_h = 98
         p.d.rounded_rectangle((x0, y, x1, y + row_h), radius=10, fill=CARD_BG)
         cid, cimg = self.printing(c["name"])
-        p.paste(self.images.small(cid, cimg), x0 + 10, y + 8, 58, 81, radius=4)
+        p.paste(self.images.small(cid, cimg), x0 + 10, y + 8, 58, 81, radius=4, card=cid)
         p.hit((x0 + 10, y + 8, x0 + 68, y + 89), ("view", c["name"]))
         tx = x0 + 80
         tier = c.get("tier", "WORTH")

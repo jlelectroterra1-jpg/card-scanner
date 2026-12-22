@@ -17,6 +17,7 @@ import threading
 import time
 import types
 import unittest
+import unittest.mock
 
 import cv2
 import numpy as np
@@ -266,6 +267,33 @@ class ScreenTests(unittest.TestCase):
                               finish="nonfoil", price=1.0, printing=1, printings=1, how="picture", image=None))
         _, buttons = pnl.render(view, 1)
         self.assertIn("view_last", [b[4] for b in buttons])
+
+
+class HoverTests(unittest.TestCase):
+    def test_resting_on_a_picture_shows_it_big(self):
+        import types
+        import scanner
+        screen = types.SimpleNamespace(zooms=[(21, 97, 118, 233, "some-card")])
+        s = types.SimpleNamespace(tab="decks", decks_screen=screen, collection_screen=None, analyse_screen=None,
+                                  dialog=None, mouse=(60, 150 + scanner.NAV_H), _pop=dict(card=None),
+                                  db=types.SimpleNamespace(by_id=lambda i: dict(id=i, name="Some Card")))
+        blank = np.zeros((650, 1400, 3), np.uint8)
+
+        def frame():
+            canvas = blank.copy()
+            scanner.Scanner.draw_pop(s, canvas)
+            return canvas
+        with unittest.mock.patch.object(card_viewer.CardViewer, "current",
+                                        lambda v: (np.full((936, 672, 3), 200, np.uint8), True)):
+            self.assertFalse(frame().any())  # not the moment the mouse arrives
+            s._pop["since"] -= 1
+            shown = frame()
+            self.assertTrue((shown[300, 300] == 200).all())      # beside the small picture...
+            self.assertFalse(shown[:, :118].any())               # ...not over it
+            s.mouse = (700, 300)
+            self.assertFalse(frame().any())  # gone when the mouse moves off
+            s.mouse, s.dialog = (60, 150 + scanner.NAV_H), object()
+            self.assertFalse(frame().any())  # never over a pop-up
 
 
 if __name__ == "__main__":

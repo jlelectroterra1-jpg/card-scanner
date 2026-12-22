@@ -96,7 +96,8 @@ with the mouse wheel, its scrollbar (click or drag), Page Up / Page Down and Hom
 while the header stays put) with ownership per card
 (owned exact / other printing, deck only, not owned, used in another deck), colour
 identity, warnings (count, colour identity, Commander legality, duplicates - never
-changed automatically), value and most valuable cards. Click a card to change quantity,
+changed automatically), value and most valuable cards. Rest the mouse on a card picture (here, in the
+Collection or in Analyse) to see it big enough to read. Click a card to change quantity,
 finish, printing, make it commander/partner, link/unlink a collection copy or remove it.
 Add Card searches by name and printing. More: rename, duplicate (the copy only uses free
 copies), import (a copied ManaBox deck link, or plain/Moxfield/Archidekt/ManaBox text or CSV, with a preview; the

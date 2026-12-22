@@ -30,7 +30,7 @@ OWN_SHORT = {"exact": "Owned - exact", "different_finish": "Owned - other finish
 LIST_X0, LIST_X1, PANE_X0 = 16, 930, 946
 ROW_H, GROUP_H, COLS = 153, 26, 2  # the deck's cards, two side by side; three lines + two headings fit
 PIC_W, PIC_H = 97, 136     # their pictures (Magic card ratio 63:88)
-THUMB_W, THUMB_H = 44, 62  # small pictures in Build Deck's list
+THUMB_W, THUMB_H = 80, 112  # pictures in Build Deck's list
 WHEEL_LINES = 2  # lines of cards per mouse-wheel step in the deck card list
 SB_W = 8         # deck list scrollbar width
 
@@ -234,6 +234,7 @@ class DecksScreen:
             x0 = (LIST_X0 + LIST_X1 - w) / 2
             p.d.rounded_rectangle((x0, self.H - 44, x0 + w, self.H - 12), radius=16, fill=(46, 52, 75))
             p.text((x0 + 15, self.H - 28), text, fill=colour, anchor="lm")
+        self.zooms = [] if popup else p.zooms
         self._key, self._cache = key, (p.to_bgr(), p.hits)
         return self._cache
 
@@ -284,7 +285,7 @@ class DecksScreen:
             card = self.images.small(d.get("commander_scryfall_id"), d.get("commander_image"))
             if card is not None:
                 p.art_banner(card, (tx + 1, ty + 1, tx + tile_w, ty + tile_h - 8), radius=11)
-            p.paste(card, tx + 10, ty + 5, 112, 156, radius=7)
+            p.paste(card, tx + 10, ty + 5, 112, 156, radius=7, card=d.get("commander_scryfall_id"))
             x, room = tx + 138, tile_w - 138 - 16
             p.text((x, ty + 18), d["name"], font="name", width=room - 120)
             p.text((tx + tile_w - 16, ty + 30), self.money(d["value"]), font="big", anchor="rm",
@@ -430,7 +431,7 @@ class DecksScreen:
         chosen, leader = r["id"] == self.selected, r["role"] in ("commander", "partner")
         p.d.rounded_rectangle(box, radius=10, fill=ROW_SEL if chosen else CARD_BG, outline=GREEN if chosen else EDGE)
         p.paste(self.images.small(r["scryfall_id"], r.get("image_small"), PIC_W, PIC_H), x + 5, y + 5, PIC_W, PIC_H,
-                radius=6)
+                radius=6, card=r["scryfall_id"])
         tx, right = x + PIC_W + 18, x + w - 12
         name = r["card_name"] if r["quantity"] == 1 else f"{r['quantity']} x {r['card_name']}"
         lines = _wrap(p, name, "name", right - tx - 14)
@@ -470,6 +471,7 @@ class DecksScreen:
     # ---- deck list scrolling ----------------------------------------------------------
 
     _sb = None
+    zooms = ()  # see ui.Painter.zooms
     _drag = None  # offset of the pointer inside the thumb while dragging it
 
     def max_scroll(self):

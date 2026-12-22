@@ -41,6 +41,7 @@ class Painter:
         self.d = SmoothDraw(self.img)
         self.f = Fonts.get()
         self.hits = []
+        self.zooms = []  # [(x0, y0, x1, y1, scryfall id)]: card pictures that get bigger under the mouse
 
     def to_bgr(self):
         return cv2.cvtColor(np.asarray(self.img), cv2.COLOR_RGB2BGR)
@@ -108,7 +109,9 @@ class Painter:
             self.d.text((x0 + 9, (y0 + y1) / 2), "|", font=self.f["body"], fill=TEXT, anchor="lm")
         self.hit(box, action)
 
-    def paste(self, bgr, x, y, w, h, radius=4):
+    def paste(self, bgr, x, y, w, h, radius=4, card=None):
+        if card:
+            self.zooms.append((x, y, x + w, y + h, card))
         if bgr is None:
             self.d.rounded_rectangle((x, y, x + w, y + h), radius=radius, fill=BUTTON)
             return
@@ -162,6 +165,20 @@ def highlight(canvas_bgr, box):
     mask = Image.new("RGB", (x1 - x0, y1 - y0), (0, 0, 0))
     SmoothDraw(mask).rounded_rectangle((0, 0, x1 - x0 - 1, y1 - y0 - 1), radius=8, fill=(26, 24, 22))
     canvas_bgr[y0:y1, x0:x1] = cv2.add(canvas_bgr[y0:y1, x0:x1], np.asarray(mask))
+
+
+def pop_card(canvas_bgr, img, box, top=0):
+    """Draw a card picture, big enough to read, beside box (the small picture under the mouse), in place."""
+    H, W = canvas_bgr.shape[:2]
+    h, w = img.shape[:2]
+    x = int(box[2]) + 12 if box[2] + 12 + w <= W - 8 else max(8, int(box[0]) - 12 - w)
+    y = int(max(top + 8, min((box[1] + box[3] - h) / 2, H - h - 8)))
+    p = Painter(1, 1)
+    p.img = Image.fromarray(cv2.cvtColor(canvas_bgr, cv2.COLOR_BGR2RGB))
+    p.d = SmoothDraw(p.img)
+    p.d.rounded_rectangle((x - 4, y - 4, x + w + 3, y + h + 3), radius=22, fill=GOLD)
+    p.paste(img, x, y, w, h, radius=19)
+    canvas_bgr[:] = p.to_bgr()
 
 
 # ---------------------------------------------------------------- dialogs
