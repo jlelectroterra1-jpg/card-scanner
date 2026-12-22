@@ -5,9 +5,12 @@ out to sleeve - for personal use (playtesting your own decks), never for selling
 * The exact printing of each card (the deck's printing / the build's chosen printing).
 * Scryfall's 'large' image (672 x 936 px, about 270 dpi at card size) from the card viewer's
   cache (data/img_xl), otherwise downloaded once - politely, in the background, with progress.
-* Fixed-layout Word tables: 3 x 3 cells of exactly 63 x 88 mm, no cell padding, rows that can't
-  split or grow, so Word never rescales or moves a card. One table per page.
-* Optional light-grey cutting guides on the cell edges (the card border, never the artwork).
+* Fixed-layout Word tables: 3 x 3 card cells (the card is exactly 63 x 88 mm) with narrow gap
+  rows / columns between them, no cell padding, exact row heights that can't split or grow, so
+  Word never rescales or moves a card. One table per page.
+* 0, 2 or 3 mm between cards (3 by default), the grid centred on the page.
+* Optional light-grey 0.25 pt cutting guides just outside the artwork: a full outline round
+  each card, or small corner marks only.
 * Double-faced cards: the front by default; optionally the backs on their own pages at the end.
 * A card whose image can't be found is NOT replaced by another printing: its slot says so and
   it is listed in the result.
@@ -28,6 +31,11 @@ PER_PAGE = COLS * ROWS
 MIN_PRINTER_MARGIN_MM = 4.0   # most home printers can't print closer to the edge than this
 GUIDE_COLOUR = "BFBFBF"        # light grey
 GUIDE_SIZE = 2                 # eighths of a point (0.25 pt)
+GUIDE_MM = GUIDE_SIZE / 8 * 25.4 / 72
+SPACINGS = (0.0, 2.0, 3.0)     # mm between neighbouring cards
+GUIDE_STYLES = {"outline": "Full outline", "corners": "Corner marks"}
+GUIDE_PAD_MM = 0.15            # the guide line runs this far outside the artwork, never over it
+MARK_BAND_MM = 3.0             # corner marks around the outside of the grid are this long
 HEADERS = {"User-Agent": "HomeCardScanner/0.8 (personal deck printing)", "Accept": "image/*"}
 NOTICE = ("Your printable deck is ready. Open the Word document and print on A4 paper at 100% / Actual Size. "
           "Do not use Fit to Page.")
@@ -40,6 +48,8 @@ class Options:
     include_backs: bool = False
     guides: bool = True
     paper: str = "A4"
+    spacing_mm: float = 3.0
+    guide_style: str = "outline"   # "outline" | "corners"
 
 
 @dataclass
@@ -71,15 +81,61 @@ def pages_for(n):
     return (n + PER_PAGE - 1) // PER_PAGE
 
 
-def layout_check(paper="A4"):
+@dataclass
+class Grid:
+    """The page table: card columns/rows with gap (and, for corner marks, outer band) tracks
+    between them. widths/heights in mm; card_cols/card_rows are the table indexes of the cards."""
+    widths: list
+    heights: list
+    card_cols: list
+    card_rows: list
+    pad: float
+
+    @property
+    def width(self):
+        return sum(self.widths)
+
+    @property
+    def height(self):
+        return sum(self.heights)
+
+
+def grid(options=None):
+    """Exact track sizes. With spacing, each card cell is the card plus GUIDE_PAD_MM on every side
+    (the guide sits just outside the artwork) and the gap track is the rest of the spacing, so the
+    artwork of neighbouring cards is exactly `spacing_mm` apart."""
+    o = options or Options()
+    s = max(0.0, float(o.spacing_mm))
+    pad = GUIDE_PAD_MM if s >= 2 * GUIDE_PAD_MM else 0.0
+    band = MARK_BAND_MM if o.guides and o.guide_style == "corners" else 0.0
+
+    def tracks(card, n):
+        sizes, idx = ([band] if band else []), []
+        for i in range(n):
+            if i and s - 2 * pad > 0:
+                sizes.append(s - 2 * pad)
+            idx.append(len(sizes))
+            sizes.append(card + 2 * pad)
+        if band:
+            sizes.append(band)
+        return sizes, idx
+
+    w, cc = tracks(CARD_W_MM, COLS)
+    h, cr = tracks(CARD_H_MM, ROWS)
+    return Grid(w, h, cc, cr, pad)
+
+
+def layout_check(paper="A4", options=None):
     """(fits, margins (left/right, top/bottom) in mm, message). The cards are never scaled."""
+    o = options or Options()
+    g = grid(o)
     pw, ph = PAPER[paper]
-    side = (pw - COLS * CARD_W_MM) / 2
-    top = (ph - ROWS * CARD_H_MM) / 2
+    side = (pw - g.width) / 2
+    top = (ph - g.height) / 2
     if min(side, top) < MIN_PRINTER_MARGIN_MM:
-        return False, (side, top), (f"3 x 3 cards need {COLS * CARD_W_MM:.0f} x {ROWS * CARD_H_MM:.0f} mm; on {paper} "
-                                    f"that leaves only {min(side, top):.1f} mm of margin, less than most printers "
-                                    "can print. Cards would not be scaled - choose another paper size.")
+        return False, (side, top), (f"3 x 3 cards with {o.spacing_mm:g} mm gaps need {g.width:.0f} x {g.height:.0f} "
+                                    f"mm; on {paper} that leaves only {min(side, top):.1f} mm of margin, less than "
+                                    "most printers can print. Cards would not be scaled - choose less spacing.")
     return True, (side, top), ""
 
 
@@ -183,12 +239,13 @@ def export(items, out_path, options=None, progress=None, fetch=image_path):
     from docx import Document
     from docx.enum.section import WD_ORIENT
     from docx.enum.table import WD_ROW_HEIGHT_RULE, WD_TABLE_ALIGNMENT
-    from docx.enum.text import WD_BREAK, WD_LINE_SPACING
-    from docx.shared import Mm, Pt
+    from docx.enum.text import WD_ALIGN_PARAGRAPH, WD_BREAK, WD_LINE_SPACING
+    from docx.shared import Mm, Pt, Twips
 
     o = options or Options()
     say = progress or (lambda f, t: None)
-    fits, (side, top), msg = layout_check(o.paper)
+    fits, (side, top), msg = layout_check(o.paper, o)
+    g = grid(o)
     if not fits:
         raise ValueError(msg)
     p = plan(items, o)
@@ -218,10 +275,11 @@ def export(items, out_path, options=None, progress=None, fetch=image_path):
     pw, ph = PAPER[o.paper]
     sec.orientation = WD_ORIENT.PORTRAIT
     sec.page_width, sec.page_height = Mm(pw), Mm(ph)
-    # a little spare height for the one tiny paragraph Word needs after each table, so it never
-    # spills onto an extra blank page
+    # the grid is centred; the bottom margin is a little smaller to leave room for the one tiny
+    # paragraph Word needs after each table, so it never spills onto an extra blank page
     sec.left_margin = sec.right_margin = Mm(side)
-    sec.top_margin = sec.bottom_margin = Mm(top - 2)
+    sec.top_margin = Mm(top)
+    sec.bottom_margin = Mm(max(MIN_PRINTER_MARGIN_MM, top - 4))
     sec.header_distance = sec.footer_distance = Mm(0)
     normal = doc.styles["Normal"]
     normal.font.size = Pt(1)
@@ -241,30 +299,39 @@ def export(items, out_path, options=None, progress=None, fetch=image_path):
     pages = page_tables(p.fronts) + page_tables(p.backs)
     for n, chunk in enumerate(pages):
         say(0.85 + 0.13 * n / len(pages), f"Page {n + 1} of {len(pages)}")
-        table = doc.add_table(rows=ROWS, cols=COLS)
+        table = doc.add_table(rows=len(g.heights), cols=len(g.widths))
         table.alignment = WD_TABLE_ALIGNMENT.CENTER
         table.autofit = False
-        _fixed_layout(table, o.guides)
+        _fixed_layout(table, g)
+        cells = [list(row.cells) for row in table.rows]
         for r, row in enumerate(table.rows):
-            row.height = Mm(CARD_H_MM)
+            # Word draws a row's top and bottom borders OUTSIDE its exact height, so a card row
+            # with guides is that much shorter - the card pitch on paper stays exact
+            shave = 2 * GUIDE_MM if o.guides and g.pad and r in g.card_rows else 0
+            row.height = Mm(g.heights[r] - shave)
             row.height_rule = WD_ROW_HEIGHT_RULE.EXACTLY
             _cant_split(row)
-            for c, cell in enumerate(row.cells):
-                cell.width = Mm(CARD_W_MM)
+            for c, cell in enumerate(cells[r]):
+                cell.width = Twips(_twips(g.widths[c]))
+                _no_borders(cell)
                 para = cell.paragraphs[0]
                 para.paragraph_format.space_before = para.paragraph_format.space_after = Pt(0)
-                k = r * COLS + c
-                if k >= len(chunk):
-                    _no_borders(cell)  # an empty slot on the last page: no cutting lines
-                    continue
-                it, face = chunk[k]
-                path = paths.get((it.scryfall_id, face))
-                if path:
-                    para.add_run().add_picture(path, width=Mm(CARD_W_MM), height=Mm(CARD_H_MM))
-                else:
-                    para.paragraph_format.space_before = Pt(80)
-                    run = para.add_run(f"IMAGE MISSING\n{it.name}\n({face})")
-                    run.font.size = Pt(10)
+        filled = []
+        for k, (it, face) in enumerate(chunk):
+            r, c = g.card_rows[k // COLS], g.card_cols[k % COLS]
+            filled.append((r, c))
+            cell = cells[r][c]
+            para = cell.paragraphs[0]
+            para.alignment = WD_ALIGN_PARAGRAPH.CENTER
+            _set(cell._tc.get_or_add_tcPr(), "w:vAlign", **{"w:val": "center"})
+            path = paths.get((it.scryfall_id, face))
+            if path:
+                para.add_run().add_picture(path, width=Mm(CARD_W_MM), height=Mm(CARD_H_MM))
+            else:
+                run = para.add_run(f"IMAGE MISSING\n{it.name}\n({face})")
+                run.font.size = Pt(10)
+        if o.guides:  # only around real cards - an empty slot on the last page gets no lines
+            _guides(cells, filled, o.guide_style)
         last = n == len(pages) - 1
         tail = doc.add_paragraph()
         tail.paragraph_format.space_before = tail.paragraph_format.space_after = Pt(0)
@@ -292,32 +359,64 @@ def _set(el, tag, **attrs):
     return node
 
 
-def _fixed_layout(table, guides):
-    """Fixed column widths, no cell padding, no spacing - and light-grey guides on the edges."""
-    from docx.oxml import OxmlElement
+def _fixed_layout(table, g):
+    """Fixed column widths, no cell padding, no spacing, no table borders (guides are per cell)."""
     from docx.oxml.ns import qn
-    from docx.shared import Mm
     tbl = table._tbl
     pr = tbl.tblPr
     _set(pr, "w:tblLayout", **{"w:type": "fixed"})
-    _set(pr, "w:tblW", **{"w:w": str(int(Mm(CARD_W_MM * COLS).twips)), "w:type": "dxa"})
+    _set(pr, "w:tblW", **{"w:w": str(sum(_twips(w) for w in g.widths)), "w:type": "dxa"})
     mar = _set(pr, "w:tblCellMar")
     for side in ("top", "left", "bottom", "right"):
         _set(mar, f"w:{side}", **{"w:w": "0", "w:type": "dxa"})
     _set(pr, "w:tblCellSpacing", **{"w:w": "0", "w:type": "dxa"})
     borders = _set(pr, "w:tblBorders")
     for side in ("top", "left", "bottom", "right", "insideH", "insideV"):
-        if guides:
-            _set(borders, f"w:{side}", **{"w:val": "single", "w:sz": str(GUIDE_SIZE), "w:space": "0",
-                                          "w:color": GUIDE_COLOUR})
+        _set(borders, f"w:{side}", **{"w:val": "nil"})
+    for col, w in zip(tbl.tblGrid.findall(qn("w:gridCol")), g.widths):
+        col.set(qn("w:w"), str(_twips(w)))
+
+
+def _twips(mm):
+    return int(round(mm * 1440 / 25.4))
+
+
+OPPOSITE = {"top": "bottom", "bottom": "top", "left": "right", "right": "left"}
+STEP = {"top": (-1, 0), "bottom": (1, 0), "left": (0, -1), "right": (0, 1)}
+
+
+def _guides(cells, filled, style):
+    """Thin light-grey lines on the card cell edges - just outside the artwork. Both cells that
+    share an edge get the same border, so Word has no conflict to resolve.
+    outline: the four edges of each card. corners: only the continuations of the card edges
+    through the gaps / outer band, i.e. short crop marks at each corner, nothing on the card."""
+    nr, nc = len(cells), len(cells[0])
+
+    def line(r, c, side):
+        if not (0 <= r < nr and 0 <= c < nc):
+            return
+        _border(cells[r][c], side)
+        dr, dc = STEP[side]
+        if 0 <= r + dr < nr and 0 <= c + dc < nc:
+            _border(cells[r + dr][c + dc], OPPOSITE[side])
+
+    cards = set(filled)
+    for r, c in filled:
+        if style == "corners":
+            for dr, dc, sides in ((-1, 0, ("left", "right")), (1, 0, ("left", "right")),
+                                  (0, -1, ("top", "bottom")), (0, 1, ("top", "bottom"))):
+                if (r + dr, c + dc) not in cards:  # never draw over a neighbouring card
+                    for side in sides:
+                        line(r + dr, c + dc, side)
         else:
-            _set(borders, f"w:{side}", **{"w:val": "nil"})
-    grid = tbl.tblGrid
-    for col in grid.findall(qn("w:gridCol")):
-        col.set(qn("w:w"), str(int(Mm(CARD_W_MM).twips)))
-    if grid is None:
-        grid = OxmlElement("w:tblGrid")
-        tbl.insert(1, grid)
+            for side in ("top", "bottom", "left", "right"):
+                line(r, c, side)
+
+
+def _border(cell, side):
+    tcpr = cell._tc.get_or_add_tcPr()
+    b = _set(tcpr, "w:tcBorders")
+    _set(b, f"w:{side}", **{"w:val": "single", "w:sz": str(GUIDE_SIZE), "w:space": "0", "w:color": GUIDE_COLOUR})
 
 
 def _cant_split(row):

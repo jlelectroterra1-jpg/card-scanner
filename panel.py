@@ -274,7 +274,7 @@ class Panel:
             return
         chip_x = self.W - p - (self.f["label"].getlength("SCANNING" if v.get("auto_scan") else "SCANNER OFF") + 30)
         self._scan_chip(d, chip_x, 8, v)
-        x = self._chip(d, p, 8, "SCANNING DECK", YELLOW)
+        x = self._chip(d, p, 8, "CHECKING DECK" if dm.get("check") else "SCANNING DECK", YELLOW)
         d.text((x + 4, 18), self._fit(dm["name"], self.f["button"], chip_x - x - 14), font=self.f["button"],
                fill=TEXT, anchor="lm")
         n, size = dm["count"], dm["size"]
@@ -298,7 +298,7 @@ class Panel:
             self._button(d, (p, y, self.W - p, y + 34), "Cancel", "cancel_commander", buttons)
             return
         half = (self.W - 2 * p - 6) * 0.62
-        self._button(d, (p, y, p + half, y + 34), "Finish scan", "finish_deck", buttons, primary=True)
+        self._button(d, (p, y, p + half, y + 34), "See what changed" if dm.get("check") else "Finish scan", "finish_deck", buttons, primary=True)
         self._button(d, (p + half + 6, y, self.W - p, y + 34), "Pause", "pause_deck", buttons)
 
     def _footer_buttons(self, d, buttons):

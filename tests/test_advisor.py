@@ -1,0 +1,144 @@
+"""The rules every AI swap must pass before it is shown.
+
+    python -m unittest tests.test_advisor -v
+"""
+import json
+import os
+import sys
+import time
+import unittest
+from unittest import mock
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.dirname(HERE))
+sys.path.insert(0, HERE)
+import advisor  # noqa: E402
+import analyser  # noqa: E402
+from test_analyser_understanding import has_cards  # noqa: E402
+
+
+def swap(cut, add):
+    return dict(cut=cut, add=add, fixes="a problem", why="a reason")
+
+
+class CheckTests(unittest.TestCase):
+    B = dict(main=list("abcdefg"), owned=list("uvwxyz"), never_cut={"g"}, rejected={"r"})
+
+    def test_only_valid_swaps_get_through(self):
+        bad = [swap("not in deck", "u"), swap("g", "u"), swap("b", "not owned"), swap("b", "r"),
+               dict(cut="b", add="u"), swap("a", "v"), swap("b", "z")]
+        good, failed, _ = advisor.check(self.B, dict(swaps=[swap("a", "z")] + bad))
+        self.assertEqual([(s["cut"], s["add"]) for s in good], [("a", "z")])
+        self.assertEqual(len(failed), len(bad))
+
+    def test_never_more_than_five_and_problems_only_name_real_cards(self):
+        good, failed, problems = advisor.check(self.B, dict(swaps=[swap(c, a) for c, a in zip("abcdef", "uvwxyz")],
+                                                            problems=[dict(title="t", cards=["a", "a", "made up"])]))
+        self.assertEqual((len(good), len(failed)), (5, 1))
+        self.assertEqual(problems, [dict(title="t", cards=["a"])])
+
+
+class ClaudeTests(unittest.TestCase):
+    def call(self, **out):
+        with mock.patch.object(advisor, "find_claude", return_value="claude"), \
+                mock.patch.dict(os.environ, {"ANTHROPIC_API_KEY": "x", "CLAUDE_CODE_USE_BEDROCK": "1"}), \
+                mock.patch.object(advisor.subprocess, "run", return_value=mock.Mock(stdout=json.dumps(out), stderr="")) as run:
+            try:
+                return advisor._claude("deck"), run
+            finally:
+                self.env = run.call_args.kwargs["env"]
+
+    def test_uses_the_plan_login_never_an_api_key(self):
+        self.assertEqual(self.call(result="hi")[0], "hi")
+        self.assertFalse([k for k in self.env if k.upper().startswith(("ANTHROPIC", "CLAUDE"))])
+
+    def test_expired_login_asks_for_sign_in_and_other_errors_do_not(self):
+        with self.assertRaises(advisor.NotSignedIn):
+            self.call(is_error=True, result="Failed to authenticate: OAuth session expired and could not be refreshed")
+        with self.assertRaises(advisor.AdviceError) as e:
+            self.call(is_error=True, result="You've hit your usage limit")
+        self.assertNotIsInstance(e.exception, advisor.NotSignedIn)
+
+
+@unittest.skipUnless(has_cards(), "needs cards.db with oracle_cards")
+class BriefTests(unittest.TestCase):
+    def make(self):
+        import shutil
+        import tempfile
+
+        import userdb
+        from decks import DeckStore
+        tmp = tempfile.mkdtemp(prefix="tmp_advisor_", dir=HERE)
+        self.addCleanup(shutil.rmtree, tmp, True)
+        old, userdb.BACKUP_DIR = userdb.BACKUP_DIR, os.path.join(tmp, "b")
+        self.addCleanup(setattr, userdb, "BACKUP_DIR", old)
+        db = userdb.UserDB(os.path.join(tmp, "u.db"))
+        self.addCleanup(db.close)
+        st = DeckStore(db)
+        deck = st.create_deck("Talrand")
+        st.commit_import(deck, st.parse_decklist("Commander\n1 Talrand, Sky Summoner\nDeck\n1 Ponder\n1 Counterspell\n5 Island"))
+        own = {n: dict(owned=1, free=1, used_in=[], collection="Main") for n in
+               ("Opt", "Preordain", "Ponder", "Lightning Bolt", "Ancestral Recall", "Brainstorm")}
+        own["Brainstorm"]["free"] = 0
+        self.addCleanup(setattr, analyser, "ownership_map", analyser.ownership_map)
+        analyser.ownership_map = lambda udb, deck_id: own
+        db.set_suggestion_feedback(deck, "Preordain", "not_for_deck")
+        return db, st, deck
+
+    def test_brief_only_offers_legal_in_colour_free_cards(self):
+        db, st, deck = self.make()
+        b = advisor.brief(db, st, deck)
+        self.assertEqual(b["owned"], ["Opt"])  # in deck, off-colour, banned, in use and rejected are all left out
+        self.assertEqual((b["size"], len(b["counts"]["Lands"])), (8, 5))
+        self.assertIn("Opt | {U} | Instant | Scry 1", advisor.as_text(b))
+
+    def test_an_unreadable_answer_is_an_error_not_a_crash(self):
+        db, st, deck = self.make()
+        b = advisor.brief(db, st, deck)
+        for said in ("sorry, no", "{broken}", '{"swaps": ["x"]}', '{"problems": [1]}'):
+            with self.assertRaises(advisor.AdviceError):
+                advisor.ask(b, send=lambda _t, said=said: said)
+
+    def test_get_swaps_from_checking_the_list_to_judging_the_card(self):
+        from analyse_view import AnalyseScreen
+        from test_analyser import FakeApp
+        db, st, deck = self.make()
+        app = FakeApp(db)
+        sc = AnalyseScreen(app, 1400, 610, store=st)
+        sc.mode, co = "coach", sc.coach
+        sc.select_deck(deck)
+        answer = json.dumps(dict(plan="Cast spells. Attack with drakes.", problems=[dict(title="Slow", detail="d", cards=["Ponder"])],
+                                 swaps=[swap("Ponder", "Opt"), swap("Ponder", "Lightning Bolt")]))
+        with mock.patch.object(advisor, "_claude", return_value=answer) as claude, \
+                mock.patch.object(advisor.ask, "__defaults__", ("improve", "", "", lambda t: claude(t))):
+            co.click("c_start", None)
+            self.assertTrue(co.state["checking"])  # nothing is asked until the list is confirmed
+            claude.assert_not_called()
+            sc.render()
+            co.click("c_confirm", None)
+            t0 = time.time()
+            while co.started and time.time() - t0 < 60:
+                time.sleep(0.05)
+                sc.render()
+        self.assertEqual([s["add"] for s in co.swaps()], ["Opt"])  # the off-colour one never shows
+        names = lambda: {r["card_name"] for r in st.deck_cards(deck)}  # noqa: E731
+        co.click("c_yes", "Opt")
+        co.click("c_apply", None)
+        self.assertIn("Ponder", names())  # not before you confirm
+        app.dialog.finish(True)
+        self.assertTrue("Opt" in names() and "Ponder" not in names())
+        self.assertTrue(co.confirmed())
+        self.assertEqual([t["into"] for t in co.trying], ["Opt"])
+        co.click("c_bad", "Opt")
+        app.dialog.text = "too slow"
+        app.dialog.finish(True)
+        self.assertEqual(co.trying, [])
+        self.assertEqual(db.suggestion_feedback(deck)["Opt"], "not_for_deck")
+        self.assertIn(dict(card="Opt", said="tried it, didn't work: too slow"), advisor.load_state(db, deck)["notes"])
+        analyser.undo_last(db, st, deck)
+        sc.after_change()
+        self.assertEqual(co.swaps(), [])  # rejected: not offered again even though it would fit
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,6 +1,6 @@
-"""The Print Deck dialog: options (commander, basic lands, reverse faces, cutting guides, A4),
-the card and page count before exporting, where to save it, progress while card images are
-fetched in the background, and the printing instructions afterwards. The deck itself and the
+"""The Print Deck dialog: options (commander, basic lands, reverse faces, card spacing, cutting
+guides and their style, A4), the card and page count before exporting, where to save it, progress
+while card images are fetched in the background, and the printing instructions afterwards. The deck itself and the
 collection are never changed."""
 import os
 import threading
@@ -37,7 +37,7 @@ class PrintDialog(Dialog):
         p = Painter(W, H)
         p.img = Image.fromarray(cv2.cvtColor((canvas_bgr * 0.35).astype(np.uint8), cv2.COLOR_BGR2RGB))
         p.d = ImageDraw.Draw(p.img)
-        w, h = 640, 470
+        w, h = 640, 510
         x0, y0 = (W - w) // 2, max(10, (H - h) // 2)
         x1, y1 = x0 + w, y0 + h
         p.d.rounded_rectangle((x0, y0, x1, y1), radius=14, fill=CARD_BG, outline=BUTTON_HI)
@@ -50,7 +50,7 @@ class PrintDialog(Dialog):
         busy = self.running is not None
         for key, label in (("include_commander", "Include commander"), ("include_basics", "Include basic lands"),
                            ("include_backs", "Include reverse faces of double-faced cards (on extra pages)"),
-                           ("guides", "Cutting guides (thin light-grey lines on the card edges)")):
+                           ("guides", "Cutting guides (thin light-grey lines just outside each card)")):
             on = getattr(self.opts, key)
             p.button((x0 + 24, y, x0 + 50, y + 26), "", None if busy else ("toggle", key),
                      style="primary" if on else "normal", font="label")
@@ -59,7 +59,11 @@ class PrintDialog(Dialog):
             p.text((x0 + 60, y + 13), label, font="body", anchor="lm", width=w - 90)
             p.hit((x0 + 24, y, x1 - 24, y + 26), None if busy else ("toggle", key))
             y += 34
-        p.text((x0 + 24, y + 4), "Paper size: A4 (210 x 297 mm), portrait, 3 x 3 cards", font="body")
+        y = self._choice(p, x0, y, "Card spacing:", "spacing_mm",
+                         [(v, f"{v:g} mm") for v in printdeck.SPACINGS], busy)
+        y = self._choice(p, x0, y, "Guide style:", "guide_style", list(printdeck.GUIDE_STYLES.items()),
+                         busy or not self.opts.guides)
+        p.text((x0 + 24, y + 4), "Paper size: A4 (210 x 297 mm), portrait, 3 x 3 cards, centred", font="body")
         y += 30
         cards, pages, backs = self.counts()
         line = f"{cards} cards on {pages} page{'s' if pages != 1 else ''}"
@@ -71,7 +75,7 @@ class PrintDialog(Dialog):
         p.text((x0 + 90, y + 4), self.path, font="small", width=w - 230)
         p.button((x1 - 124, y, x1 - 24, y + 26), "Change...", None if busy else ("path", None), font="label")
         y += 36
-        fits, _, msg = printdeck.layout_check(self.opts.paper)
+        fits, _, msg = printdeck.layout_check(self.opts.paper, self.opts)
         if not fits:
             p.text((x0 + 24, y), msg, font="small", fill=RED, width=w - 48)
         note = ("For personal use - printing your own decks to play with. Card images come from Scryfall and are "
@@ -92,6 +96,18 @@ class PrintDialog(Dialog):
                      style="primary" if fits and cards else "disabled")
         self.hits = p.hits
         return p.to_bgr()
+
+    def _choice(self, p, x0, y, label, key, choices, disabled):
+        """A row of buttons for one option; the current value is highlighted."""
+        p.text((x0 + 24, y + 13), label, font="body", anchor="lm", fill=MUTED if disabled else TEXT)
+        x = x0 + 160
+        for value, text in choices:
+            on = getattr(self.opts, key) == value
+            style = "disabled" if disabled else ("primary" if on else "normal")
+            p.button((x, y, x + 120, y + 26), text, None if disabled else ("set", (key, value)), style=style,
+                     font="label")
+            x += 128
+        return y + 34
 
     def _draw_done(self, p, x0, x1, y, y1):
         r = self.result
@@ -119,6 +135,8 @@ class PrintDialog(Dialog):
                 kind, v = a
                 if kind == "toggle":
                     setattr(self.opts, v, not getattr(self.opts, v))
+                elif kind == "set":
+                    setattr(self.opts, v[0], v[1])
                 elif kind == "cancel":
                     if self.running is None:
                         self.done = True

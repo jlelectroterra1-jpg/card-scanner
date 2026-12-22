@@ -370,7 +370,8 @@ class Scanner:
     def pending_deck_scan(self):
         """The unfinished deck scan: dict(deck_id, deck_name, entries) or None."""
         if self.target.kind == "deck":
-            return dict(deck_id=self.target.deck_id, deck_name=self.target.deck_name, entries=self.target.entries)
+            return dict(deck_id=self.target.deck_id, deck_name=self.target.deck_name, entries=self.target.entries,
+                        check=self.target.check)
         return self._pending
 
     def offer_resume(self):
@@ -392,28 +393,31 @@ class Scanner:
                                 buttons=[("Discard", "discard", "danger"), ("Later", None, "normal"),
                                          ("Resume", "resume", "primary")], on_done=done))
 
-    def start_deck_scan(self, deck_id):
+    def start_deck_scan(self, deck_id, check=None):
+        """check=True: rescan the whole deck and compare, instead of adding cards to it.
+        None carries on with an unfinished scan of this deck, whichever kind it is."""
         from ui import Dialog
         deck = self.userdb.deck(deck_id)
         pending = self.pending_deck_scan()
-        if pending and pending["deck_id"] != deck_id:
+        if pending and (pending["deck_id"] != deck_id or (check and not pending.get("check"))):
             def done(v, _t):
                 if v == "resume":
                     self.resume_deck_scan()
                 elif v == "discard":
                     self.discard_deck_scan()
-                    self.start_deck_scan(deck_id)
+                    self.start_deck_scan(deck_id, check)
             self.open_dialog(Dialog("Another deck scan isn't finished",
                                     f"{pending['deck_name']} has {len(pending['entries'])} scanned cards waiting.",
                                     buttons=[("Cancel", None, "normal"), ("Discard it", "discard", "danger"),
                                              (f"Resume {pending['deck_name']}", "resume", "primary")], on_done=done))
             return
-        data = pending if pending and pending["deck_id"] == deck_id else None
+        data = pending or dict(check=check)
         self.target = DeckScanTarget(DECK_SCAN_PATH, deck_id, deck["name"], self.deck_store, data=data)
         self.target.save()
         self._pending = None
         self.switch_tab("scanner")
-        self.set_status(f"Scanning into {deck['name']} - feed the cards through the box", YELLOW)
+        self.set_status(f"Checking {deck['name']} - scan every card in it, basic lands too" if self.target.check else
+                        f"Scanning into {deck['name']} - feed the cards through the box", YELLOW)
 
     def resume_deck_scan(self):
         data = self.pending_deck_scan()
@@ -424,7 +428,7 @@ class Scanner:
         if self.target.kind == "deck":
             self.target.save()
             self._pending = dict(deck_id=self.target.deck_id, deck_name=self.target.deck_name,
-                                 entries=self.target.entries)
+                                 entries=self.target.entries, check=self.target.check)
             name = self.target.deck_name
         else:
             name = None
@@ -459,10 +463,11 @@ class Scanner:
     def finish_deck_scan(self):
         """Put the scanned cards into the deck, link free collection copies, and ask about
         cards that aren't in the Collection yet."""
-        from ui import Dialog
         t = self.target
         if t.kind != "deck":
             return
+        if t.check:
+            return self.compare_deck_scan()
         try:
             rep = self.deck_store.finish_scan(t.deck_id, t.entries)
         except Exception as e:  # noqa: BLE001
@@ -477,18 +482,58 @@ class Scanner:
         not_in = rep["not_in_collection"]
         if not not_in:
             return
-        rows = [self.userdb.deck_card(i) for i in not_in]
-        n = sum(r["quantity"] for r in rows if r)
-        dest = self.destination_name()
         notes = [f"{rep['linked']} cards matched cards already in your Collection and were linked to this deck."]
         if rep["in_use"]:
             notes.append(f"{len(rep['in_use'])} are in your Collection but used by another deck - they're left "
                          "unlinked (open the card to decide).")
+        self.offer_collection(t.deck_name, not_in, notes)
+
+    def compare_deck_scan(self):
+        """Check my deck: show what differs and change only what the user agrees with. The scan is
+        kept until then."""
+        from check_view import CheckDeckDialog
+        from ui import Dialog
+        t = self.target
+        if not t.entries:
+            return self.set_status("Scan the cards in the deck first", YELLOW)
+        found = self.deck_store.compare_scan(t.deck_id, t.entries)
+
+        def done(changes, _t=None):
+            if changes is None:
+                return self.set_status(f"Still checking {t.deck_name} - keep scanning", YELLOW)
+            not_in = []
+            if changes:
+                try:
+                    not_in = self.deck_store.apply_check(t.deck_id, changes)
+                except Exception as e:  # noqa: BLE001
+                    return self.set_status(f"Nothing changed (the scan is kept, try again): {e}", RED)
+            t.discard()
+            self.target, self._pending = self.normal_target, None
+            self.switch_tab("decks")
+            self.decks_screen.open_deck(t.deck_id)
+            if self.collection_screen is not None:
+                self.collection_screen.refresh()
+            self.toast(f"{t.deck_name} updated - More > Undo last change puts it back" if changes else
+                       f"{t.deck_name} checked, nothing changed")
+            if not_in:
+                self.offer_collection(t.deck_name, not_in, ["They're in the deck list now. Add them to your Collection too?"])
+        if found["changes"]:
+            self.open_dialog(CheckDeckDialog(t.deck_name, found, done))
+        else:
+            self.open_dialog(Dialog("Your deck matches the app", f"All {found['matched']} scanned cards are in the list.",
+                                    buttons=[("Keep scanning", None, "normal"), ("Finish", True, "primary")],
+                                    on_done=lambda ok, _t: done([] if ok else None)))
+
+    def offer_collection(self, deck_name, not_in, notes):
+        """Ask whether scanned deck cards that aren't in the Collection should be added to it."""
+        from ui import Dialog
+        n = sum(r["quantity"] for r in map(self.userdb.deck_card, not_in) if r)
+        dest = self.destination_name()
 
         def done(add, _t):
             if add:
                 added = self.deck_store.add_to_collection(not_in, self.destination_id())
-                self.toast(f"Added {added} cards to {dest} and assigned them to {t.deck_name}")
+                self.toast(f"Added {added} cards to {dest} and assigned them to {deck_name}")
             if self.decks_screen is not None:
                 self.decks_screen.refresh()
             if self.collection_screen is not None:
@@ -542,7 +587,7 @@ class Scanner:
             self._deck_stats = (key, t.stats(self.db.by_id))
         st = self._deck_stats[1]
         return dict(kind="deck", name=t.deck_name, count=st["count"], size=100, value=st["value"],
-                    unique=st["unique"], commander=st["commander"])
+                    unique=st["unique"], commander=st["commander"], check=t.check)
 
     @staticmethod
     def clipboard_text():
@@ -575,6 +620,7 @@ class Scanner:
             if self.analyse_screen is None:
                 from analyse_view import AnalyseScreen
                 self.analyse_screen = AnalyseScreen(self, VIEW_W + PANEL_W, VIEW_H + FOOTER_H, store=self.deck_store)
+                self.analyse_screen.mode = "coach"
             else:
                 self.analyse_screen.refresh()
         self.tab = tab
@@ -957,7 +1003,8 @@ class Scanner:
         if result and result.get("rejected"):
             # Scan Deck: a copy Commander doesn't allow. Not added, no pop-up; the scanner
             # stays locked on it, so it waits for this card to be taken away or covered.
-            self.set_status(f"Duplicate ignored: {ascii_text(result['name'])} - already in the deck", YELLOW)
+            self.set_status(f"Duplicate ignored: {ascii_text(result['name'])} - already " +
+                            ("scanned" if self.target.check else "in the deck"), YELLOW)
             return "duplicate"
         if entry.get("printing_uncertain"):
             self.set_status(f"+ {ascii_text(top['name'])} - printing uncertain (Choose to pick it)", YELLOW)
@@ -1079,7 +1126,8 @@ class Scanner:
 
         put(canvas, self.status, (12, VIEW_H + 24), self.status_color, 0.6)
         put(canvas, "P = start/stop scanning  -  SPACE = scan one card now  -  R = another identical copy  -  "
-                    "B = learn background  -  drag the video to move the box  -  Q = quit", (12, VIEW_H + 52), GREY, 0.42)
+                    "B = learn background  -  C = next / reload camera  -  drag the video to move the box  -  Q = quit",
+            (12, VIEW_H + 52), GREY, 0.42)
         self.draw_panel(canvas)
         return canvas
 

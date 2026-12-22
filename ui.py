@@ -73,6 +73,13 @@ class Painter:
         if style != "disabled" and action is not None:
             self.hit(box, action)
 
+    def tick_box(self, box, on, action):
+        """A checkbox. The tick is drawn: the app's fonts have no tick character."""
+        self.button(box, "", action, style="primary" if on else "normal")
+        if on:
+            cx, cy = (box[0] + box[2]) / 2, (box[1] + box[3]) / 2
+            self.d.line([(cx - 6, cy), (cx - 2, cy + 5), (cx + 6, cy - 5)], fill=(10, 30, 16), width=3)
+
     def dropdown(self, box, label, action, active=False):
         """A button that opens a list: label + small down-arrow."""
         x0, y0, x1, y1 = box

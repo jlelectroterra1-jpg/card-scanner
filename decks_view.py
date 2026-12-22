@@ -27,8 +27,8 @@ OWN_SHORT = {"exact": "Owned - exact", "different_finish": "Owned - other finish
              "different_printing": "Owned - other printing", "deck_only": "Deck only",
              "available": "In Collection (link)", "in_use": "In another deck", "missing": "Not owned"}
 LIST_X0, LIST_X1, PANE_X0 = 16, 930, 946
-ROW_H, GROUP_H = 46, 26
-THUMB_W, THUMB_H = 30, 42  # list thumbnails (Magic card ratio 63:88)
+ROW_H, GROUP_H = 66, 26
+THUMB_W, THUMB_H = 44, 62  # list thumbnails (Magic card ratio 63:88)
 WHEEL_LINES = 4  # rows per mouse-wheel step in the deck card list
 SB_W = 8         # deck list scrollbar width
 
@@ -47,6 +47,30 @@ def when(ts):
 
 def num(cn):
     return str(cn or "").replace("★", "*")
+
+
+def confirm_undo(app, store, deck_id, after):
+    """Ask, then undo the deck's last applied swaps or deck check."""
+    import analyser
+    last = app.userdb.last_applied(deck_id)
+    if not last:
+        return
+    decks = [d["name"] for d in analyser.undo_group(app.userdb, last)]
+    what = ("the swaps: " + ", ".join(f"{s['into']} -> {s['out']}" for s in last["swaps"][:6]) +
+            (" ..." if len(last["swaps"]) > 6 else "")) if last["swaps"] else "the last deck check"
+
+    def done(ok, _t):
+        if not ok:
+            return
+        try:
+            analyser.undo_last(app.userdb, store, deck_id)
+        except (UserDBError, ValueError) as e:
+            return app.toast(f"Nothing changed: {e}", RED)
+        app.toast(f"Undone - {' and '.join(decks)} back as before", GREEN)
+        after()
+    app.open_dialog(Dialog("Undo the last change?", [f"Puts {' and '.join(decks)} back as before {what}.",
+                                                     "Edits made since then are undone too."],
+                           buttons=[("Cancel", None, "normal"), ("Undo", True, "primary")], on_done=done))
 
 
 class Images:
@@ -271,9 +295,11 @@ class DecksScreen:
         self._pips(p, tx + 4, 18, info["identity"])
         x = self.W - 16
         scanning_this = pending and pending["deck_id"] == self.deck_id
-        scan_label = f"Resume scan ({len(pending['entries'])})" if scanning_this else "Scan Deck"
+        full = info["count"] >= deckrules.DECK_SIZE  # nothing left to scan in, but it can be checked
+        scan_label = f"Resume scan ({len(pending['entries'])})" if scanning_this else "Check my deck" if full else "Scan Deck"
         anchors = {}
-        for label, action, style in reversed([(scan_label, "scan", "primary"), ("Add Card", "add", "normal"),
+        for label, action, style in reversed([(scan_label, "check" if full and not scanning_this else "scan", "primary"), ("Get swaps", "improve", "primary"),
+                                              ("Add Card", "add", "normal"),
                                               ("Print Deck", "print", "normal"),
                                               ("Commander", "dd:commander", "dd"), ("More", "dd:more", "dd")]):
             w = p.f["button"].getlength(label) + (40 if style == "dd" else 28)
@@ -325,7 +351,10 @@ class DecksScreen:
                 items.append(("remove_partner", "Remove the partner"))
             width = 250
         else:
-            items = [("rename", "Rename deck"), ("duplicate", "Duplicate deck"), ("import_into", "Import cards into deck"),
+            items = [("check", "Check my deck (rescan)"), ("scan_more", "Scan cards into deck")]
+            if self.app.userdb.last_applied(self.deck_id):
+                items.append(("undo", "Undo last change"))
+            items += [("rename", "Rename deck"), ("duplicate", "Duplicate deck"), ("import_into", "Import cards into deck"),
                      ("export", "Export deck"), ("link_all", "Link owned copies now"), ("delete", "Delete deck")]
             width = 230
         x0 = min(anchors.get(self.open_dd, self.W - width - 16), self.W - width - 8)
@@ -366,10 +395,11 @@ class DecksScreen:
             p.d.rectangle((LIST_X0, y, LIST_X1 - 12, y + h - 2), fill=bg)
             p.paste(self.images.small(r["scryfall_id"], r.get("image_small"), THUMB_W, THUMB_H), LIST_X0 + 4,
                     y + (h - 2 - THUMB_H) // 2, THUMB_W, THUMB_H, radius=3)
-            p.text((LIST_X0 + 42, y + cy), f"{r['quantity']}", font="rowb", fill=MUTED, anchor="lm")
-            name = r["card_name"] + ("  (commander)" if r["role"] == "commander" else
-                                     "  (partner)" if r["role"] == "partner" else "")
-            p.text((LIST_X0 + 62, y + cy), name, font="rowb", anchor="lm", width=292,
+            p.text((LIST_X0 + 56, y + cy), f"{r['quantity']}", font="name", fill=MUTED, anchor="lm")
+            name = r["card_name"]
+            if r["role"] in ("commander", "partner") and lines[0][0] != "group":  # grouped lists have a heading for it
+                name += f"  ({r['role']})"
+            p.text((LIST_X0 + 78, y + cy), name, font="name", anchor="lm", width=278,
                    fill=YELLOW if r["role"] in ("commander", "partner") else TEXT)
             if r["card_name"] in problem:
                 p.text((LIST_X0 + 362, y + cy), "!", font="rowb", fill=RED, anchor="lm")
@@ -704,6 +734,8 @@ class DecksScreen:
          "scan_partner": lambda: self.app.start_commander_scan(self.deck_id, True),
          "remove_partner": self.remove_partner, "rename": self.rename, "duplicate": self.duplicate,
          "import_into": lambda: self.import_deck(into=self.deck_id), "export": self.export,
+         "check": lambda: self.action("check"), "scan_more": lambda: self.action("scan"),
+         "undo": lambda: confirm_undo(self.app, self.store, self.deck_id, self.refresh),
          "link_all": self.link_all, "delete": self.delete}.get(item, lambda: None)()
 
     def action(self, action):
@@ -719,8 +751,14 @@ class DecksScreen:
             return self.pick_commander(False)
         if action == "scan":
             return self.app.start_deck_scan(self.deck_id)
+        if action == "check":
+            return self.app.start_deck_scan(self.deck_id, check=True)
         if action == "add":
             return self.app.open_dialog(CardPicker(self, "Add a card", self._add_picked))
+        if action == "improve":
+            self.app.switch_tab("analyse")
+            self.app.analyse_screen.mode = "coach"
+            return self.app.analyse_screen.select_deck(self.deck_id)
         if action == "print":
             return self.print_deck()
         r = next((x for x in self.rows if x["id"] == self.selected), None)

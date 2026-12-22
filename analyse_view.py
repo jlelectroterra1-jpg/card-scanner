@@ -10,7 +10,7 @@ import analyser
 import strategy
 from currency import display_currency, money
 from decks import DeckStore
-from decks_view import Images, _wrap
+from decks_view import Images, _wrap, confirm_undo
 from providers import CommanderSpellbookProvider, edhrec_url
 from ui import (BG, BUTTON, BUTTON_HI, CARD_BG, GOLD, GREEN, MUTED, RED, TEXT, YELLOW, Dialog, Painter)
 from userdb import UserDB, UserDBError
@@ -54,9 +54,11 @@ class AnalyseScreen:
         self._found = None
         self.combo_state = None  # None / "checking" / error text
         self.community_state = None  # None / "fetching"
-        self.mode = "analyse"  # or "build" (build a deck from the collection)
+        self.mode = "analyse"  # or "coach" (AI swaps) or "build" (build a deck from the collection)
         from build_view import BuildPanel
         self.build = BuildPanel(self)
+        from coach_view import CoachPanel
+        self.coach = CoachPanel(self)  # "Get swaps": AI advice, the screen the app opens on
         self.show_low = False  # NICHE ideas hidden until "Show lower-confidence ideas"
         self.expanded = set()  # Consider categories showing all their options
         self._fb, self._fb_key = {}, None
@@ -77,12 +79,14 @@ class AnalyseScreen:
             self.select_deck(self.decks[0]["deck_id"] if self.decks else None)
         else:
             self.check_stale()
+            self.coach.load()
         self.bump()
 
     def select_deck(self, deck_id):
         self.deck_id, self.result, self.analysis_id = deck_id, None, None
         self.scroll, self.tab, self.combo_state = 0, "overview", None
         self.expanded, self.show_low = set(), False
+        self.coach.load()
         if deck_id is not None:
             saved = self.app.userdb.latest_analysis(deck_id)
             if saved:
@@ -193,10 +197,11 @@ class AnalyseScreen:
     def render(self):
         self.poll()
         self.build.poll()
+        self.coach.poll()
         toast = self.app.toast_text()
         key = (self.version, self.tab, self.scroll, self.open_dd, toast, tuple(sorted(self.selected)),
                display_currency(self.app.settings), self.running and round(self.running["progress"], 2),
-               self.mode, self.build.running and round(self.build.running["progress"], 2))
+               self.mode, self.build.running and round(self.build.running["progress"], 2), self.coach.elapsed())
         if key == self._key and self._cache is not None:
             return self._cache
         p = Painter(self.W, self.H, BG)
@@ -221,11 +226,8 @@ class AnalyseScreen:
 
     def _left(self, p):
         x0, x1 = 16, 16 + LEFT_W
-        p.text((x0, 26), "Analyse" if self.mode == "analyse" else "Build Deck", font="name", anchor="lm", fill=YELLOW)
-        for i, (m, label) in enumerate((("analyse", "Analyse deck"), ("build", "Build deck"))):
-            bx = x1 - 236 + i * 120
-            p.button((bx, 12, bx + 116, 40), label, ("screen_mode", m), font="label",
-                     style="selected" if self.mode == m else "ghost")
+        self._seg(p, x0, 10, LEFT_W, [("coach", "Get swaps"), ("analyse", "Details"), ("build", "Build deck")], self.mode,
+                  "screen_mode")
         if self.mode == "build":
             self.build.left(p, x0, x1, 52)
             return None
@@ -252,6 +254,9 @@ class AnalyseScreen:
         p.text((tx, y + 52), f"{d['owned']} owned, {d['missing']} missing", font="small", fill=MUTED)
         prof = self.profile()
         y = 214
+        if self.mode == "coach":
+            self.coach.left(p, x0, x1, y)
+            return self._deck_list(x0)
         p.text((x0, y), "SUGGEST CARDS FROM", font="label", fill=MUTED)
         self._seg(p, x0, y + 16, LEFT_W, [("collection", "My Collection"), ("all", "All Cards")], prof["mode"], "mode")
         y += 56
@@ -318,10 +323,13 @@ class AnalyseScreen:
         can_undo = self.app.userdb.last_applied(self.deck_id) is not None
         p.button((x0 + 2 * third + 8, by, x1, by + 30), "Undo last change", "undo" if can_undo else None,
                  style="normal" if can_undo else "disabled", font="label")
-        if self.open_dd == "deck":
-            items = [(dd["deck_id"], dd["name"]) for dd in self.decks]
-            return lambda pp: pp.popup_list(x0, 82, LEFT_W, items, "pick_deck", self.deck_id, max_rows=12)
-        return None
+        return self._deck_list(x0)
+
+    def _deck_list(self, x0):
+        if self.open_dd != "deck":
+            return None
+        items = [(dd["deck_id"], dd["name"]) for dd in self.decks]
+        return lambda pp: pp.popup_list(x0, 82, LEFT_W, items, "pick_deck", self.deck_id, max_rows=12)
 
     def _pips(self, p, x, y, identity):
         from decks_view import PIP
@@ -338,6 +346,8 @@ class AnalyseScreen:
         x0, x1 = RX, self.W - 16
         if self.mode == "build":
             return self.build.right(p, x0, x1, 12)
+        if self.mode == "coach":
+            return self.coach.right(p, x0, x1, 12)
         res = self.result
         n = len(res["swaps"]) if res else 0
         nc = len(self.consider_items(low=False)) if res else 0
@@ -578,8 +588,7 @@ class AnalyseScreen:
     def _swap_card(self, p, x0, x1, y, card_h, s, i):
         on = i in self.selected
         p.d.rounded_rectangle((x0, y, x1, y + card_h - 8), radius=10, fill=CARD_BG, outline=GREEN if on else None)
-        p.button((x0 + 10, y + 10, x0 + 34, y + 34), "\u2713" if on else "", ("toggle", i),
-                 style="primary" if on else "normal", font="label")
+        p.tick_box((x0 + 10, y + 10, x0 + 34, y + 34), on, ("toggle", i))
         p.hit((x0, y, x0 + 40, y + card_h - 8), ("toggle", i))
         half = x0 + 44 + (x1 - x0 - 44) // 2
         oid, oimg = self.printing(s["out"])
@@ -971,6 +980,8 @@ class AnalyseScreen:
                 webbrowser.open(v)
             elif kind == "screen_mode":
                 self.mode, self.scroll = v, 0
+            elif kind.startswith("c_"):
+                self.coach.click(kind, v)
             elif kind.startswith("b_"):
                 self.build.click(kind, v)
             elif kind == "fb":
@@ -1010,6 +1021,9 @@ class AnalyseScreen:
     def wheel(self, delta):
         if self.mode == "build":
             self.build.wheel(delta)
+            return self.bump()
+        if self.mode == "coach":
+            self.coach.wheel(delta)
             return self.bump()
         if self.tab in ("swaps", "consider", "review", "weakest"):
             self.scroll = max(0, self.scroll + (-1 if delta > 0 else 1))
@@ -1324,25 +1338,12 @@ class AnalyseScreen:
                                     buttons=[("Cancel", None, "normal"), ("Apply", True, "primary")], on_done=done))
 
     def confirm_undo(self):
-        last = self.app.userdb.last_applied(self.deck_id)
-        if not last:
-            return
-
-        def done(ok, _t):
-            if ok:
-                swaps = analyser.undo_last(self.app.userdb, self.store, self.deck_id)
-                self.app.toast(f"Undid {len(swaps or [])} changes - the deck is back as it was", GREEN)
-                self.after_change()
-        self.app.open_dialog(Dialog("Undo the last applied changes?",
-                                    ["Restores the deck exactly as it was before them: " +
-                                     ", ".join(f"{s['into']} -> {s['out']}" for s in last["swaps"][:6]) +
-                                     (" ..." if len(last["swaps"]) > 6 else ""),
-                                     "Edits made to the deck since then are undone too."],
-                                    buttons=[("Cancel", None, "normal"), ("Undo", True, "primary")], on_done=done))
+        confirm_undo(self.app, self.store, self.deck_id, self.after_change)
 
     def after_change(self):
         self.decks = self.store.deck_list()
         self.check_stale()
+        self.coach.load()
         if getattr(self.app, "decks_screen", None) is not None:
             self.app.decks_screen.refresh()
         if getattr(self.app, "collection_screen", None) is not None:

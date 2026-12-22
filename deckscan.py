@@ -57,6 +57,7 @@ class DeckScanTarget:
         self.path, self.deck_id, self.deck_name = path, deck_id, deck_name
         data = data or {}
         self.entries = data.get("entries", [])
+        self.check = bool(data.get("check"))  # Check my deck: rescan the whole deck, compare at the end
         self.started_at = data.get("started_at") or datetime.now().isoformat(timespec="seconds")
         self.base = dict(count=0, value=0.0, names={}, commanders=[], identity="")
         if store is not None:
@@ -77,13 +78,17 @@ class DeckScanTarget:
         for r in rows:
             names[r["card_name"]] = names.get(r["card_name"], 0) + r["quantity"]
         commanders = [r for r in rows if r["role"] in ("commander", "partner")]
+        if self.check:  # count only what is scanned now, the commander included
+            self.base = dict(count=0, value=0.0, names={}, identity="", commanders=[
+                dict(name=r["card_name"], physical=1, scryfall_id=r["scryfall_id"]) for r in commanders])
+            return
         self.base = dict(count=sum(r["quantity"] for r in rows), value=sum(r["value"] for r in rows), names=names,
                          commanders=[dict(name=r["card_name"], physical=r["physical"], scryfall_id=r["scryfall_id"])
                                      for r in commanders],
                          identity=deckrules.colour_identity(*(r["color_identity"] for r in commanders)))
 
     def save(self):
-        _save(self.path, dict(version=1, deck_id=self.deck_id, deck_name=self.deck_name, started_at=self.started_at,
+        _save(self.path, dict(version=1, deck_id=self.deck_id, deck_name=self.deck_name, started_at=self.started_at, check=self.check,
                               entries=self.entries))
 
     def discard(self):

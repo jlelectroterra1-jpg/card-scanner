@@ -8,6 +8,7 @@ Ownership of a deck card (see also the `deck_card_ownership` SQL view):
 Copies are only ever linked if they are free (not used by another deck)."""
 import csv
 import io
+import json
 import os
 import re
 from datetime import datetime
@@ -315,6 +316,90 @@ class DeckStore:
         for r in rows:
             (in_use if owned_names.get(r["card_name"].lower()) else not_in).append(r["id"])
         return dict(added=added, linked=linked, not_in_collection=not_in, in_use=in_use)
+
+    # ---- checking a deck against the real cards ------------------------------------------
+
+    def compare_scan(self, deck_id, entries):
+        """How a rescan of the whole deck differs from the app's list, by card name (another
+        printing is not a difference). Changes nothing. Each change has have / now (copies in the
+        app / scanned) and decks = [(id, name)] it may have been moved from: other decks that list
+        it when you don't own enough free copies."""
+        scans, cards, have, leaders = {}, {}, {}, {}
+        for e in entries:
+            card = self.card(e["id"])
+            if card:
+                key = card["name"].lower()
+                cards[key] = card
+                scans.setdefault(key, []).append((e["id"], e.get("finish") or "nonfoil"))
+        rows = [r for r in self.deck_cards(deck_id) if r["role"] in ("commander", "partner", "main")]
+        for r in rows:
+            key = r["card_name"].lower()
+            if r["role"] == "main":
+                have[key] = have.get(key, 0) + r["quantity"]
+                cards.setdefault(key, dict(r, name=r["card_name"], id=r["scryfall_id"]))
+            else:
+                leaders[key] = r["card_name"]
+        changes = []
+        for key in sorted((set(scans) | set(have)) - set(leaders)):
+            n, now, card, decks = have.get(key, 0), len(scans.get(key, [])), cards[key], []
+            if n == now:
+                continue
+            if now > n and deckrules.copy_limit(card["name"], card.get("type_line")) is not None:
+                free = sum(l["available"] for l in self._lots_by_name({key}).get(key, []))
+                if free < now - n:
+                    decks = [(r[0], r[1]) for r in self.conn.execute(
+                        """SELECT DISTINCT d.id, d.name FROM deck_cards dc JOIN decks d ON d.id = dc.deck_id
+                           WHERE dc.card_name = ? COLLATE NOCASE AND dc.role = 'main' AND d.id != ?
+                           ORDER BY d.name COLLATE NOCASE""", (card["name"], deck_id))]
+            changes.append(dict(name=card["name"], have=n, now=now, scans=scans.get(key, []), decks=decks,
+                                scryfall_id=card["id"], image_small=card.get("image_small"),
+                                image_normal=card.get("image_normal")))
+        return dict(changes=changes, count=sum(r["quantity"] for r in rows),
+                    matched=sum(min(n, len(scans.get(k, []))) for k, n in have.items()) + len(set(leaders) & set(scans)),
+                    commander_missing=[n for k, n in leaders.items() if k not in scans])
+
+    @staticmethod
+    def _take_out(c, deck_id, name, n, scanned=()):
+        """Take n copies out of a deck's main cards, printings you didn't scan first."""
+        rows = [dict(r) for r in c.execute("SELECT * FROM deck_cards WHERE deck_id = ? AND role = 'main' AND card_name = ? "
+                                           "COLLATE NOCASE", (deck_id, name))]
+        if sum(r["quantity"] for r in rows) < n:
+            raise ValueError(f"there aren't {n} copies of {name} to take out")
+        for r in sorted(rows, key=lambda r: (r["scryfall_id"] in scanned, r["id"])):
+            k = min(n, r["quantity"])
+            if k == r["quantity"]:
+                c.execute("DELETE FROM deck_cards WHERE id = ?", (r["id"],))
+            elif k:
+                c.execute("UPDATE deck_cards SET quantity = quantity - ? WHERE id = ?", (k, r["id"]))
+            n -= k
+
+    def apply_check(self, deck_id, changes):
+        """Make the changes you agreed with (from compare_scan, plus from_deck = the deck a card was
+        moved out of, or None) in one transaction, with a snapshot of every deck it touches.
+        Collection cards are never removed. Returns the added deck cards you own no free copy of."""
+        with self.udb.transaction() as c:
+            touched = [deck_id, *sorted({ch["from_deck"] for ch in changes if ch.get("from_deck")})]
+            snaps = [self.udb.snapshot_deck(d, "before checking the deck", _conn=c) for d in touched]
+            known = {r[0] for r in c.execute("SELECT scryfall_id FROM deck_cards WHERE deck_id = ?", (deck_id,))}
+            for ch in changes:
+                extra = ch["now"] - ch["have"]
+                if extra < 0:
+                    self._take_out(c, deck_id, ch["name"], -extra, {s[0] for s in ch["scans"]})
+                    continue
+                if ch.get("from_deck"):
+                    self._take_out(c, ch["from_deck"], ch["name"], extra)
+                new = sorted(ch["scans"], key=lambda s: s[0] in known)[:extra]
+                for sid, finish in dict.fromkeys(new):
+                    self.udb.add_deck_card(deck_id, ch["name"], quantity=new.count((sid, finish)), scryfall_id=sid,
+                                           finish=finish, oracle_id=(self.card(sid) or {}).get("oracle_id"),
+                                           physical=True, source="scan", _conn=c)
+            ids = [self.udb.log_applied(d, None, s, [], _conn=c) for d, s in zip(touched, snaps)]
+            for i in ids:  # undoing one of them undoes them all, so a moved card is never in two decks or none
+                self.udb.meta_set(f"undo_with:{i}", json.dumps(ids), _conn=c)
+        self.allocate(deck_id)
+        names = {ch["name"] for ch in changes if ch["now"] > ch["have"]}
+        return [r["id"] for r in self.conn.execute("SELECT id, card_name FROM deck_cards WHERE deck_id = ? AND physical = 1 "
+                                                   "AND collection_item_id IS NULL", (deck_id,)) if r["card_name"] in names]
 
     def add_to_collection(self, deck_card_ids, collection_id=None):
         """Add these (physical, unlinked) deck cards to the Collection and link them to

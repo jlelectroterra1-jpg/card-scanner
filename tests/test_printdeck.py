@@ -97,19 +97,23 @@ class PrintTests(Base):
         self.assertEqual({(round(p.width.mm, 2), round(p.height.mm, 2)) for p in pics}, {(63.0, 88.0)})  # not stretched
         per_page = [sum(1 for row in t.rows for c in row.cells if c._tc.xpath(".//pic:pic")) for t in d.tables]
         self.assertEqual(per_page, [9] * 11 + [1])
+        g = printdeck.grid(printdeck.Options())
         for t in d.tables:
             self.assertIn('w:type="fixed"', t._tbl.tblPr.xml)
-            for row in t.rows:
-                self.assertEqual(round(row.height.mm, 2), 88.0)
+            self.assertEqual(len(t.rows), 5)  # card, gap, card, gap, card
+            for r, row in enumerate(t.rows):
                 self.assertEqual(row.height_rule, WD_ROW_HEIGHT_RULE.EXACTLY)
+                if r in g.card_rows:  # room for the card plus the guides Word draws outside it
+                    self.assertGreaterEqual(row.height.mm + 2 * printdeck.GUIDE_MM, 88.0)
         # no extra blank page: one page break between pages, none after the last
         breaks = d.element.body.xml.count('w:type="page"')
         self.assertEqual(breaks, len(d.tables) - 1)
         # page margins stay printable and the 3 x 3 block fits without scaling
         self.assertGreaterEqual(sec.left_margin.mm, printdeck.MIN_PRINTER_MARGIN_MM)
         self.assertGreaterEqual(sec.top_margin.mm, printdeck.MIN_PRINTER_MARGIN_MM)
-        self.assertLessEqual(3 * 63 + sec.left_margin.mm + sec.right_margin.mm, 210.01)
-        self.assertLessEqual(3 * 88 + sec.top_margin.mm + sec.bottom_margin.mm, 297.01)
+        self.assertLessEqual(3 * 63 + 2 * 3 + sec.left_margin.mm + sec.right_margin.mm, 210.01)
+        self.assertLessEqual(3 * 88 + 2 * 3 + sec.top_margin.mm + sec.bottom_margin.mm, 297.01)
+        self.assertAlmostEqual(sec.left_margin.mm, sec.right_margin.mm, places=1)  # centred
 
     def test_quantities_and_exact_printings(self):
         items, res = self.export()
@@ -160,6 +164,54 @@ class PrintTests(Base):
         self.assertIn("IMAGE MISSING", d.element.body.xml)
         self.assertIn("Sol Ring", d.element.body.xml)
 
+    def test_spacing_gives_exact_gaps_between_cards(self):
+        for s in printdeck.SPACINGS:
+            g = printdeck.grid(printdeck.Options(spacing_mm=s))
+            for sizes, idx, card in ((g.widths, g.card_cols, 63.0), (g.heights, g.card_rows, 88.0)):
+                self.assertEqual(len(idx), 3)
+                starts = [sum(sizes[:i]) + g.pad for i in idx]  # where each card's artwork begins
+                for a, b in zip(starts, starts[1:]):
+                    self.assertAlmostEqual(b - a - card, s)  # the artwork is exactly s mm apart
+                for i in idx:
+                    self.assertAlmostEqual(sizes[i] - 2 * g.pad, card)  # the card itself is never resized
+            self.assertEqual(g.pad > 0, s > 0)  # with a gap, the guide sits outside the artwork
+
+    def _borders(self, cell):
+        from docx.oxml.ns import qn
+        b = cell._tc.tcPr.find(qn("w:tcBorders"))
+        return {el.tag.split("}")[1] for el in b if el.get(qn("w:val")) == "single"} if b is not None else set()
+
+    def test_cutting_guide_styles(self):
+        from docx import Document
+        from docx.oxml.ns import qn
+        for style in printdeck.GUIDE_STYLES:
+            _, res = self.export(printdeck.Options(guide_style=style))
+            d = Document(res["path"])
+            g = printdeck.grid(printdeck.Options(guide_style=style))
+            self.assertEqual(res["pages"], 12)
+            xml = d.element.body.xml
+            self.assertIn(f'w:color="{printdeck.GUIDE_COLOUR}"', xml)
+            self.assertIn(f'w:sz="{printdeck.GUIDE_SIZE}"', xml)  # 0.25 pt
+            t = d.tables[0]
+            cells = [list(row.cells) for row in t.rows]
+            card = cells[g.card_rows[1]][g.card_cols[1]]  # the middle card
+            above = cells[g.card_rows[1] - 1][g.card_cols[1]]
+            if style == "outline":
+                self.assertEqual(self._borders(card), {"top", "bottom", "left", "right"})
+            else:  # only short marks in the gaps continuing the card edges - nothing on the card
+                self.assertEqual(len(t.rows), 7)  # with an outer band for the outside marks
+                self.assertEqual(self._borders(card), set())
+                self.assertEqual(self._borders(above), {"left", "right"})
+            for row in t.rows:
+                for cell in row.cells:
+                    self.assertIsNone(cell._tc.tcPr.find(qn("w:tcMar")))
+            # the last page has one card: the empty slots get no lines at all
+            last = [list(row.cells) for row in d.tables[-1].rows]
+            empty = last[g.card_rows[1]][g.card_cols[1]]
+            self.assertEqual(self._borders(empty), set())
+        _, res = self.export(printdeck.Options(guides=False))
+        self.assertNotIn('w:val="single"', Document(res["path"]).element.body.xml)
+
     def test_deck_and_collection_are_not_changed(self):
         before = [tuple(r) for r in self.db.conn.execute("SELECT * FROM deck_cards ORDER BY id")]
         coll = [tuple(r) for r in self.db.conn.execute("SELECT * FROM collection_items ORDER BY id")]
@@ -170,7 +222,13 @@ class PrintTests(Base):
     def test_layout_check_and_filename(self):
         fits, (side, top), msg = printdeck.layout_check("A4")
         self.assertTrue(fits, msg)
-        self.assertAlmostEqual(side, 10.5)
+        self.assertAlmostEqual(side, (210 - 3 * 63 - 2 * 3 - 2 * printdeck.GUIDE_PAD_MM) / 2)
+        self.assertAlmostEqual(printdeck.layout_check("A4", printdeck.Options(spacing_mm=0))[1][0], 10.5)
+        for s in printdeck.SPACINGS:
+            for style in printdeck.GUIDE_STYLES:
+                ok, (sd, tp), m = printdeck.layout_check("A4", printdeck.Options(spacing_mm=s, guide_style=style))
+                self.assertTrue(ok, m)
+                self.assertGreaterEqual(min(sd, tp), printdeck.MIN_PRINTER_MARGIN_MM)
         self.assertEqual(printdeck.default_filename("My Deck"), "My_Deck_Printable.docx")
         old = printdeck.PAPER.copy()
         printdeck.PAPER["Tiny"] = (190, 265)
@@ -238,6 +296,18 @@ class PrintScreenTests(Base):
         dlg.opts.include_basics = False
         self.assertEqual(dlg.counts()[:2], (70, 8))
         dlg.opts.include_basics = True
+        # card spacing and guide style buttons; the style is greyed out without guides
+        hit = next(h for h in dlg.hits if h[4] == ("set", ("guide_style", "corners")))
+        dlg.click((hit[0] + hit[2]) // 2, (hit[1] + hit[3]) // 2)
+        hit = next(h for h in dlg.hits if h[4] == ("set", ("spacing_mm", 2.0)))
+        dlg.click((hit[0] + hit[2]) // 2, (hit[1] + hit[3]) // 2)
+        self.assertEqual((dlg.opts.guide_style, dlg.opts.spacing_mm), ("corners", 2.0))
+        self.assertEqual(dlg.counts()[:2], (100, 12))
+        dlg.opts.guides = False
+        dlg.draw(np.zeros((650, 1400, 3), np.uint8))
+        self.assertFalse(any(h[4] and h[4][0] == "set" and h[4][1][0] == "guide_style" for h in dlg.hits))
+        dlg.opts = printdeck.Options()
+        self.assertEqual((dlg.opts.spacing_mm, dlg.opts.guide_style, dlg.opts.guides), (3.0, "outline", True))
         # an existing file is never overwritten without asking
         os.makedirs(os.path.dirname(dlg.path), exist_ok=True)
         open(dlg.path, "w").close()

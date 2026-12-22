@@ -32,6 +32,7 @@ import deckrules
 import commander
 import strategy
 import synergy
+from userdb import UserDBError
 
 # ---------------------------------------------------------------- guidance (edit freely)
 
@@ -78,7 +79,7 @@ class CardData:
         self.stamp = self._stamp()
         self.cards = {}
         for r in self.conn.execute("""SELECT name, oracle_id, mana_cost, cmc, type_line, oracle_text, keywords, power,
-                                             color_identity, legal_commander, game_changer FROM scry.oracle_cards"""):
+                                             toughness, color_identity, legal_commander, game_changer FROM scry.oracle_cards"""):
             self.cards[r["name"]] = dict(r)
         self.roles = self._load_roles(progress)
         # Optional, minor signal: Scryfall's documented edhrec_rank (overall Commander popularity).
@@ -1016,13 +1017,28 @@ def apply_swaps(udb, store, deck_id, swaps, analysis_id=None):
 
 
 def undo_last(udb, store, deck_id):
-    """Put the deck back as it was before the last applied analysis. Returns the swaps undone."""
+    """Put the deck back as it was before the last applied swaps or deck check. A check that moved
+    cards out of other decks puts those decks back too. Returns the swaps undone."""
     last = udb.last_applied(deck_id)
     if last is None:
         return None
-    udb.undo_applied(last["id"])
-    store.allocate(deck_id)
+    todo = undo_group(udb, last)
+    for d in todo:
+        if udb.last_applied(d["deck_id"])["id"] != d["id"]:
+            raise UserDBError(f"undo the newer change in {d['name']} first")
+    for d in todo:
+        udb.undo_applied(d["id"])
+    for d in todo:
+        store.allocate(d["deck_id"])
     return last["swaps"]
+
+
+def undo_group(udb, last):
+    """The changes that have to be undone together with this one: [{id, deck_id, name}]."""
+    ids = json.loads(udb.meta_get(f"undo_with:{last['id']}") or f"[{last['id']}]")
+    return [dict(r) for r in udb.conn.execute(
+        f"""SELECT a.id, a.deck_id, d.name FROM applied_changes a JOIN decks d ON d.id = a.deck_id
+            WHERE a.undone_at IS NULL AND a.id IN ({','.join('?' * len(ids))}) ORDER BY a.id""", ids)]
 
 
 # ---------------------------------------------------------------- helpers for the screen

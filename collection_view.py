@@ -29,8 +29,8 @@ FAILED = object()  # what _guard returns when a change was refused
 
 LIST_X0, LIST_X1 = 16, 930
 PANE_X0 = 946
-TOOLBAR_Y, LIST_Y0, ROW_H = 60, 108, 46
-THUMB_W, THUMB_H = 30, 42  # list thumbnails (Magic card ratio 63:88)
+TOOLBAR_Y, LIST_Y0, ROW_H = 60, 108, 66
+THUMB_W, THUMB_H = 44, 62  # list thumbnails (Magic card ratio 63:88)
 CY = (ROW_H - 2) // 2       # vertical centre of a row
 
 
@@ -256,7 +256,7 @@ class CollectionScreen:
     def _list(self, p):
         x0, x1 = LIST_X0, LIST_X1
         y = LIST_Y0
-        cols = [("Card", 42, "name"), ("Set", 330, "set"), ("Rarity", 430, None), ("Finish", 532, None),
+        cols = [("Card", 58, "name"), ("Set", 330, "set"), ("Rarity", 430, None), ("Finish", 532, None),
                 ("Cond.", 606, None), ("Qty", 690, "quantity"), ("Each", 760, "price"), ("Total", 850, "value")]
         for label, cx, sort in cols:
             colour = YELLOW if sort == self.sort else MUTED
@@ -274,7 +274,7 @@ class CollectionScreen:
             bg = ROW_SEL if r["id"] == self.selected else (ROW_ALT if (self.scroll + i) % 2 else BG)
             p.d.rectangle((x0, ry, x1 - 12, ry + ROW_H - 2), fill=bg)
             p.paste(self.thumb(r), x0 + 4, ry + (ROW_H - 2 - THUMB_H) // 2, THUMB_W, THUMB_H, radius=3)
-            p.text((x0 + 42, ry + CY), r["card_name"], font="rowb", anchor="lm", width=280)
+            p.text((x0 + 58, ry + CY), r["card_name"], font="name", anchor="lm", width=264)
             p.text((x0 + 330, ry + CY), f"{r['set_code'].upper()} #{num(r['collector_number'])}", font="row", fill=MUTED,
                    anchor="lm", width=94)
             if r.get("rarity"):

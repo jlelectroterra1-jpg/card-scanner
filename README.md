@@ -103,7 +103,29 @@ copies), import (plain/Moxfield/Archidekt/ManaBox text or CSV, with a preview), 
 (decklist + CSV), link owned copies, delete (confirmation; Collection cards stay, their
 copies become free).
 
-**Analyse tab (Commander deck analyser).** Pick a deck, then choose:
+**Check my deck** (the green button on a full deck, or **More** on any deck) is for when the real
+deck changed but the app didn't. Scan the whole deck again, basic lands too (**R** adds another
+identical copy), then press **See what changed**. It lists cards that are in the deck but not the
+app, in the app but not scanned, and different numbers of copies; another printing isn't counted
+as a change. Tick what's right and press **Update deck**. If the app has a card in another deck it
+asks whether you moved it (both decks are updated) or have another copy. Nothing changes before
+that, and **More > Undo last change** restores every deck it touched.
+
+**Analyse tab -> Get swaps (AI advice).** The simple way in, also on every deck as **Get swaps**.
+Check the card list is right, then Claude reads the real text of every card in the deck and
+every free, legal card you own, says how the deck wins (press **That's not right** to correct
+it), names what holds it back and offers up to 5 swaps. Say **Yes** or **No** to each; a card you
+turn down is never offered to that deck again. Swaps you make are listed as TRYING OUT until you
+say how they played, and what you say is used next time. `advisor.py` checks every swap in code
+(real card, legal, in colour, a free copy you own, not in the deck, cut card really in the deck)
+before you see it.
+
+It uses the Claude Code command on this PC (e.g. from the VS Code extension) with your own
+Claude plan, inside that plan's limits. API keys are ignored, so it can't bill an API account.
+Press **Sign in** the first time. Your deck list and free cards are sent to Claude.
+
+**Analyse tab -> Details (Commander deck analyser).** The built-in analyser, no AI. Pick a deck,
+then choose:
 - **Suggest cards from:** *My Collection* (default - only cards you own with a free copy,
   cost R0) or *All Cards* (any legal card in the commander's colours, with a **total**
   budget for the whole package: R0 / R250 / R500 / R1,000 / No limit / Other).
@@ -221,9 +243,11 @@ nine to an A4 page (3 x 3) - print it at 100% / Actual Size (never Fit to Page),
 It uses the deck's exact printings and quantities (30 Islands print 30 cards; a 100-card deck is
 12 pages), Scryfall's large images (cached in data/img_xl, otherwise downloaded once in the
 background, with progress) embedded in the file so it works offline, fixed-size table cells so
-Word can't rescale or shift them, and optional thin light-grey cutting guides on the card edges.
+Word can't rescale or shift them, the 3 x 3 grid centred on the page.
 Options: include the commander, include basic lands, the backs of double-faced cards on extra
-pages (split / Room / adventure cards have one printed face and are left alone), cutting guides.
+pages (split / Room / adventure cards have one printed face and are left alone), card spacing
+(0 / 2 / 3 mm between cards, 3 mm by default), and cutting guides - thin (0.25 pt) light-grey
+lines just outside the artwork, either a full outline round each card or small corner marks only.
 Shows the card and page count first, asks before replacing an existing file
 (DeckName_Printable.docx in exports\ by default), and lists any card whose image couldn't be
 found (its slot says IMAGE MISSING - another printing is never substituted). The deck and
