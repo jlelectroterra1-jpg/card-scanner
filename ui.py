@@ -25,7 +25,7 @@ class Fonts:
         if cls._cache is None:
             reg, semi, bold = ["segoeui.ttf", "arial.ttf"], ["seguisb.ttf", "arialbd.ttf"], ["segoeuib.ttf", "arialbd.ttf"]
             cls._cache = {
-                "title": _font(bold, 22), "big": _font(bold, 27), "name": _font(semi, 17), "body": _font(reg, 15),
+                "title": _font(bold, 22), "big": _font(bold, 27), "price": _font(bold, 19), "name": _font(semi, 17), "body": _font(reg, 15),
                 "small": _font(reg, 13), "label": _font(semi, 12), "button": _font(semi, 14), "row": _font(reg, 14),
                 "rowb": _font(semi, 14), "tab": _font(semi, 15),
             }

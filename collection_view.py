@@ -12,8 +12,8 @@ import requests
 
 from collection import (COLOURS, CONDITION_LABELS, RARITIES, SORTS, TYPES, CollectionStore, finish_label)
 from currency import display_currency
-from ui import (SmoothDraw, BG, BUTTON, BUTTON_HI, CARD_BG, GOLD, GREEN, MUTED, RED, ROW_ALT, ROW_SEL, TEXT, YELLOW, Dialog,
-                Painter, open_folder)
+from ui import (SmoothDraw, BG, BUTTON, BUTTON_HI, CARD_BG, EDGE, GOLD, GREEN, MUTED, RED, ROW_SEL, TEXT, YELLOW,
+                Dialog, Painter, open_folder)
 from userdb import CONDITIONS, FINISHES, UserDBError
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -29,9 +29,9 @@ FAILED = object()  # what _guard returns when a change was refused
 
 LIST_X0, LIST_X1 = 16, 930
 PANE_X0 = 946
-TOOLBAR_Y, LIST_Y0, ROW_H = 60, 108, 66
-THUMB_W, THUMB_H = 44, 62  # list thumbnails (Magic card ratio 63:88)
-CY = (ROW_H - 2) // 2       # vertical centre of a row
+TOOLBAR_Y, LIST_Y0, ROW_H = 60, 108, 154
+COLS = 2                    # cards side by side
+THUMB_W, THUMB_H = 98, 137  # card pictures (Magic card ratio 63:88)
 
 
 class CollectionScreen:
@@ -57,8 +57,13 @@ class CollectionScreen:
     # ---- data -----------------------------------------------------------------
 
     @property
-    def visible_rows(self):
-        return (self.H - LIST_Y0 - 30) // ROW_H
+    def visible_cards(self):
+        return max(1, (self.H - LIST_Y0 - 28) // ROW_H) * COLS
+
+    def clamp(self, i):
+        """The first card to show so card i's line is on top: a whole line, never past the end."""
+        last = max(0, -(-(len(self.ids) - self.visible_cards) // COLS) * COLS)
+        return max(0, min(i // COLS * COLS, last))
 
     def query_filter(self):
         return dict(collection_id=self.collection_id, search=self.search, **self.filters)
@@ -70,7 +75,7 @@ class CollectionScreen:
             self.data_version += 1
         self.ids = self.store.query_ids(self.query_filter(), self.sort)
         self.summary_data = self.store.summary(self.query_filter())
-        self.scroll = max(0, min(self.scroll, max(0, len(self.ids) - self.visible_rows)))
+        self.scroll = self.clamp(self.scroll)
         if self.selected is not None and self.selected not in set(self.ids):
             self.selected = None
         self.bump()
@@ -81,7 +86,7 @@ class CollectionScreen:
     def visible(self):
         key = (self.version, self.scroll)
         if key != self._rows_key:
-            self._rows = self.store.rows(self.ids[self.scroll:self.scroll + self.visible_rows])
+            self._rows = self.store.rows(self.ids[self.scroll:self.scroll + self.visible_cards])
             self._rows_key = key
         return self._rows
 
@@ -254,53 +259,49 @@ class CollectionScreen:
         return lambda pp: pp.popup_list(min(x, self.W - width - 8), top, width, items, f"pick:{dd}", sel, max_rows=14)
 
     def _list(self, p):
-        x0, x1 = LIST_X0, LIST_X1
-        y = LIST_Y0
-        cols = [("Card", 58, "name"), ("Set", 330, "set"), ("Rarity", 430, None), ("Finish", 532, None),
-                ("Cond.", 606, None), ("Qty", 690, "quantity"), ("Each", 760, "price"), ("Total", 850, "value")]
-        for label, cx, sort in cols:
-            colour = YELLOW if sort == self.sort else MUTED
-            p.text((x0 + cx, y + 8), label, font="label", fill=colour)
-            if sort:
-                p.hit((x0 + cx - 4, y, x0 + cx + 70, y + 22), ("sortcol", sort))
-        y += 22
+        x0, x1, y = LIST_X0, LIST_X1, LIST_Y0
         rows = self.visible()
         if not rows:
             msg = ("No cards match - try clearing the search or filters" if (self.search or self.filters)
                    else "No cards here yet - scan some and press Add to Collection")
-            p.text(((x0 + x1) / 2, y + 120), msg, font="body", fill=MUTED, anchor="mm")
+            p.text(((x0 + x1) / 2, y + 140), msg, font="body", fill=MUTED, anchor="mm")
+        w = (x1 - 14 - x0 - 8 * (COLS - 1)) // COLS
         for i, r in enumerate(rows):
-            ry = y + i * ROW_H
-            bg = ROW_SEL if r["id"] == self.selected else (ROW_ALT if (self.scroll + i) % 2 else BG)
-            p.d.rectangle((x0, ry, x1 - 12, ry + ROW_H - 2), fill=bg)
-            p.paste(self.thumb(r), x0 + 4, ry + (ROW_H - 2 - THUMB_H) // 2, THUMB_W, THUMB_H, radius=3)
-            p.text((x0 + 58, ry + CY), r["card_name"], font="name", anchor="lm", width=264)
-            p.text((x0 + 330, ry + CY), f"{r['set_code'].upper()} #{num(r['collector_number'])}", font="row", fill=MUTED,
-                   anchor="lm", width=94)
+            cx, cy = x0 + i % COLS * (w + 8), y + i // COLS * ROW_H
+            box = (cx, cy, cx + w, cy + ROW_H - 8)
+            chosen = r["id"] == self.selected
+            p.d.rounded_rectangle(box, radius=10, fill=ROW_SEL if chosen else CARD_BG, outline=GREEN if chosen else EDGE)
+            p.paste(self.thumb(r), cx + 5, cy + 5, THUMB_W, THUMB_H, radius=6)
+            tx, right = cx + THUMB_W + 18, cx + w - 12
+            for j, line in enumerate(_wrap2(p, r["card_name"], "name", right - tx)):
+                p.text((tx, cy + 9 + j * 22), line, font="name")
+            p.text((tx, cy + 58), f"{r['set_code'].upper()} #{num(r['collector_number'])}", font="row", fill=MUTED,
+                   width=110)
             if r.get("rarity"):
-                p.rarity_dot(x0 + 430, ry + CY - 4, r["rarity"])
-                p.text((x0 + 444, ry + CY), r["rarity"].title(), font="small", fill=MUTED, anchor="lm", width=84)
-            p.text((x0 + 532, ry + CY), finish_label(r["finish"]), font="row",
-                   fill=YELLOW if r["finish"] != "nonfoil" else MUTED, anchor="lm")
-            p.text((x0 + 606, ry + CY), COND_SHORT.get(r["condition"], r["condition"]), font="row", fill=MUTED, anchor="lm")
-            p.text((x0 + 720, ry + CY), str(r["quantity"]), font="rowb", anchor="rm")
+                p.rarity_dot(tx + 118, cy + 64, r["rarity"])
+                p.text((tx + 132, cy + 59), r["rarity"].title(), font="small", fill=MUTED, width=right - tx - 132)
+            foil = r["finish"] != "nonfoil"
+            p.text((tx, cy + 82), finish_label(r["finish"]), font="row", fill=YELLOW if foil else MUTED)
+            p.text((tx + 118, cy + 82), CONDITION_LABELS.get(r["condition"], r["condition"]), font="row", fill=MUTED,
+                   width=right - tx - 118)
             price = r["market_price"]
-            p.text((x0 + 830, ry + CY), self.money(price) if price is not None else "-", font="row",
-                   fill=GOLD if (price or 0) >= HIGH_VALUE else MUTED, anchor="rm")
-            p.text((x1 - 16, ry + CY), self.money(r["value"]), font="rowb",
-                   fill=GOLD if r["value"] >= HIGH_VALUE else TEXT, anchor="rm")
-            p.hit((x0, ry, x1 - 12, ry + ROW_H - 2), ("row", r["id"]))
+            each = self.money(price) if price is not None else "no price"
+            p.text((tx, cy + 124), f"{r['quantity']} x {each}" if r["quantity"] > 1 else "1 copy", font="row", fill=MUTED,
+                   anchor="lm")
+            p.text((right, cy + 122), self.money(r["value"]) if price is not None else "-", font="price", anchor="rm",
+                   fill=GOLD if r["value"] >= HIGH_VALUE else TEXT)
+            p.hit(box, ("row", r["id"]))
         # scrollbar
-        n, vis = len(self.ids), self.visible_rows
-        track = (x1 - 8, y, x1 - 2, y + vis * ROW_H)
+        n, vis = len(self.ids), self.visible_cards
+        track = (x1 - 8, y, x1 - 2, y + vis // COLS * ROW_H - 8)
         p.d.rounded_rectangle(track, radius=3, fill=CARD_BG)
         if n > vis:
             h = max(24, (track[3] - track[1]) * vis / n)
-            top = track[1] + (track[3] - track[1] - h) * self.scroll / max(1, n - vis)
+            top = track[1] + (track[3] - track[1] - h) * self.scroll / max(1, self.clamp(n))
             p.d.rounded_rectangle((track[0], top, track[2], top + h), radius=3, fill=BUTTON_HI)
             p.hit((track[0] - 6, track[1], track[2] + 2, track[3]), "scrollbar")
             first, last = self.scroll + 1, min(n, self.scroll + vis)
-            p.text((x0, self.H - 14), f"{first:,}-{last:,} of {n:,} entries", font="small", fill=MUTED, anchor="lm")
+            p.text((x0, self.H - 13), f"{first:,}-{last:,} of {n:,} entries", font="small", fill=MUTED, anchor="lm")
 
     def _pane_box(self, p, title):
         x0, y0, x1, y1 = PANE_X0, TOOLBAR_Y + 46, self.W - 16, self.H - 10
@@ -462,11 +463,9 @@ class CollectionScreen:
             open_viewer(self.app, self.store.card(action[1]))
         elif isinstance(action, tuple) and action[0] == "row":
             self.selected = None if self.selected == action[1] else action[1]
-        elif isinstance(action, tuple) and action[0] == "sortcol":
-            self.set_sort(action[1])
         elif action == "scrollbar":
-            frac = (y - (LIST_Y0 + 22)) / max(1, self.visible_rows * ROW_H)
-            self.scroll_to(int(frac * len(self.ids)) - self.visible_rows // 2)
+            frac = (y - LIST_Y0) / max(1, self.visible_cards // COLS * ROW_H)
+            self.scroll_to(int(frac * len(self.ids)) - self.visible_cards // 2)
         elif action == "close":
             self.selected = None
         else:
@@ -495,14 +494,14 @@ class CollectionScreen:
         self.scroll = 0
         self.refresh(False)
 
-    def scroll_to(self, row):
-        self.scroll = max(0, min(row, max(0, len(self.ids) - self.visible_rows)))
+    def scroll_to(self, i):
+        self.scroll = self.clamp(i)
         self.bump()
 
     def wheel(self, delta):
         if self.open_dd:
             return
-        self.scroll_to(self.scroll + (-3 if delta > 0 else 3))
+        self.scroll_to(self.scroll + (-COLS if delta > 0 else COLS))
 
     def key(self, key):
         """Keyboard on the Collection tab. Typing goes straight into the search box."""
@@ -535,13 +534,13 @@ class CollectionScreen:
             i = max(0, min(len(self.ids) - 1, i + (1 if nav == "down" else -1)))
             self.selected = self.ids[i]
             if i < self.scroll:
-                self.scroll = i
-            elif i >= self.scroll + self.visible_rows:
-                self.scroll = i - self.visible_rows + 1
+                self.scroll = self.clamp(i)
+            elif i >= self.scroll + self.visible_cards:
+                self.scroll = self.clamp(i - self.visible_cards + COLS)
         elif nav == "pgdn":
-            self.scroll_to(self.scroll + self.visible_rows)
+            self.scroll_to(self.scroll + self.visible_cards)
         elif nav == "pgup":
-            self.scroll_to(self.scroll - self.visible_rows)
+            self.scroll_to(self.scroll - self.visible_cards)
         elif nav == "home":
             self.scroll_to(0)
         elif nav == "end":

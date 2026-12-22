@@ -405,6 +405,26 @@ class ScreenTests(Base):
         app = FakeApp(self.db)
         return app, CollectionScreen(app, 1400, 610, store=self.store)
 
+    def test_grid_scrolling_reaches_every_card(self):
+        """Two cards per line: scrolling moves whole lines, and the last (odd) card can be reached."""
+        app, sc = self.screen()
+        sc.ids, sc.store.rows = list(range(1, 14)), lambda ids: []  # 13 cards, 6 on screen
+        self.assertEqual(sc.visible_cards, 6)
+        sc.wheel(-120)
+        self.assertEqual(sc.scroll, 2)
+        sc.key(0x230000)  # End
+        self.assertEqual(sc.scroll, 8)  # shows cards 9-13
+        sc.wheel(-120)
+        self.assertEqual(sc.scroll, 8)
+        sc.key(0x240000)  # Home
+        for i in range(13):  # Down through every card: the chosen one is always on screen
+            sc.key(0x280000)
+            self.assertEqual(sc.selected, i + 1)
+            self.assertTrue(sc.scroll <= i < sc.scroll + 6 and sc.scroll % 2 == 0, (i, sc.scroll))
+        for i in reversed(range(12)):
+            sc.key(0x260000)
+            self.assertTrue(sc.scroll <= i < sc.scroll + 6 and sc.scroll % 2 == 0, (i, sc.scroll))
+
     def test_screen_actions(self):
         a = self.add("bolt-m11", quantity=1)
         self.add("crypt")
