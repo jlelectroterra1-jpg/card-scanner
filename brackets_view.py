@@ -1,9 +1,7 @@
 """The Brackets tab: Wizards' rules for each bracket, and every Game Changer with whether you own it."""
 import brackets
 from decks_view import Images
-from ui import BG, CARD_BG, GOLD, GREEN, MUTED, TEXT, Painter, _wrap
-
-CARD_W, CARD_H, STEP = 112, 156, 206  # a card picture and the height of one row of them
+from ui import BG, BRACKET, DARK, CARD_BG, GOLD, GREEN, MUTED, TEXT, Painter, _wrap, card_grid
 
 
 class BracketsScreen:
@@ -27,38 +25,42 @@ class BracketsScreen:
         if key == self._key:
             return self._cache
         p = Painter(self.W, self.H, BG)
-        x, w, y = 16, 400, 14
+        x, w, y = 16, 420, 14
         p.text((x, y), "The five brackets", font="title")
-        p.text((x, y + 32), f"Wizards' rules of {brackets.RULES_DATE}", font="small", fill=MUTED)
-        y += 58
+        y += 44
+        p.text((x + w, 30), brackets.RULES_DATE, font="small", fill=MUTED, anchor="ra")
+        n_lines = sum(len(_wrap(point, p.f["small"], w - 100)) for v in brackets.RULES.values() for point in v)
+        step = max(15, min(21, (self.H - y - 8 - 38 * len(brackets.RULES)) / n_lines))  # roomier when the window is taller
         for n, points in brackets.RULES.items():
-            lines = [(i == 0, line) for point in points for i, line in enumerate(_wrap(point, p.f["small"], w - 84))]
-            h = 32 + 16 * len(lines)
+            lines = [(i == 0, line) for point in points for i, line in enumerate(_wrap(point, p.f["small"], w - 100))]
+            h = 32 + step * len(lines)
             p.d.rounded_rectangle((x, y, x + w, y + h), radius=10, fill=CARD_BG)
-            p.text((x + 26, y + h / 2), str(n), font="big", fill=GOLD, anchor="mm")
-            p.text((x + 54, y + 7), brackets.NAMES[n], font="rowb", fill=GOLD)
+            colour = BRACKET[max(n, 2)]
+            p.d.rounded_rectangle((x, y, x + 52, y + h), radius=10, fill=colour)
+            p.text((x + 26, y + h / 2), str(n), font="big", fill=DARK, anchor="mm")
+            p.text((x + 66, y + 6), brackets.NAMES[n], font="rowb", fill=colour)
             for i, (first, line) in enumerate(lines):
                 if first:
-                    p.d.ellipse((x + 56, y + 34 + i * 16, x + 60, y + 38 + i * 16), fill=MUTED)
-                p.text((x + 66, y + 28 + i * 16), line, font="small")
-            y += h + 7
+                    p.d.ellipse((x + 67, y + 35 + i * step, x + 72, y + 40 + i * step), fill=MUTED)
+                p.text((x + 80, y + 28 + i * step), line, font="small")
+            y += h + 6
         x0, right = x + w + 24, self.W - 16
         p.text((x0, 14), f"Game Changers ({len(self.cards)})", font="title")
-        p.text((x0, 46), "Wizards' list of extra-strong cards. Green: you own a copy no deck is using.", font="small", fill=MUTED)
-        p.text((right, 46), f"List updated {brackets.updated()}", font="small", fill=MUTED, anchor="ra")
-        cols = max(1, int((right - x0 + 10) // (CARD_W + 28)))
-        gap = (right - x0) / cols
-        rows, fit = -(-len(self.cards) // cols), max(1, (self.H - 74) // STEP)
+        p.text((x0, 46), "Extra-strong cards. Green = you have one free.", font="small", fill=MUTED)
+        p.text((right, 46), f"Updated {brackets.updated()}", font="small", fill=MUTED, anchor="ra")
+        cols, step, cw, ch = card_grid(right - x0, self.H - 78, 46)
+        gap = (right - x0 + 10) / cols
+        rows, fit = -(-len(self.cards) // cols), max(1, int((self.H - 78) // step))
         self.scroll = max(0, min(self.scroll, rows - fit))
         for i, c in enumerate(self.cards[self.scroll * cols:(self.scroll + fit) * cols]):
-            cx, cy = x0 + i % cols * gap, 74 + i // cols * STEP
-            p.paste(self.images.small(c["id"], c["image_small"]), cx, cy, CARD_W, CARD_H, radius=6, card=c["id"])
+            cx, cy = x0 + i % cols * gap, 74 + i // cols * step
+            p.paste(self.images.small(c["id"], c["image_small"]), cx, cy, cw, ch, radius=8, card=c["id"])
             if c["fast"]:
                 p.chip(cx + 4, cy + 4, "Fast mana", GOLD)
-            p.hit((cx, cy, cx + CARD_W, cy + CARD_H), ("view", c["id"]))
-            p.text((cx, cy + CARD_H + 4), c["name"].split(" // ")[0], font="small", fill=TEXT, width=gap - 8)
+            p.hit((cx, cy, cx + cw, cy + ch), ("view", c["id"]))
+            p.text((cx, cy + ch + 4), c["name"].split(" // ")[0], font="rowb", fill=TEXT, width=gap - 8)
             text, colour = mine(c)
-            p.text((cx, cy + CARD_H + 21), text, font="small", fill=colour, width=gap - 8)
+            p.text((cx, cy + ch + 24), text, font="small", fill=colour, width=gap - 8)
         if rows > fit:
             p.text((right, self.H - 4), "scroll for more", font="small", fill=MUTED, anchor="rs")
         self.zooms = p.zooms

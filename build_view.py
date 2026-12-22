@@ -10,13 +10,13 @@ import threading
 
 import deckbuilder
 from decks import DeckStore
-from decks_view import COLS, THUMB_H, THUMB_W, _wrap
-from ui import BUTTON_HI, CARD_BG, EDGE, GOLD, GREEN, MUTED, RED, TEXT, YELLOW, Dialog
+from decks_view import COLS, THUMB_H, THUMB_W
+from ui import BUTTON, CARD_BG, EDGE, GOLD, GREEN, MUTED, RED, TEXT, YELLOW, Dialog
 from userdb import UserDB
 
 STYLES = [("casual", "Casual"), ("balanced", "Balanced"), ("high", "High Power")]
-STATUS = {"available": ("OWNED", GREEN), "in_use": ("OWNED - USED", YELLOW), "not_owned": ("NOT OWNED", RED),
-          "basic": ("BASIC", MUTED)}
+STATUS = {"available": ("You have it", GREEN), "in_use": ("In another deck", YELLOW), "not_owned": ("Not owned", RED),
+          "basic": ("Basic land", MUTED)}
 THEMES = ["Tokens", "Aristocrats", "Counters", "Proliferate", "Spellslinger", "Artifacts", "Enchantments", "Landfall",
           "Graveyard", "Reanimator", "Lifegain", "Voltron", "Equipment", "Auras", "Combat", "Blink", "Planeswalkers",
           "Creatures", "Tribal", "Control", "Big Mana"]
@@ -91,62 +91,54 @@ class BuildPanel:
 
     # ---- left panel ------------------------------------------------------------------------
     def left(self, p, x0, x1, y):
-        p.text((x0, y), "BUILD A DECK FROM YOUR COLLECTION", font="label", fill=MUTED)
-        y += 18
+        y += 6
+        p.d.rounded_rectangle((x0, y, x1, y + 156), radius=12, fill=CARD_BG)
         if self.commander:
             cid, cimg = self.s.printing(self.commander)
-            p.paste(self.s.images.small(cid, cimg), x0, y, 64, 89, radius=5, card=cid)
-            p.hit((x0, y, x0 + 64, y + 89), ("view", self.commander))
-            for i, line in enumerate(_wrap(p, self.commander, "rowb", x1 - x0 - 76)[:2]):
-                p.text((x0 + 76, y + i * 18), line, font="rowb")
+            p.paste(self.s.images.small(cid, cimg), x0 + 8, y + 8, 100, 140, radius=7, card=cid)
+            p.hit((x0 + 8, y + 8, x0 + 108, y + 148), ("view", self.commander))
         else:
-            p.d.rounded_rectangle((x0, y, x0 + 64, y + 89), radius=5, fill=CARD_BG)
-            p.text((x0 + 76, y + 4), "Choose a commander", font="rowb", fill=YELLOW)
-        p.button((x0 + 76, y + 42, x0 + 196, y + 66), "Search card", ("b_cmd", None), font="label")
-        p.button((x0 + 202, y + 42, x1, y + 66), "From my Collection", ("b_cmd_owned", None), font="label")
-        y += 100
-        p.text((x0, y), "DECK POWER / STYLE", font="label", fill=MUTED)
-        self.s._seg(p, x0, y + 16, x1 - x0, STYLES, self.style, "b_style")
-        y += 54
-        p.text((x0, y), "STRATEGY" + ("  (your choice)" if self.tags else "  (detected)"), font="label", fill=MUTED)
-        tags = self.tags or ((self.plan or {}).get("primary", []) + (self.plan or {}).get("secondary", [])[:2])
-        cx = x0
-        for t in (tags or ["choose a commander"])[:4]:
-            if cx + p.f["label"].getlength(t) + 14 > x1 - 60:
+            p.d.rounded_rectangle((x0 + 8, y + 8, x0 + 108, y + 148), radius=7, fill=BUTTON)
+            p.icon(x0 + 58, y + 78, "person", 36, MUTED)
+        tx = x0 + 122
+        p.lines(tx, y + 10, self.commander or "Pick a commander", "name", TEXT if self.commander else YELLOW, x1 - tx - 8, 2, 24)
+        p.button((tx, y + 64, x1 - 8, y + 102), "Search", ("b_cmd", None), icon="search")
+        p.button((tx, y + 108, x1 - 8, y + 146), "My cards", ("b_cmd_owned", None), icon="collection")
+        y += 170
+
+        def head(text):
+            p.text((x0, y), text, font="rowb")
+            return y + 24
+        self.s._seg(p, x0, head("How strong?"), x1 - x0, STYLES, self.style, "b_style")
+        y += 70
+        cy, cx = head("Style" + (" (you chose)" if self.tags else "")), x0
+        for t in (self.tags or ((self.plan or {}).get("primary", []) + (self.plan or {}).get("secondary", [])[:2]) or ["Found for you"])[:4]:
+            if cx + p.f["label"].getlength(t) + 20 > x1 - 84:
                 break
-            cx = p.chip(cx, y + 18, t, YELLOW if self.tags else TEXT)
-        p.button((x1 - 52, y + 16, x1, y + 40), "Edit", ("b_tags", None), font="label")
-        y += 50
-        p.text((x0, y), "USE", font="label", fill=MUTED)
-        self.s._seg(p, x0, y + 16, x1 - x0, [("free", "Free cards I own"), ("used", "+ used in decks"),
-                                             ("all", "All cards")], self.scope, "b_scope")
-        y += 52
-        if self.scope == "used":
-            p.text((x0, y), "Cards used in other decks are marked OWNED - USED IN ... and never taken from them.",
-                   font="small", fill=MUTED, width=x1 - x0)
-        elif self.scope == "all":
-            p.text((x0, y), "Any card - marked OWNED / OWNED BUT USED / NOT OWNED (a wishlist).", font="small",
-                   fill=MUTED, width=x1 - x0)
-        by = self.s.H - 120
+            cx = p.chip(cx, cy + 4, t, YELLOW if self.tags else TEXT)
+        p.button((x1 - 78, cy - 4, x1, cy + 30), "Edit", ("b_tags", None), font="label", icon="edit")
+        y += 66
+        self.s._seg(p, x0, head("Use"), x1 - x0, [("free", "Free cards"), ("used", "All I own"), ("all", "Any card")], self.scope, "b_scope")
+        y += 66
+        by = self.s.H - 74
+        note = {"used": "Your other decks keep their cards.", "all": "This can include cards to buy."}.get(self.scope)
+        if note and y < by - 72:
+            p.text((x0, y), note, font="small", fill=MUTED, width=x1 - x0)
+        has = self.result is not None and not self.running
         if self.running:
             r = self.running
-            p.d.rounded_rectangle((x0, by, x1, by + 44), radius=10, fill=BUTTON_HI)
-            p.d.rounded_rectangle((x0, by, x0 + max(20, (x1 - x0) * r["progress"]), by + 44), radius=10,
-                                  fill=(40, 120, 84))
-            p.text(((x0 + x1) / 2, by + 22), r["text"], font="button", anchor="mm")
+            p.d.rounded_rectangle((x0, by, x1, by + 60), radius=12, fill=BUTTON)
+            p.d.rounded_rectangle((x0, by, x0 + max(24, (x1 - x0) * r["progress"]), by + 60), radius=12, fill=(40, 120, 84))
+            p.text(((x0 + x1) / 2, by + 30), r["text"], font="button", anchor="mm", width=x1 - x0 - 20)
         else:
-            p.button((x0, by, x1, by + 44), "Rebuild Deck" if self.result else "Build Deck",
-                     ("b_build", None) if self.commander else None, style="primary" if self.commander else "disabled",
-                     font="name")
-        half = (x1 - x0 - 6) / 2
-        has = self.result is not None and not self.running
-        p.button((x0, by + 52, x0 + half, by + 82), "Regenerate...", ("b_regen", None) if has else None,
-                 style="normal" if has else "disabled", font="label")
-        can_save = has and self.result["complete"]
-        p.button((x0 + half + 6, by + 52, x1, by + 82), "Save Deck", ("b_save", None) if can_save else None,
-                 style="primary" if can_save else "disabled", font="label")
-        p.button((x0, by + 88, x1, by + 114), "Print Deck (Word)", ("b_print", None) if has else None,
-                 style="normal" if has else "disabled", font="label")
+            p.button((x0, by, x1, by + 60), "Build again" if self.result else "Build my deck",
+                     ("b_build", None) if self.commander else None, icon="build", font="name",
+                     style="disabled" if not self.commander else "normal" if self.result else "primary")
+        if has:
+            can_save, w = self.result["complete"], (x1 - x0 - 12) / 3
+            for i, (label, action, style, icon) in enumerate((("Save", "b_save" if can_save else None, "primary" if can_save else "disabled", "saved"),
+                                                              ("Mix", "b_regen", "normal", "refresh"), ("Print", "b_print", "normal", "print"))):
+                p.button((x0 + i * (w + 6), by - 50, x0 + i * (w + 6) + w, by - 8), label, action and (action, None), style=style, icon=icon)
 
     # ---- right panel -------------------------------------------------------------------------
     def rows(self):
@@ -169,63 +161,54 @@ class BuildPanel:
             p.text(((x0 + x1) / 2, self.s.H / 2), self.running["text"], font="name", anchor="mm")
             return
         if not res:
-            msg = ["Choose a commander, a style and (optionally) your own strategy, then press Build Deck.",
-                   "The builder works in stages - engine pieces, then ramp / draw / interaction / protection, then the",
-                   "best synergy for the remaining slots, then a mana base for the colours the cards actually need -",
-                   "using only cards you own and haven't put in other decks. Nothing is saved until you press Save Deck."]
-            for i, line in enumerate(msg):
-                p.text((x0, top + 20 + i * 22), line, font="body", fill=TEXT if i == 0 else MUTED)
+            cx, cy = (x0 + x1) / 2, self.s.H / 2
+            p.icon(cx, cy - 90, "build", 60, MUTED)
+            p.text((cx, cy - 10), "Build a deck from your cards", font="title", anchor="mm")
+            p.text((cx, cy + 28), "1. Pick a commander.   2. Press Build my deck.", font="body", anchor="mm")
+            p.text((cx, cy + 58), "Nothing is saved until you press Save.", font="body", fill=MUTED, anchor="mm")
             return
-        plan = res["plan"]
-        head = f"{res['commander']}  -  {res['total']} cards  -  " + \
-            "Primary: " + ", ".join(plan["primary"] or ["?"]) + \
-            ("  -  Secondary: " + ", ".join(plan["secondary"][:3]) if plan["secondary"] else "") + \
-            (f"  -  {plan['tribe']} tribe" if plan.get("tribe") else "")
-        p.text((x0, top + 6), head, font="rowb", width=x1 - x0)
-        rc = res["role_counts"]
-        p.text((x0, top + 26), f"Average mana value {res['avg_mv']:.2f}  -  lands {res['lands']['lands']}  -  "
-                               f"ramp {rc['Ramp']}  draw {rc['Card Draw']}  removal {rc['Removal']}  wipes "
-                               f"{rc['Board Wipe']}  protection {rc['Protection']}  finishers {rc['Finisher']}  -  "
-                               f"value {self.s.money(res['value'])}  -  "
-                               + ", ".join(f"{STATUS[k][0].lower()} {v}" for k, v in res["owned"].items() if k in STATUS),
-               font="small", fill=MUTED, width=x1 - x0)
-        curve = res["curve"]
-        p.text((x0, top + 42), "Curve: " + "  ".join(f"{k if k < 6 else '6+'}:{curve.get(str(k), curve.get(k, 0))}"
-                                                     for k in range(7)), font="small", fill=MUTED)
-        y = top + 60
+        plan, rc = res["plan"], res["role_counts"]
+        n_free = res["owned"].get("available", 0) + res["owned"].get("basic", 0)
+        x = x0
+        for value, label in ((f"{res['total']}", "cards"), (self.s.money(res["value"]), "worth"), (f"{res['avg_mv']:.1f}", "average cost"),
+                             (res["lands"]["lands"], "lands"), (rc["Ramp"], "ramp"), (rc["Card Draw"], "draw"), (rc["Removal"] + rc["Board Wipe"], "removal"),
+                             (n_free, "free to use")):
+            p.text((x, top + 2), str(value), font="name", fill=GOLD if label == "worth" else TEXT)
+            p.text((x, top + 28), label, font="small", fill=MUTED)
+            x += max(p.f["name"].getlength(str(value)), p.f["small"].getlength(label)) + 26
+        y = top + 58
+        style = ", ".join((plan["primary"] or []) + plan["secondary"][:2] + ([plan["tribe"]] if plan.get("tribe") else []))
+        p.text((x0, y), f"Style: {style or 'not clear'}", font="rowb", fill=YELLOW, width=x1 - x0)
+        y += 28
         if not res["complete"]:
-            p.d.rounded_rectangle((x0, y, x1, y + 62), radius=8, fill=(60, 44, 26))
-            p.text((x0 + 10, y + 6), f"I could build {res['strong_cards']} strong cards from your available "
-                                     f"Collection - the deck has {res['total']} of 100.", font="rowb", fill=YELLOW)
-            bx = x0 + 10
-            for label, action in (("Fill with weaker owned cards", "b_weaker"), ("Add basic lands", "b_basics"),
-                                  ("Allow cards used in decks", "b_used"), ("Switch to All Cards", "b_all")):
-                w = p.f["label"].getlength(label) + 24
-                p.button((bx, y + 30, bx + w, y + 54), label, (action, None), font="label")
-                bx += w + 6
-            y += 68
-        issues = [i for i in res["issues"]]
-        for i in issues[:2]:
-            p.text((x0, y), ("! " if i["level"] == "error" else "- ") + i["text"], font="small",
-                   fill=RED if i["level"] == "error" else YELLOW, width=x1 - x0)
-            y += 16
+            p.d.rounded_rectangle((x0, y, x1, y + 86), radius=12, fill=(60, 44, 26))
+            p.text((x0 + 14, y + 10), f"Only {res['total']} of 100 cards so far. Fill it with:", font="rowb", fill=YELLOW)
+            bx = x0 + 14
+            for label, action in (("Weaker cards I own", "b_weaker"), ("Basic lands", "b_basics"),
+                                  ("Cards in my decks", "b_used"), ("Any card", "b_all")):
+                w = p.button_w(label)
+                p.button((bx, y + 38, bx + w, y + 76), label, (action, None))
+                bx += w + 8
+            y += 94
+        for i in res["issues"][:2]:
+            p.icon(x0 + 9, y + 11, "warn", 15, RED if i["level"] == "error" else YELLOW)
+            p.text((x0 + 26, y), i["text"], font="body", fill=RED if i["level"] == "error" else YELLOW, width=x1 - x0 - 26)
+            y += 24
         if res["shortfalls"]:
-            p.text((x0, y), "Your collection was short of: " + ", ".join(
-                f"{s['stage'].lower()} ({s['missing']})" for s in res["shortfalls"][:5]), font="small", fill=MUTED,
-                   width=x1 - x0)
-            y += 16
+            p.text((x0, y), "You have few: " + ", ".join(s["stage"].lower() for s in res["shortfalls"][:5]), font="body", fill=MUTED, width=x1 - x0)
+            y += 24
         y += 4
         rows = self.rows()
-        heights = {"section": 22, "cards": THUMB_H + 14}
+        heights = {"section": 34, "cards": THUMB_H + 16}
         self.scroll = max(0, min(self.scroll, max(0, len(rows) - 1)))
         w = (x1 - x0 - 8 * (COLS - 1)) // COLS
         self.visible = []  # card names drawn this frame (only these load a picture)
         i = self.scroll
-        while i < len(rows) and y + heights[rows[i][0]] <= self.s.H - 8:
+        while i < len(rows) and y < self.s.H - 40:  # the last row may be cut off, which shows there is more below
             r = rows[i]
             h = heights[r[0]]
             if r[0] == "section":
-                p.text((x0 + 2, y + 11), f"{r[1].upper()} ({r[2]})", font="label", fill=GOLD, anchor="lm")
+                p.text((x0 + 2, y + 17), f"{r[1]} ({r[2]})", font="name", fill=GOLD, anchor="lm")
             else:
                 for k, c in enumerate(r[1]):
                     self.visible.append(c["name"])
@@ -246,14 +229,14 @@ class BuildPanel:
         tx, right = x + THUMB_W + 16, x + w - 12
         p.text((tx, y + 9), c["name"] if c["qty"] == 1 else f"{c['qty']} x {c['name']}", font="name", width=right - tx)
         p.hit((tx, y + 6, right, y + 32), ("b_why", c["name"]))
-        p.text((tx, y + 38), "Land" if c["section"] == "Lands" else f"Mana value {int(c['cmc'])}  -  {c['stage']}",
+        p.text((tx, y + 38), "Land" if c["section"] == "Lands" else f"Costs {int(c['cmc'])}. {c['stage']}",
                font="small", fill=MUTED, width=right - tx)
         label, colour = STATUS.get(c["status"], ("", MUTED))
         p.text((tx, y + 60), c["label"] if c["status"] == "in_use" else label, font="small", fill=colour, width=right - tx)
         locked = c["name"] in self.locked or c["locked"]
         if c["section"] != "Lands" or c["qty"] == 1:
-            p.button((tx, y + 86, tx + 76, y + 112), "Locked" if locked else "Lock", ("b_lock", c["name"]), font="label",
-                     style="selected" if locked else "normal")
+            p.button((tx, y + 86, tx + 96, y + 118), "Locked" if locked else "Lock", ("b_lock", c["name"]), font="label",
+                     style="selected" if locked else "normal", icon="lock" if locked else "unlock")
 
     # ---- input ---------------------------------------------------------------------------
     def click(self, kind, v):

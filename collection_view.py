@@ -12,7 +12,7 @@ import requests
 
 from collection import (COLOURS, CONDITION_LABELS, RARITIES, SORTS, TYPES, CollectionStore, finish_label)
 from currency import display_currency
-from ui import (design_size, fit_picture, px, SmoothDraw, BG, BUTTON, BUTTON_HI, CARD_BG, EDGE, GOLD, GREEN, MUTED, RED, ROW_SEL, TEXT, YELLOW,
+from ui import (DARK, card_grid, design_size, fit_picture, px, SmoothDraw, BG, BUTTON, BUTTON_HI, CARD_BG, GOLD, GREEN, MUTED, RARITY, RED, TEXT, YELLOW,
                 Dialog, Painter, open_folder)
 from userdb import CONDITIONS, FINISHES, UserDBError
 
@@ -29,9 +29,7 @@ FAILED = object()  # what _guard returns when a change was refused
 
 LIST_X0, LIST_X1 = 16, 930
 PANE_X0 = 946
-TOOLBAR_Y, LIST_Y0, ROW_H = 60, 108, 154
-COLS = 2                    # cards side by side
-THUMB_W, THUMB_H = 98, 137  # card pictures (Magic card ratio 63:88)
+TOOLBAR_Y, LIST_Y0, STRIP = 64, 118, 30  # the line of words under each card picture is STRIP high
 
 
 class CollectionScreen:
@@ -60,22 +58,19 @@ class CollectionScreen:
 
     @property
     def visible_cards(self):
-        return max(1, (self.H - LIST_Y0 - 28) // ROW_H) * COLS
+        cols, row_h, _, _ = self.grid
+        return max(1, (self.H - LIST_Y0 - 24) // row_h) * cols
 
     @property
-    def row_h(self):
-        """ROW_H, plus a share of any height left over (so a big window gets bigger pictures)."""
-        return max(ROW_H, (self.H - LIST_Y0 - 28) * COLS // self.visible_cards)
-
-    @property
-    def pic(self):
-        h = self.row_h - ROW_H + THUMB_H
-        return round(h * THUMB_W / THUMB_H), h
+    def grid(self):
+        """(cards side by side, height of a row, picture width, picture height) for this window."""
+        return card_grid(LIST_X1 - 18 - LIST_X0, self.H - LIST_Y0 - 24, STRIP)
 
     def clamp(self, i):
         """The first card to show so card i's line is on top: a whole line, never past the end."""
-        last = max(0, -(-(len(self.ids) - self.visible_cards) // COLS) * COLS)
-        return max(0, min(i // COLS * COLS, last))
+        cols = self.grid[0]
+        last = max(0, -(-(len(self.ids) - self.visible_cards) // cols) * cols)
+        return max(0, min(i // cols * cols, last))
 
     def query_filter(self):
         return dict(collection_id=self.collection_id, search=self.search, **self.filters)
@@ -123,7 +118,7 @@ class CollectionScreen:
         if img is None:
             self._fetch(row.get("image_small"), path)
             return None
-        img = fit_picture(img, *(px(v) for v in self.pic))
+        img = fit_picture(img, *(px(v) for v in self.grid[2:]))
         self.thumbs[sid] = img
         if len(self.thumbs) > 600:
             self.thumbs.popitem(last=False)
@@ -179,11 +174,7 @@ class CollectionScreen:
         if popup:
             popup(p)
         if toast:
-            text, colour = toast
-            w = p.f["body"].getlength(text) + 30
-            x0 = (LIST_X0 + LIST_X1 - w) / 2
-            p.d.rounded_rectangle((x0, self.H - 44, x0 + w, self.H - 12), radius=16, fill=(46, 52, 75))
-            p.text((x0 + 15, self.H - 28), text, fill=colour, anchor="lm")
+            p.toast(*toast, LIST_X0, LIST_X1)
         self.zooms = [] if popup else p.zooms
         self._key, self._cache = key, (p.to_bgr(), p.hits)
         return self._cache
@@ -200,240 +191,217 @@ class CollectionScreen:
         return "?"
 
     def _header(self, p):
-        cols = self._collections()
         name = self._collection_name()
-        p.dropdown((LIST_X0, 10, 300, 48), name, "dd:collection", active=self.open_dd == "collection")
+        p.dropdown((LIST_X0, 10, 290, 54), name, "dd:collection", active=self.open_dd == "collection")
         s = self.summary_data
-        filtered = bool(self.search or self.filters)
-        line = f"{s.get('cards', 0):,} cards  |  {s.get('unique', 0):,} unique  |  {self.money(s.get('value', 0))}"
-        p.text((316, 29), line + ("   (filtered)" if filtered else ""), font="name", anchor="lm",
-               fill=TEXT if not filtered else YELLOW)
+        text = f"{s.get('cards', 0):,} cards"
+        p.text((310, 32), text, font="title", anchor="lm")
+        p.text((326 + p.f["title"].getlength(text), 32), self.money(s.get("value", 0)), font="title", anchor="lm", fill=GOLD)
         x = self.W - 16
-        for label, action, style in reversed([("Manage", "manage", "normal"), ("Refresh prices", "refresh", "normal"),
-                                              ("Export", "export", "normal"), ("Import CSV", "import", "normal")]):
-            w = p.f["button"].getlength(label) + 28
-            p.button((x - w, 12, x, 46), label, action, style=style)
-            x -= w + 8
+        w = p.button_w("More", "more")
+        p.button((x - w, 10, x, 54), "More", "dd:more", style="selected" if self.open_dd == "more" else "normal", icon="more")
+        sort_label = SORTS[self.sort][0]
+        sw = p.f["button"].getlength(sort_label) + 74
+        sx = x - w - 8
+        p.dropdown((sx - sw, 10, sx, 54), "", "dd:sort", active=self.open_dd == "sort")
+        p.icon(sx - sw + 22, 33, "sort", 18, MUTED)
+        p.text((sx - sw + 40, 32), sort_label, font="button", anchor="lm")
 
-        # toolbar: search, filters, sort
-        y0, y1 = TOOLBAR_Y, TOOLBAR_Y + 36
-        p.input_box((LIST_X0, y0, 300, y1), self.search, "Search name, set or number", self.focus == "search", "search")
-        x = 310
-        specs = [("rarity", "Rarity", (self.filters.get("rarity") or "All").title()),
-                 ("colour", "Colour", COLOURS.get(self.filters.get("colour"), "All")),
-                 ("type", "Type", self.filters.get("type") or "All")]
+        # toolbar: search, colours, type, rarity, tick boxes
+        y0, y1 = TOOLBAR_Y, TOOLBAR_Y + 42
+        p.input_box((LIST_X0, y0, 290, y1), self.search, "Search a card", self.focus == "search", "search")
+        x = 304
+        from decks_view import PIP
+        for c, label in COLOURS.items():
+            on = self.filters.get("colour") == c
+            cx, cy = x + 17, (y0 + y1) / 2
+            if on:
+                p.d.ellipse((cx - 20, cy - 20, cx + 20, cy + 20), fill=GREEN)
+            colour = PIP.get(c, (170, 170, 175) if c == "C" else GOLD)
+            p.d.ellipse((cx - 16, cy - 16, cx + 16, cy + 16), fill=colour)
+            p.text((cx, cy), c if c != "M" else "+", font="name", fill=DARK, anchor="mm")
+            p.hit((x - 2, y0, x + 36, y1), ("pick:colour", None if on else c))
+            x += 40
+        x += 10
         anchors = {}
-        for dd, label, value in specs:
-            text = f"{label}: {value}"
-            w = max(92, p.f["button"].getlength(text) + 34)
+        for dd, label in (("type", "Type"), ("rarity", "Rarity")):
+            text = (self.filters.get(dd) or label).title()
+            w = p.f["button"].getlength(text) + 40
             p.dropdown((x, y0, x + w, y1), text, f"dd:{dd}", active=dd in self.filters or self.open_dd == dd)
             anchors[dd] = x
-            x += w + 6
+            x += w + 8
         for key, label in (("no_lands", "Hide lands"), ("spare", "Hide cards in decks")):
-            p.tick_box((x + 6, y0 + 7, x + 28, y0 + 29), key in self.filters, ("tick", key))
-            p.text((x + 35, y0 + 18), label, font="button", anchor="lm")
-            w = 35 + p.f["button"].getlength(label)
-            p.hit((x + 28, y0, x + w, y1), ("tick", key))  # the words work too
-            x += w + 10
+            p.tick_box((x + 8, y0 + 8, x + 34, y0 + 34), key in self.filters, ("tick", key))
+            p.text((x + 42, y0 + 21), label, font="button", anchor="lm")
+            w = 42 + p.f["button"].getlength(label)
+            p.hit((x + 34, y0, x + w, y1), ("tick", key))  # the words work too
+            x += w + 12
         if self.filters or self.search:
-            p.button((x, y0, x + 64, y1), "Clear", "clear")
-        sort_label = "Sort: " + SORTS[self.sort][0]
-        sw = p.f["button"].getlength(sort_label) + 40
-        p.dropdown((self.W - 16 - sw, y0, self.W - 16, y1), sort_label, "dd:sort", active=self.open_dd == "sort")
-        anchors["sort"] = self.W - 16 - max(sw, 230)
-        anchors["collection"] = LIST_X0
+            p.button((x, y0, x + p.button_w("Clear", "no"), y1), "Clear", "clear", icon="no")
 
         if not self.open_dd:
             return None
         dd = self.open_dd
         if dd == "collection":
-            items = [(None, "All collections")] + [(c["id"], c["name"]) for c in cols] + [("new", "+ New collection...")]
-            sel, top, width = self.collection_id, 50, 284
+            items = [(None, "All collections")] + [(c["id"], c["name"]) for c in self._collections()] + [("new", "+ New collection...")]
+            sel, top, width = self.collection_id, 58, 274
         elif dd == "rarity":
             items = [(None, "All rarities")] + [(r, r.title()) for r in RARITIES]
-            sel, top, width = self.filters.get("rarity"), y1 + 4, 170
-        elif dd == "colour":
-            items = [(None, "All colours")] + list(COLOURS.items())
-            sel, top, width = self.filters.get("colour"), y1 + 4, 170
+            sel, top, width = self.filters.get("rarity"), y1 + 4, 190
         elif dd == "type":
             items = [(None, "All types")] + [(t, t) for t in TYPES]
-            sel, top, width = self.filters.get("type"), y1 + 4, 170
+            sel, top, width = self.filters.get("type"), y1 + 4, 190
+        elif dd == "more":
+            items = [("refresh", "Refresh prices", "refresh"), ("sets", "Worth by set", "chart"), ("import", "Import a file", "get"),
+                     ("export", "Export", "send"), ("manage", "My collections", "settings")]
+            sel, top, width = None, 58, 260
         else:
             items = [(k, v[0]) for k, v in SORTS.items()]
-            sel, top, width = self.sort, y1 + 4, 230
-        x = anchors.get(dd, LIST_X0)
-        return lambda pp: pp.popup_list(min(x, self.W - width - 8), top, width, items, f"pick:{dd}", sel, max_rows=14)
+            sel, top, width = self.sort, 58, 260
+        x = anchors.get(dd, LIST_X0 if dd == "collection" else self.W)
+        return lambda pp: pp.popup_list(min(x, self.W - width - 16), top, width, items, f"pick:{dd}", sel, max_rows=14)
 
     def _list(self, p):
         x0, x1, y = LIST_X0, LIST_X1, LIST_Y0
         rows = self.visible()
         if not rows:
-            msg = ("No cards match - try clearing the search or filters" if (self.search or self.filters)
-                   else "No cards here yet - scan some and press Add to Collection")
-            p.text(((x0 + x1) / 2, y + 140), msg, font="body", fill=MUTED, anchor="mm")
-        w, row_h, (pw, ph) = (x1 - 14 - x0 - 8 * (COLS - 1)) // COLS, self.row_h, self.pic
+            msg = ("No cards found. Try Clear." if (self.search or self.filters)
+                   else "No cards yet. Scan some, then press Add to Collection.")
+            p.icon((x0 + x1) / 2, y + 110, "search", 60, MUTED)
+            p.text(((x0 + x1) / 2, y + 180), msg, font="name", fill=MUTED, anchor="mm")
+        cols, row_h, pw, ph = self.grid
+        step = (x1 - 18 - x0 - pw - 6) / max(1, cols - 1)
         for i, r in enumerate(rows):
-            cx, cy = x0 + i % COLS * (w + 8), y + i // COLS * row_h
-            box = (cx, cy, cx + w, cy + row_h - 8)
-            chosen = r["id"] == self.selected
-            p.d.rounded_rectangle(box, radius=10, fill=ROW_SEL if chosen else CARD_BG, outline=GREEN if chosen else EDGE)
-            p.paste(self.thumb(r), cx + 5, cy + 5, pw, ph, radius=6, card=r["scryfall_id"])
-            tx, right = cx + pw + 18, cx + w - 12
-            for j, line in enumerate(_wrap2(p, r["card_name"], "name", right - tx)):
-                p.text((tx, cy + 9 + j * 22), line, font="name")
-            p.text((tx, cy + 58), f"{r['set_code'].upper()} #{num(r['collector_number'])}", font="row", fill=MUTED,
-                   width=110)
-            if r.get("rarity"):
-                p.rarity_dot(tx + 118, cy + 64, r["rarity"])
-                p.text((tx + 132, cy + 59), r["rarity"].title(), font="small", fill=MUTED, width=right - tx - 132)
-            foil = r["finish"] != "nonfoil"
-            p.text((tx, cy + 82), finish_label(r["finish"]), font="row", fill=YELLOW if foil else MUTED)
-            p.text((tx + 118, cy + 82), CONDITION_LABELS.get(r["condition"], r["condition"]), font="row", fill=MUTED,
-                   width=right - tx - 118)
+            cx, cy = x0 + 3 + i % cols * step, y + 3 + i // cols * row_h
+            if r["id"] == self.selected:
+                p.d.rounded_rectangle((cx - 3, cy - 3, cx + pw + 3, cy + ph + 3), radius=11, fill=GREEN)
+            img = self.thumb(r)
+            p.paste(img, cx, cy, pw, ph, radius=8, card=r["scryfall_id"])
+            if img is None:
+                p.lines(cx + 8, cy + 10, r["card_name"], "small", width=pw - 16, most=4)
+            if r["quantity"] > 1:
+                p.d.rounded_rectangle((cx + pw - 50, cy + ph - 38, cx + pw - 6, cy + ph - 6), radius=10, fill=(14, 16, 25))
+                p.text((cx + pw - 28, cy + ph - 22), f"x{r['quantity']}", font="name", anchor="mm")
             price = r["market_price"]
             each = self.money(price) if price is not None else "no price"
-            p.text((tx, cy + row_h - 30), f"{r['quantity']} x {each}" if r["quantity"] > 1 else "1 copy", font="row", fill=MUTED,
-                   anchor="lm")
-            p.text((right, cy + row_h - 32), self.money(r["value"]) if price is not None else "-", font="price", anchor="rm",
-                   fill=GOLD if r["value"] >= HIGH_VALUE else TEXT)
-            p.hit(box, ("row", r["id"]))
+            p.text((cx + pw - 2, cy + ph + 15), each, font="rowb", anchor="rm", fill=GOLD if (price or 0) >= HIGH_VALUE else TEXT)
+            note = finish_label(r["finish"]) if r["finish"] != "nonfoil" else COND_SHORT.get(r["condition"], "") if r["condition"] != "near_mint" else ""
+            p.text((cx + 2, cy + ph + 15), note, font="label", fill=YELLOW, anchor="lm")
+            p.hit((cx, cy, cx + pw, cy + ph + 28), ("row", r["id"]))
         # scrollbar
         n, vis = len(self.ids), self.visible_cards
-        track = (x1 - 8, y, x1 - 2, y + vis // COLS * row_h - 8)
+        track = (x1 - 8, y, x1 - 1, y + vis // cols * row_h - 8)
         p.d.rounded_rectangle(track, radius=3, fill=CARD_BG)
         if n > vis:
-            h = max(24, (track[3] - track[1]) * vis / n)
+            h = max(28, (track[3] - track[1]) * vis / n)
             top = track[1] + (track[3] - track[1] - h) * self.scroll / max(1, self.clamp(n))
             p.d.rounded_rectangle((track[0], top, track[2], top + h), radius=3, fill=BUTTON_HI)
-            p.hit((track[0] - 6, track[1], track[2] + 2, track[3]), "scrollbar")
-            first, last = self.scroll + 1, min(n, self.scroll + vis)
-            p.text((x0, self.H - 13), f"{first:,}-{last:,} of {n:,} entries", font="small", fill=MUTED, anchor="lm")
+            p.hit((track[0] - 6, track[1], track[2] + 4, track[3]), "scrollbar")
 
-    def _pane_box(self, p, title):
-        x0, y0, x1, y1 = PANE_X0, TOOLBAR_Y + 46, self.W - 16, self.H - 10
-        p.d.rounded_rectangle((x0, y0, x1, y1), radius=12, fill=CARD_BG)
-        p.text((x0 + 16, y0 + 14), title, font="name", fill=YELLOW)
+    def _pane_box(self, p):
+        x0, y0, x1, y1 = PANE_X0, TOOLBAR_Y + 54, self.W - 16, self.H - 10
+        p.d.rounded_rectangle((x0, y0, x1, y1), radius=14, fill=CARD_BG)
         return x0, y0, x1, y1
 
     def _detail(self, p):
         r = self.selected_row()
         if r is None:
             return self._stats(p)
-        x0, y0, x1, y1 = self._pane_box(p, "")
-        p.button((x1 - 34, y0 + 8, x1 - 8, y0 + 34), "x", "close")
-        iw, ih = 150, 209
-        p.paste(self.large(r), x0 + 14, y0 + 14, iw, ih, radius=8, card=r["scryfall_id"])
-        p.hit((x0 + 14, y0 + 14, x0 + 14 + iw, y0 + 14 + ih), ("view", r["scryfall_id"]))  # click = large viewer
-        tx, tw = x0 + 14 + iw + 14, x1 - (x0 + 14 + iw + 14) - 40
-        y = y0 + 16
-        for line in _wrap2(p, r["card_name"], "name", tw + 30):
-            p.text((tx, y), line, font="name")
-            y += 22
-        p.text((tx, y + 2), r.get("set_name") or r["set_code"].upper(), font="small", fill=MUTED, width=tw + 30)
-        y += 22
-        if r.get("rarity"):
-            p.rarity_dot(tx, y + 4, r["rarity"])
-        lang = "" if (r.get("language") or "en") == "en" else f" · {r['language'].upper()}"
-        p.text((tx + 14, y), f"{r['set_code'].upper()} #{num(r['collector_number'])} · {(r.get('rarity') or '').title()}"
-                             f"{lang}", font="small", fill=MUTED)
-        y += 22
-        p.button((tx, y, tx + 150, y + 26), "Change printing", "printing", font="label")
-        y += 32
-        p.text((tx, y), f"In: {r['collection_name']}", font="small", fill=MUTED, width=tw + 30)
-        y += 24
+        x0, y0, x1, y1 = self._pane_box(p)
+        left, right = x0 + 16, x1 - 16
+        p.button((x1 - 46, y0 + 8, x1 - 8, y0 + 46), "", "close", style="ghost", icon="no")
+        ih = max(150, min(270, y1 - y0 - 290))
+        iw = round(ih * 63 / 88)
+        p.paste(self.large(r), left, y0 + 16, iw, ih, radius=9, card=r["scryfall_id"])
+        p.hit((left, y0 + 16, left + iw, y0 + 16 + ih), ("view", r["scryfall_id"]))  # click = large viewer
+        tx = left + iw + 16
+        y = p.lines(tx, y0 + 16, r["card_name"], "name", width=x1 - 50 - tx, most=3)
         price = r["market_price"]
-        ptxt = self.money(price) if price is not None else "no price"
-        p.text((tx, y), ptxt, font="big", fill=GOLD if (price or 0) >= HIGH_VALUE else TEXT)
-        p.text((tx + p.f["big"].getlength(ptxt) + 8, y + 14), "each", font="small", fill=MUTED)
-        y += 34
-        p.text((tx, y), f"Total {self.money(r['value'])}", font="rowb")
-        y += 22
-        if r.get("price_updated_at"):
-            p.text((tx, y), f"price from {r['price_updated_at'][:10]}", font="small", fill=MUTED)
-        y += 18
+        p.text((tx, y + 4), self.money(price) if price is not None else "no price", font="big", fill=GOLD if (price or 0) >= HIGH_VALUE else TEXT)
+        y += 44
+        lang = "" if (r.get("language") or "en") == "en" else f" {r['language'].upper()}"
+        lines = [f"Total {self.money(r['value'])}"] if r["quantity"] > 1 else []
+        lines += [r.get("set_name") or r["set_code"].upper(), f"{r['set_code'].upper()} #{num(r['collector_number'])}{lang}"]
+        lines += [f"In {r['collection_name']}"] if self.collection_id is None else []
+        lines += [f"Added {(r['added_at'] or '')[:10]}"]
+        for line in lines:
+            if y < y0 + ih - 4:
+                y = p.lines(tx, y, line, "small", MUTED, right - tx, 2) + 2
 
-        # editable fields under the picture
-        y = max(y0 + 14 + ih + 12, y + 4)
-        lx, vx = x0 + 16, x0 + 130
+        # what you can change, under the picture
+        y = y0 + ih + 30
         alloc = self.app.userdb.availability(r["id"]) or {}
-        p.text((lx, y + 15), "Quantity", font="small", fill=MUTED, anchor="lm")
-        p.button((vx, y, vx + 34, y + 28), "-", "qty-")
-        p.text((vx + 56, y + 15), str(r["quantity"]), font="name", anchor="mm")
-        p.button((vx + 78, y, vx + 112, y + 28), "+", "qty+")
+        p.button((left, y, left + 44, y + 38), "-", "qty-", font="name")
+        p.text((left + 72, y + 19), str(r["quantity"]), font="name", anchor="mm")
+        p.button((left + 100, y, left + 144, y + 38), "+", "qty+", font="name")
         if alloc.get("allocated"):
-            p.text((vx + 124, y + 15), f"{alloc['allocated']} in decks", font="small", fill=YELLOW, anchor="lm")
-        y += 34
-        p.text((lx, y + 15), "Finish", font="small", fill=MUTED, anchor="lm")
+            p.text((left + 160, y + 19), f"{alloc['allocated']} in decks", font="body", fill=YELLOW, anchor="lm")
+        y += 46
         avail = [f for f in (r.get("available_finishes") or "nonfoil,foil,etched").split(",") if f in FINISHES]
-        if r["finish"] not in avail:
-            avail.append(r["finish"])
-        bx = vx
-        for f in FINISHES:
-            if f not in avail:
-                continue
-            w = p.f["button"].getlength(finish_label(f)) + 22
-            p.button((bx, y, bx + w, y + 28), finish_label(f), ("finish", f),
-                     style="selected" if f == r["finish"] else "ghost")
+        bx = left
+        for f in [f for f in FINISHES if f in avail or f == r["finish"]]:
+            w = p.f["label"].getlength(finish_label(f)) + 24
+            p.button((bx, y, bx + w, y + 36), finish_label(f), ("finish", f),
+                     style="selected" if f == r["finish"] else "ghost", font="label")
             bx += w + 6
-        y += 34
-        p.text((lx, y + 15), "Condition", font="small", fill=MUTED, anchor="lm")
-        p.dropdown((vx, y, vx + 200, y + 28), CONDITION_LABELS.get(r["condition"], r["condition"]), "condition")
-        y += 34
-        p.text((lx, y + 15), "Purchase price", font="small", fill=MUTED, anchor="lm")
-        pp = (f"{'R' if r['purchase_currency'] == 'ZAR' else '$'}{r['purchase_price']:,.2f}"
-              if r["purchase_price"] is not None else "add")
-        p.button((vx, y, vx + 140, y + 28), pp, "purchase", style="ghost")
-        y += 34
-        p.text((lx, y + 15), "Added", font="small", fill=MUTED, anchor="lm")
-        p.text((vx, y + 15), (r["added_at"] or "").replace("T", " ")[:16], font="row", anchor="lm")
-        y += 28
-        p.text((lx, y + 15), "Notes", font="small", fill=MUTED, anchor="lm")
-        p.button((vx, y, x1 - 16, y + 28), r["notes"] or "add a note", "notes", style="ghost")
-        y = y1 - 42
-        bw = (x1 - x0 - 32 - 8) / 2
-        p.button((x0 + 16, y, x0 + 16 + bw, y + 30), "Move to...", "move")
-        p.button((x0 + 24 + bw, y, x1 - 16, y + 30), "Remove", "remove", style="danger")
+        p.dropdown((max(bx, right - 190), y, right, y + 36), CONDITION_LABELS.get(r["condition"], r["condition"]), "condition")
+        y += 44
+        half = (right - left - 8) / 2
+        paid = (f"Paid {'R' if r['purchase_currency'] == 'ZAR' else '$'}{r['purchase_price']:,.2f}"
+                if r["purchase_price"] is not None else "What I paid")
+        p.button((left, y, left + half, y + 36), paid, "purchase", style="ghost", font="label", icon="edit")
+        p.button((left + half + 8, y, right, y + 36), r["notes"] or "Add a note", "notes", style="ghost", font="label", icon="edit")
+        y = max(y + 44, y1 - 96)
+        p.button((left, y, left + half, y + 38), "Change version", "printing", font="label", icon="copy")
+        p.button((left + half + 8, y, right, y + 38), "Move to...", "move", font="label", icon="right")
+        p.button((left, y + 44, right, y + 82), "Remove", "remove", style="danger", icon="delete")
 
     def _stats(self, p):
-        x0, y0, x1, y1 = self._pane_box(p, "Statistics")
+        x0, y0, x1, y1 = self._pane_box(p)
         key = (self.collection_id, self.data_version)
         if self.stats_data is None or self._stats_key != key:
             self.stats_data = self.store.stats(self.collection_id)
             self._stats_key = key
-        s = self.stats_data
-        y = y0 + 48
-        for label, value in (("Total cards", f"{s['cards']:,}"), ("Unique cards", f"{s['unique']:,}"),
-                             ("Total value", self.money(s["value"])), ("Foils", f"{s['foils']:,}")):
-            p.text((x0 + 16, y), label, font="small", fill=MUTED)
-            p.text((x1 - 16, y), value, font="rowb", anchor="ra")
-            y += 22
-        if s["by_rarity"]:
-            parts = [f"{k.title()} {v:,}" for k, v in sorted(s["by_rarity"].items(),
-                                                            key=lambda kv: RARITIES.index(kv[0]) if kv[0] in RARITIES else 9)]
-            p.text((x0 + 16, y + 4), "  ·  ".join(parts), font="small", fill=MUTED, width=x1 - x0 - 32)
-            y += 26
-        y += 6
-        p.text((x0 + 16, y), "MOST VALUABLE", font="label", fill=MUTED)
-        y += 20
+        s, left, right = self.stats_data, x0 + 16, x1 - 16
+        half = (right - left) / 2
+        for i, (value, label) in enumerate(((f"{s['cards']:,}", "cards"), (self.money(s["value"]), "worth"), (f"{s['unique']:,}", "different"),
+                                            (f"{s['foils']:,}", "foils"))):
+            x, y = left + i % 2 * half, y0 + 16 + i // 2 * 64
+            p.text((x, y), value, font="big", fill=GOLD if label == "worth" else TEXT, width=half - 8)
+            p.text((x, y + 34), label, font="body", fill=MUTED)
+        y = y0 + 158
+        total = sum(s["by_rarity"].values())
+        if total:  # one bar, a colour per rarity
+            x = left
+            for k in RARITIES:
+                w = (right - left) * s["by_rarity"].get(k, 0) / total
+                p.d.rounded_rectangle((x, y, x + w, y + 12), radius=0, fill=RARITY.get(k, MUTED))
+                x += w
+            x = left
+            for k in ("common", "uncommon", "rare", "mythic"):
+                if s["by_rarity"].get(k):
+                    p.rarity_dot(x, y + 24, k)
+                    p.text((x + 14, y + 20), k.title(), font="small", fill=MUTED)
+                    x += 24 + p.f["small"].getlength(k.title()) + 8
+            y += 54
+        p.text((left, y), "Worth the most", font="name")
+        y += 32
         if not s["top"]:
-            p.text((x0 + 16, y), "Nothing yet", font="small", fill=MUTED)
-        for i, r in enumerate(s["top"]):
-            p.text((x0 + 16, y), f"{i + 1}.", font="row", fill=MUTED)
-            p.text((x0 + 40, y), r["card_name"], font="row", width=x1 - x0 - 150)
-            p.text((x1 - 16, y), self.money(r["market_price"]), font="rowb",
-                   fill=GOLD if (r["market_price"] or 0) >= HIGH_VALUE else TEXT, anchor="ra")
-            p.hit((x0 + 10, y - 2, x1 - 10, y + 20), ("row", r["id"]))
-            y += 22
-        if s["by_set"] and y < y1 - 80:
-            y += 10
-            p.text((x0 + 16, y), "VALUE BY SET", font="label", fill=MUTED)
-            y += 20
-            for r in s["by_set"]:
-                if y > y1 - 26:
-                    break
-                p.text((x0 + 16, y), f"{(r['set_name'] or r['set_code'].upper())}", font="small", width=x1 - x0 - 150)
-                p.text((x1 - 16, y), f"{r['cards']:,} · {self.money(r['value'])}", font="small", fill=MUTED, anchor="ra")
-                y += 20
+            p.text((left, y), "Nothing yet", font="body", fill=MUTED)
+            return
+        gap, cols = 10, 4
+        pw = (right - left - gap * (cols - 1)) / cols
+        ph = pw * 88 / 63
+        for i, r in enumerate(s["top"][:8]):
+            x, yy = left + i % cols * (pw + gap), y + i // cols * (ph + 30)
+            if yy + ph + 24 > y1:
+                break
+            row = (self.store.rows([r["id"]]) or [r])[0]
+            path = os.path.join(IMG_DIR, row["scryfall_id"] + ".jpg")
+            img = cv2.imread(path) if os.path.exists(path) else self._fetch(row.get("image_small"), path)
+            p.paste(img, x, yy, pw, ph, radius=6, card=row["scryfall_id"])
+            p.text((x + pw / 2, yy + ph + 13), self.money(r["market_price"]), font="label", fill=GOLD, anchor="mm")
+            p.hit((x, yy, x + pw, yy + ph + 24), ("row", r["id"]))
 
     # ---- input -------------------------------------------------------------------
 
@@ -477,7 +445,7 @@ class CollectionScreen:
         elif isinstance(action, tuple) and action[0] == "row":
             self.selected = None if self.selected == action[1] else action[1]
         elif action == "scrollbar":
-            frac = (y - LIST_Y0) / max(1, self.visible_cards // COLS * self.row_h)
+            frac = (y - LIST_Y0) / max(1, self.visible_cards // self.grid[0] * self.grid[1])
             self.scroll_to(int(frac * len(self.ids)) - self.visible_cards // 2)
         elif action == "close":
             self.selected = None
@@ -486,6 +454,10 @@ class CollectionScreen:
         self.bump()
 
     def pick(self, dd, value):
+        if dd == "more":
+            return self.stats_by_set() if value == "sets" else self.action(value)
+        if dd == "colour" and not self.store.has_colour:
+            return self.app.toast("Run Update Prices once to filter by colour", YELLOW)
         if dd == "collection":
             if value == "new":
                 return self.new_collection()
@@ -502,6 +474,11 @@ class CollectionScreen:
         self.scroll = 0
         self.refresh(False)
 
+    def stats_by_set(self):
+        s = self.stats_data or self.store.stats(self.collection_id)
+        self.app.open_dialog(Dialog("Worth by set", [f"{r['set_name'] or r['set_code'].upper()}: {self.money(r['value'])} ({r['cards']:,} cards)"
+                                                     for r in s["by_set"][:14]] or ["Nothing yet"]))
+
     def set_sort(self, sort):
         self.sort = sort
         self.scroll = 0
@@ -514,7 +491,7 @@ class CollectionScreen:
     def wheel(self, delta):
         if self.open_dd:
             return
-        self.scroll_to(self.scroll + (-COLS if delta > 0 else COLS))
+        self.scroll_to(self.scroll + (-self.grid[0] if delta > 0 else self.grid[0]))
 
     def key(self, key):
         """Keyboard on the Collection tab. Typing goes straight into the search box."""
@@ -549,7 +526,7 @@ class CollectionScreen:
             if i < self.scroll:
                 self.scroll = self.clamp(i)
             elif i >= self.scroll + self.visible_cards:
-                self.scroll = self.clamp(i - self.visible_cards + COLS)
+                self.scroll = self.clamp(i - self.visible_cards + self.grid[0])
         elif nav == "pgdn":
             self.scroll_to(self.scroll + self.visible_cards)
         elif nav == "pgup":

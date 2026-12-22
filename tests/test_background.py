@@ -175,7 +175,8 @@ class BackgroundTests(unittest.TestCase):
         self.learn(s, lit(mat, seed=1))
         name = "Lightning Bolt"
         card_id = next(r[0] for r in db.db.execute(
-            "SELECT id FROM cards WHERE name = ? AND lang = 'en' ORDER BY released_at DESC", (name,))
+            "SELECT id FROM cards WHERE name = ? AND lang = 'en' AND released_at < '2026' "
+            "ORDER BY released_at DESC", (name,))
             if os.path.exists(os.path.join(ROOT, "data", "img", r[0] + ".jpg")))
         card_img = cv2.imread(os.path.join(ROOT, "data", "img", card_id + ".jpg"))
         frames = [lit(mat, seed=i) for i in range(5)] + [lit(with_card(mat, card_img), seed=10 + i) for i in range(12)]

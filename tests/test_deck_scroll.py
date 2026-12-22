@@ -66,7 +66,7 @@ class DeckScrollTests(unittest.TestCase):
         self.deck = self.st.create_deck("Big Deck")
         self.st.commit_import(self.deck, self.st.parse_decklist(text))
         self.small = self.st.create_deck("Small Deck")
-        self.st.commit_import(self.small, self.st.parse_decklist("Commander\n1 Azusa, Lost but Seeking\nDeck\n1 Sol Ring"))
+        self.st.commit_import(self.small, self.st.parse_decklist("Commander\n1 Azusa, Lost but Seeking"))
         self.sc = DecksScreen(App(self.db), 1400, 610, store=self.st)
         self.sc.open_deck(self.deck)
 
@@ -105,7 +105,7 @@ class DeckScrollTests(unittest.TestCase):
     def test_page_keys_home_end(self):
         self.sc.render()
         page = self.sc.page()
-        self.assertGreaterEqual(page, 2)
+        self.assertGreaterEqual(page, 1)
         self.sc.key(PGDN)
         self.assertEqual(self.sc.scroll, page)
         self.sc.key(PGUP)

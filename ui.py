@@ -8,13 +8,27 @@ import cv2
 import numpy as np
 from PIL import Image, ImageDraw
 
-from panel import (BG, BUTTON, BUTTON_HI, CARD_BG, EDGE, GOLD, GREEN, MUTED, RARITY, RED, TEXT, YELLOW,  # noqa: F401
+from panel import (BG, BOLD, ICON_FONT, REGULAR, BUTTON, BUTTON_HI, CARD_BG, EDGE, GOLD, GREEN, MUTED, RARITY, RED, TEXT, YELLOW,  # noqa: F401
                    RawDraw, SmoothDraw, _font, design_size, fit_picture, px)
 
 NAV_BG = (9, 10, 17)
 INPUT_BG = (9, 10, 17)
 ROW_ALT = (20, 23, 35)
 ROW_SEL = (35, 62, 68)
+BLUE = (130, 185, 255)
+DARK = (14, 20, 24)  # words on a bright button
+# One colour per bracket, the same everywhere: green is gentle, red is fierce.
+BRACKET = {2: (104, 214, 140), 3: (255, 203, 92), 4: (255, 150, 84), 5: (255, 112, 112), 0: (156, 164, 188)}
+# Pictures from Windows' own icon font (Segoe MDL2 Assets).
+ICONS = {k: chr(v) for k, v in dict(
+    camera=0xE722, collection=0xE8F1, decks=0xE81E, analyse=0xE8AB, brackets=0xE734, swap=0xE8AB, test=0xE768, add=0xE710, search=0xE721,
+    print=0xE749, more=0xE712, delete=0xE74D, undo=0xE7A7, edit=0xE70F, yes=0xE73E, no=0xE711, back=0xE72B, why=0xE897,
+    get=0xE896, send=0xE898, refresh=0xE72C, settings=0xE713, lock=0xE72E, unlock=0xE785, up=0xE74A, down=0xE74B,
+    right=0xE72A, idea=0xEA80, buy=0xE7BF, saved=0xE74E, play=0xE768, stop=0xE71A, pause=0xE769, link=0xE71B, heart=0xEB51, star=0xE735,
+    list=0xE8FD, warn=0xE7BA, person=0xE77B, page=0xE774, hand=0xE8B9, copy=0xE8C8, sort=0xE8CB, clock=0xE823, build=0xE90F,
+    land=0xE707, shield=0xEA18, combo=0xE71B, chart=0xE9D9, fight=0xE945).items()}
+
+_icon_fonts = {}
 
 
 class Fonts:
@@ -23,11 +37,10 @@ class Fonts:
     @classmethod
     def get(cls):
         if cls._cache is None:
-            reg, semi, bold = ["segoeui.ttf", "arial.ttf"], ["seguisb.ttf", "arialbd.ttf"], ["segoeuib.ttf", "arialbd.ttf"]
             cls._cache = {
-                "title": _font(bold, 22), "big": _font(bold, 27), "price": _font(bold, 19), "name": _font(semi, 17), "body": _font(reg, 15),
-                "small": _font(reg, 13), "label": _font(semi, 12), "button": _font(semi, 14), "row": _font(reg, 14),
-                "rowb": _font(semi, 14), "tab": _font(semi, 15),
+                "title": _font(BOLD, 25), "big": _font(BOLD, 28), "huge": _font(BOLD, 46), "price": _font(BOLD, 20), "name": _font(BOLD, 19),
+                "body": _font(REGULAR, 17), "small": _font(REGULAR, 15), "label": _font(BOLD, 14), "button": _font(BOLD, 16),
+                "row": _font(REGULAR, 16), "rowb": _font(BOLD, 16), "tab": _font(BOLD, 18),
             }
         return cls._cache
 
@@ -63,14 +76,29 @@ class Painter:
     def hit(self, box, action):
         self.hits.append((int(box[0]), int(box[1]), int(box[2]), int(box[3]), action))
 
-    def button(self, box, label, action, style="normal", font="button", radius=8):
+    def icon(self, x, y, name, size=18, fill=TEXT):
+        """A small picture centred on (x, y)."""
+        if size not in _icon_fonts:
+            _icon_fonts[size] = _font(ICON_FONT, size)
+        self.d.text((x, y), ICONS[name], font=_icon_fonts[size], fill=fill, anchor="mm")
+
+    def button_w(self, label, icon=None, font="button"):
+        return self.f[font].getlength(label) + 28 + (26 if icon else 0)
+
+    def button(self, box, label, action, style="normal", font="button", radius=10, icon=None):
         x0, y0, x1, y1 = box
         fill = {"primary": GREEN, "selected": BUTTON_HI, "ghost": CARD_BG}.get(style, BUTTON)
-        self.d.rounded_rectangle(box, radius=radius, fill=fill)
+        self.d.rounded_rectangle(box, radius=radius, fill=fill, outline=GREEN if style == "selected" else None, width=2)
         colour = (10, 30, 16) if style == "primary" else (RED if style == "danger" else
                                                           (MUTED if style == "disabled" else TEXT))
-        self.d.text(((x0 + x1) / 2, (y0 + y1) / 2), self.fit(label, self.f[font], x1 - x0 - 10), font=self.f[font],
-                    fill=colour, anchor="mm")
+        size = min(self.f[font].size + 2, 24)
+        extra = size + 8 if icon and label else 0
+        label = self.fit(label, self.f[font], x1 - x0 - 10 - extra)
+        w = self.f[font].getlength(label) + extra
+        cx, cy = (x0 + x1) / 2, (y0 + y1) / 2
+        if icon:
+            self.icon(cx - w / 2 + size / 2 if label else cx, cy + 1, icon, size, colour)
+        self.d.text((cx + extra / 2, cy), label, font=self.f[font], fill=colour, anchor="mm")
         if style != "disabled" and action is not None:
             self.hit(box, action)
 
@@ -84,18 +112,52 @@ class Painter:
     def dropdown(self, box, label, action, active=False):
         """A button that opens a list: label + small down-arrow."""
         x0, y0, x1, y1 = box
-        self.d.rounded_rectangle(box, radius=8, fill=BUTTON_HI if active else BUTTON)
-        self.d.text((x0 + 10, (y0 + y1) / 2), self.fit(label, self.f["button"], x1 - x0 - 30), font=self.f["button"],
+        self.d.rounded_rectangle(box, radius=10, fill=BUTTON_HI if active else BUTTON)
+        self.d.text((x0 + 12, (y0 + y1) / 2), self.fit(label, self.f["button"], x1 - x0 - 30), font=self.f["button"],
                     fill=YELLOW if active else TEXT, anchor="lm")
         cx, cy = x1 - 13, (y0 + y1) / 2
         self.d.polygon([(cx - 4, cy - 2), (cx + 4, cy - 2), (cx, cy + 3)], fill=MUTED)
         self.hit(box, action)
 
-    def chip(self, x, y, text, colour, fill=BUTTON):
-        w = self.f["label"].getlength(text) + 14
-        self.d.rounded_rectangle((x, y, x + w, y + 20), radius=10, fill=fill)
-        self.d.text((x + 7, y + 10), text, font=self.f["label"], fill=colour, anchor="lm")
+    def chip(self, x, y, text, colour, fill=BUTTON, icon=None):
+        dx = 22 if icon else 0
+        w = self.f["label"].getlength(text) + 18 + dx
+        self.d.rounded_rectangle((x, y, x + w, y + 24), radius=12, fill=fill)
+        if icon:
+            self.icon(x + 17, y + 13, icon, 14, colour)
+        self.d.text((x + 9 + dx, y + 12), text, font=self.f["label"], fill=colour, anchor="lm")
         return x + w + 6
+
+    def badge(self, right, y, number, h=34, left=False):
+        """A bracket's number in its own colour, its right edge at `right` (or left=True: its left edge)."""
+        from brackets import SHORT
+        label = SHORT[number]
+        w = max(h + 4, self.f["name"].getlength(label) + 20)
+        right += w if left else 0
+        self.d.rounded_rectangle((right - w, y, right, y + h), radius=10, fill=BRACKET[number])
+        self.d.text((right - w / 2, y + h / 2), label, font=self.f["name"], fill=DARK, anchor="mm")
+        return right if left else right - w
+
+    def lines(self, x, y, text, font="body", fill=TEXT, width=400, most=99, step=None):
+        """Words over several lines, cut off with ... after `most`. Returns where the next line goes."""
+        f = self.f[font]
+        step = step or round(f.size * 1.4)
+        got = _wrap(str(text), f, width)
+        for i, line in enumerate(got[:most]):
+            if i == most - 1 and len(got) > most:
+                line = self.fit(line + " " + got[most], f, width) if f.getlength(line + " …") > width else line + " …"
+            self.d.text((x, y), line, font=f, fill=fill, anchor="la")
+            y += step
+        return y
+
+    def toast(self, text, colour, x0, x1):
+        """A short message at the bottom, between x0 and x1; long ones take two lines."""
+        got = _wrap(text, self.f["body"], x1 - x0 - 60)[:3]
+        w, h = max(self.f["body"].getlength(t) for t in got) + 40, 24 * len(got) + 18
+        x, y = (x0 + x1 - w) / 2, self.h - h - 12
+        self.d.rounded_rectangle((x, y, x + w, y + h), radius=16, fill=(46, 52, 75), outline=colour)
+        for i, t in enumerate(got):
+            self.d.text((x + w / 2, y + 21 + i * 24), t, font=self.f["body"], fill=colour, anchor="mm")
 
     def input_box(self, box, text, placeholder, focused, action):
         x0, y0, x1, y1 = box
@@ -142,19 +204,32 @@ class Painter:
         self.d.ellipse((x, y, x + 9, y + 9), fill=RARITY.get(rarity or "", MUTED))
 
     def popup_list(self, x, y, width, items, action_prefix, selected=None, max_rows=12):
-        """A dropdown's open list: items = [(value, label)]. Draws over everything."""
+        """A dropdown's open list: items = [(value, label)] or [(value, label, icon)]. Draws over everything."""
         items = items[:max_rows]
-        h = 32 * len(items) + 8
+        step = min(40, (self.h - 60) // max(1, len(items)))
+        h = step * len(items) + 8
         y = min(y, self.h - h - 4)
         self.d.rounded_rectangle((x, y, x + width, y + h), radius=10, fill=(31, 35, 52), outline=BUTTON_HI)
-        for i, (value, label) in enumerate(items):
-            ry = y + 4 + i * 32
+        for i, (value, label, *icon) in enumerate(items):
+            ry, dx = y + 4 + i * step, 32 if icon else 0
             if value == selected:
-                self.d.rounded_rectangle((x + 4, ry, x + width - 4, ry + 30), radius=6, fill=BUTTON_HI)
-            self.d.text((x + 14, ry + 15), self.fit(label, self.f["row"], width - 28), font=self.f["row"],
+                self.d.rounded_rectangle((x + 4, ry, x + width - 4, ry + step - 2), radius=6, fill=BUTTON_HI)
+            if icon:
+                self.icon(x + 26, ry + step / 2, icon[0], 18, MUTED)
+            self.d.text((x + 14 + dx, ry + step / 2 - 1), self.fit(label, self.f["row"], width - 28 - dx), font=self.f["row"],
                         fill=YELLOW if value == selected else TEXT, anchor="lm")
-            self.hit((x + 4, ry, x + width - 4, ry + 30), (action_prefix, value))
+            self.hit((x + 4, ry, x + width - 4, ry + step - 2), (action_prefix, value))
         return (x, y, x + width, y + h)
+
+
+def card_grid(width, height, strip, head=0, gap=10):
+    """Card pictures in rows: (columns, row height, picture width, picture height), sized so two rows fit in `height`
+    under a heading, with `strip` pixels for words under each picture."""
+    ph = max(150, min(250, (height - head) // 2 - strip - gap))
+    pw = round(ph * 63 / 88)
+    cols = max(1, int((width + gap) // (pw + gap)))
+    pw = min(round(250 * 63 / 88), (width - (cols - 1) * gap) // cols - 6)
+    return cols, ph + strip + gap, min(pw, round(ph * 63 / 88)), ph
 
 
 def highlight(canvas_bgr, box):
@@ -184,6 +259,16 @@ def pop_card(canvas_bgr, img, box, top=0):
 
 # ---------------------------------------------------------------- dialogs
 
+def over(canvas_bgr):
+    """(a Painter over the whole window with everything behind it darkened, its width, its height)."""
+    H, W = design_size(canvas_bgr)
+    p = Painter(1, 1)
+    p.w, p.h = W, H
+    p.img = Image.fromarray(cv2.cvtColor((canvas_bgr.astype(np.float32) * 0.35).astype(np.uint8), cv2.COLOR_BGR2RGB))
+    p.d = SmoothDraw(p.img)
+    return p, W, H
+
+
 class Dialog:
     """A pop-up over the whole window. kind: 'confirm' (buttons), 'input' (a text field
     + buttons) or 'choice' (a list of options). on_done(value, text) is called with the
@@ -207,35 +292,32 @@ class Dialog:
 
     def draw(self, canvas_bgr):
         """Draw the dialog over a BGR canvas (dimming everything else)."""
-        H, W = design_size(canvas_bgr)
-        dim = (canvas_bgr.astype(np.float32) * 0.35).astype(np.uint8)
-        p = Painter(W, H)
-        p.img = Image.fromarray(cv2.cvtColor(dim, cv2.COLOR_BGR2RGB))
-        p.d = SmoothDraw(p.img)
-        bw = 520
+        p, W, H = over(canvas_bgr)
+        bw = 600
         lines = []
-        for m in self.message:
-            lines += _wrap(m, p.f["body"], bw - 48)
-        bh = 70 + 24 * len(lines) + (56 if self.kind == "input" else 0) + 40 * len(self.options) + 64
+        for m in self.message:  # "## " in front makes a heading
+            lines += ["## " + t for t in _wrap(m[3:], p.f["name"], bw - 48)] if m.startswith("## ") else _wrap(m, p.f["body"], bw - 48)
+        bh = 76 + 26 * len(lines) + (60 if self.kind == "input" else 0) + 50 * len(self.options) + 74
         x0, y0 = (W - bw) // 2, max(20, (H - bh) // 2)
         p.d.rounded_rectangle((x0, y0, x0 + bw, y0 + bh), radius=14, fill=CARD_BG, outline=BUTTON_HI)
-        p.text((x0 + 24, y0 + 22), self.title, font="name", fill=YELLOW, width=bw - 48)
-        y = y0 + 58
+        p.text((x0 + 24, y0 + 20), self.title, font="title", width=bw - 48)
+        y = y0 + 64
         for line in lines:
-            p.text((x0 + 24, y), line, font="body")
-            y += 24
+            head = line.startswith("## ")
+            p.text((x0 + 24, y + (2 if head else 0)), line[3:] if head else line, font="name" if head else "body", fill=YELLOW if head else TEXT)
+            y += 26
         if self.kind == "input":
             y += 6
-            p.input_box((x0 + 24, y, x0 + bw - 24, y + 40), self.text, self.placeholder, True, None)
-            y += 50
+            p.input_box((x0 + 24, y, x0 + bw - 24, y + 44), self.text, self.placeholder, True, None)
+            y += 54
         for value, label, style in self.options:
-            p.button((x0 + 24, y, x0 + bw - 24, y + 34), label, ("opt", value), style=style or "normal")
-            y += 40
-        y = y0 + bh - 52
+            p.button((x0 + 24, y, x0 + bw - 24, y + 42), label, ("opt", value), style=style or "normal")
+            y += 50
+        y = y0 + bh - 60
         bx = x0 + bw - 24
         for label, value, style in reversed(self.buttons):
             w = p.f["button"].getlength(label) + 36
-            p.button((bx - w, y, bx, y + 36), label, ("btn", value), style=style)
+            p.button((bx - w, y, bx, y + 42), label, ("btn", value), style=style)
             bx -= w + 10
         self.hits = p.hits
         return p.to_bgr()

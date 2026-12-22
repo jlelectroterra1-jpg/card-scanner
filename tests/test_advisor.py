@@ -377,6 +377,39 @@ class BriefTests(unittest.TestCase):
         sc.after_change()
         self.assertEqual(co.swaps(), [])  # rejected: not offered again even though it would fit
 
+    def test_saved_swaps_open_again_when_you_come_back_to_a_deck(self):
+        from analyse_view import AnalyseScreen
+        from test_analyser import FakeApp
+        db, st, deck = self.make()
+        other = st.create_deck("Other")
+        st.commit_import(other, st.parse_decklist("Commander\n1 Azusa, Lost but Seeking\nDeck\n5 Forest"))
+        sc = AnalyseScreen(FakeApp(db), 1400, 610, store=st)
+        sc.mode, co = "coach", sc.coach
+        rows = lambda: [r for r in st.deck_cards(deck) if r["role"] in ("commander", "partner", "main")]  # noqa: E731
+        stamp = advisor.list_stamp(rows())
+        found = dict(plan="Cast spells.", cards=[], buy=[], problems=[], swaps=[swap("Ponder", "Opt")], when="2026-12-22T20:00:00+00:00", stamps=[stamp])
+        advisor.save_state(db, deck, confirmed=stamp, results={"3": found})
+        db.save_analysis_profile(deck, goal="high")  # the bracket chosen last is another one than the swaps are for
+        for _ in range(2):  # look, go to another deck, come back
+            sc.select_deck(deck)
+            sc.render()
+            self.assertEqual(([s["add"] for s in co.swaps()], co.target(), co.entry()["fresh"]), (["Opt"], 3, True))
+            sc.select_deck(other)
+            self.assertEqual(co.swaps(), [])
+        # swaps made from the app's own list keep the answer fresh; a change of your own does not
+        before = stamp
+        st.commit_import(deck, st.parse_decklist("Deck\n1 Island"))
+        now = advisor.saved_swaps(db, deck, 2, rows())[0]
+        self.assertFalse(now["fresh"])
+        self.assertEqual([s["add"] for s in now["swaps"]], ["Opt"])  # still shown, marked as older
+        advisor.list_changed(db, deck, rows(), before)
+        self.assertTrue(advisor.saved_swaps(db, deck, 2, rows())[0]["fresh"])
+        # from before you could choose a bracket: one answer, without a date
+        advisor.save_state(db, deck, results=None, result=dict(found, when=None, stamps=None))
+        sc.select_deck(deck)
+        sc.render()
+        self.assertEqual([s["add"] for s in co.swaps()], ["Opt"])
+
 
 if __name__ == "__main__":
     unittest.main()

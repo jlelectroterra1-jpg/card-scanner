@@ -448,7 +448,7 @@ class ScreenTests(DBCase):
         orig = p2.button
         p2.button = lambda box, label, *a, **k: (labels.append(label), orig(box, label, *a, **k))
         sc._left(p2)
-        self.assertIn("Re-analyse Deck", labels)
+        self.assertIn("Check again", labels)
 
     def test_find_cut_dialog_with_no_options(self):
         from analyse_view import FindCutDialog

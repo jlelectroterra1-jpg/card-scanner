@@ -14,7 +14,7 @@ import deckrules
 import manabox_link
 from collection import CONDITION_LABELS, finish_label
 from decks import OWNERSHIP_LABELS, DeckStore
-from ui import (design_size, fit_picture, px, SmoothDraw, BG, BUTTON, BUTTON_HI, CARD_BG, EDGE, GOLD, GREEN, MUTED, RED, ROW_SEL, TEXT, YELLOW, Dialog,
+from ui import (BRACKET, card_grid, over, design_size, fit_picture, px, SmoothDraw, BG, BUTTON, BUTTON_HI, CARD_BG, EDGE, GOLD, GREEN, MUTED, RED, ROW_SEL, TEXT, YELLOW, Dialog,
                 Painter, open_folder)
 from userdb import FINISHES, UserDB, UserDBError
 
@@ -26,14 +26,15 @@ HIGH_VALUE = 5.0
 PIP = {"W": (240, 230, 200), "U": (110, 170, 240), "B": (150, 130, 150), "R": (235, 110, 90), "G": (110, 200, 120)}
 OWN_COLOUR = {"exact": GREEN, "different_finish": GREEN, "different_printing": GREEN, "deck_only": YELLOW,
               "available": YELLOW, "in_use": RED, "missing": RED}
-OWN_SHORT = {"exact": "Owned - exact", "different_finish": "Owned - other finish",
-             "different_printing": "Owned - other printing", "deck_only": "Deck only",
-             "available": "In Collection (link)", "in_use": "In another deck", "missing": "Not owned"}
+OWN_SHORT = {"exact": "You own it", "different_finish": "You own it", "different_printing": "You own it", "deck_only": "Not in Collection",
+             "available": "One is free", "in_use": "In another deck", "missing": "Not owned"}
 LIST_X0, LIST_X1, PANE_X0 = 16, 930, 946
-ROW_H, GROUP_H, COLS = 153, 26, 2  # the deck's cards, two side by side; three lines + two headings fit
-PIC_W, PIC_H = 97, 136     # their pictures (Magic card ratio 63:88)
+GROUP_H, STRIP = 32, 30   # a heading, and the line of words under each card picture
+COMBO_H, PIC_W, PIC_H = 172, 110, 154  # a combo and its card pictures (Magic card ratio 63:88)
+COLS = 2                   # cards side by side in Build Deck
+TILES = 3                  # decks side by side on the front page
 THUMB_W, THUMB_H = 80, 112  # pictures in Build Deck's list
-WHEEL_LINES = 2  # lines of cards per mouse-wheel step in the deck card list
+WHEEL_LINES = 1  # lines of cards per mouse-wheel step in the deck card list
 SB_W = 8         # deck list scrollbar width
 
 
@@ -51,6 +52,11 @@ def when(ts):
 
 def num(cn):
     return str(cn or "").replace("★", "*")
+
+
+def advisor_short(why):
+    """The first sentence of a longer reason, for answers from before Claude gave a short one."""
+    return why.split(". ")[0].rstrip(".")
 
 
 def confirm_undo(app, store, deck_id, after):
@@ -162,6 +168,7 @@ class DecksScreen:
     def refresh(self):
         self.decks = self.store.deck_list()
         self.brackets = brackets.of_decks(self.store.conn)
+        self.saved = self.saved_swaps()
         self.check_combos()
         if self.view == "deck" and self.deck_id is not None:
             if self.app.userdb.deck(self.deck_id) is None:
@@ -173,6 +180,18 @@ class DecksScreen:
                 if self.selected is not None and self.selected not in {r["id"] for r in self.rows}:
                     self.selected = None
         self.bump()
+
+    def saved_swaps(self):
+        """{deck id: the newest saved Get swaps answer that still has swaps in it}, for the badges."""
+        import advisor
+        out = {}
+        for d in self.decks:
+            rows = [r for r in self.store.deck_cards(d["deck_id"]) if r["role"] in ("commander", "partner", "main")] \
+                if advisor.load_state(self.app.userdb, d["deck_id"]) else []
+            found = rows and advisor.saved_swaps(self.app.userdb, d["deck_id"], self.brackets.get(d["deck_id"], {}).get("number") or 2, rows)
+            if found and found[0]["swaps"]:
+                out[d["deck_id"]] = found[0]
+        return out
 
     def check_combos(self):
         """Look up the two-card combos of new or changed decks in the background (only if you said yes to player stats)."""
@@ -219,23 +238,26 @@ class DecksScreen:
         s = found["picks"][found["at"]]
         free = [o for o in self.app.userdb.printings_owned(s["add"]) if o["available"] > 0]
         card = (self.store.card(free[0]["scryfall_id"]) if free else self.store.default_printing(s["add"])) or {}
-        p.text((x0, y), f"PUT IN INSTEAD ({found['at'] + 1} of {len(found['picks'])})", font="label", fill=MUTED)
-        p.paste(self.images.large(card.get("id"), card.get("image_normal"), card.get("image_small")), x0, y + 20, 112, 156, radius=6)
-        p.hit((x0, y + 20, x0 + 112, y + 176), ("view", card.get("id")))
-        tx, yy = x0 + 124, y + 18
-        p.text((tx, yy), s["add"], font="rowb", fill=GREEN, width=x1 - tx)
-        yy += 21
-        for text, colour, most in ((s["why"], TEXT, 5), ("You lose: " + s["loss"] if s["loss"] else "", MUTED, 2),
-                                   (f"Deck would be bracket {brackets.SHORT[found['left']]}", MUTED, 1)):
-            for line in (_wrap(p, text, "small", x1 - tx) if text else [])[:most]:
-                p.text((tx, yy), line, font="small", fill=colour, width=x1 - tx)
-                yy += 16
-            yy += 2
+        h = min(209, self.H - 10 - y - 74)
+        w = round(h * 63 / 88)
+        p.d.rounded_rectangle((x0 - 2, y - 2, x0 + w + 2, y + h + 2), radius=10, fill=GREEN)
+        p.paste(self.images.large(card.get("id"), card.get("image_normal"), card.get("image_small")), x0, y, w, h, radius=8)
+        p.hit((x0, y, x0 + w, y + h), ("view", card.get("id")))
+        tx, yy = x0 + w + 16, y
+        yy = p.lines(tx, yy, s["add"], "name", GREEN, x1 - tx, 2)
+        if len(found["picks"]) > 1:
+            p.text((tx, yy), f"{found['at'] + 1} of {len(found['picks'])}", font="small", fill=MUTED)
+            yy += 22
+        yy = p.lines(tx, yy + 2, s.get("short") or advisor_short(s["why"]), "small", TEXT, x1 - tx, 4)
+        p.button((tx, y + h - 38, tx + 100, y + h), "Why?", "rep_why", icon="why")
+        p.badge(x1, y + h - 36, found["left"])
+        y += h + 12
         third = (x1 - x0 - 12) / 3
-        for i, (label, action, style) in enumerate((("Swap them", "rep_yes", "primary"), ("Another one", "rep_next", "normal"), ("Never mind", "rep_no", "ghost"))):
+        for i, (label, action, style, icon) in enumerate((("Swap", "rep_yes", "primary", "swap"), ("Next", "rep_next", "normal", "right"),
+                                                          ("No", "rep_no", "normal", "no"))):
             last = action == "rep_next" and len(found["picks"]) == 1
-            p.button((x0 + i * (third + 6), y + 184, x0 + i * (third + 6) + third, y + 214), label, None if last else action,
-                     style="disabled" if last else style, font="label")
+            p.button((x0 + i * (third + 6), y, x0 + i * (third + 6) + third, y + 44), label, None if last else action,
+                     style="disabled" if last else style, icon=icon)
 
     def swap_in(self, r, add):
         import advisor
@@ -246,17 +268,17 @@ class DecksScreen:
         self.replacing.pop((self.deck_id, r["card_name"]), None)
         self.refresh()
         self.selected = next((x["id"] for x in self.rows if x["card_name"] == add), None)
-        self.app.toast(f"{r['card_name']} is out, {add} is in. To undo: More, Undo last change", GREEN)
+        self.app.toast(f"{r['card_name']} is out, {add} is in. You can undo it under More", GREEN)
 
     def bracket_lines(self):
-        """The front page: ('head', bracket, how many decks) and ('decks', [one or two decks])."""
+        """The front page: ('head', bracket, how many decks) and ('decks', [up to TILES decks])."""
         out, groups = [], {}
         for d in self.decks:
             groups.setdefault(self.brackets.get(d["deck_id"], {}).get("number", 0), []).append(d)
         for number in (2, 3, 4, 5, 0):
             decks = groups.get(number, [])
             out += [("head", number, len(decks))] if decks else []
-            out += [("decks", decks[i:i + 2]) for i in range(0, len(decks), 2)]
+            out += [("decks", decks[i:i + TILES]) for i in range(0, len(decks), TILES)]
         return out
 
     def open_deck(self, deck_id):
@@ -295,18 +317,22 @@ class DecksScreen:
         return (self.brackets.get(self.deck_id) or {}).get("combos", [])
 
     def grid_lines(self):
-        """display_rows as lines on screen: ('group', label, count) and ('cards', [one or two rows]); or ('combo', combo)."""
+        """display_rows as lines on screen: ('group', label, count) and ('cards', [a row of them]); or ('combo', combo)."""
         if self.grouping == "combos":
             return [("combo", c) for c in self.combos()]
-        out = []
+        out, cols = [], self.grid()[0]
         for line in self.display_rows():
             if line[0] == "group":
                 out.append(line)
-            elif out and out[-1][0] == "cards" and len(out[-1][1]) < COLS:
+            elif out and out[-1][0] == "cards" and len(out[-1][1]) < cols:
                 out[-1][1].append(line[1])
             else:
                 out.append(("cards", [line[1]]))
         return out
+
+    def grid(self):
+        """(cards side by side, height of a row, picture width, picture height) for this window."""
+        return card_grid(LIST_X1 - 18 - LIST_X0, self.H - 106 - 6, STRIP, GROUP_H)
 
     # ---- drawing -----------------------------------------------------------------------
 
@@ -332,11 +358,7 @@ class DecksScreen:
         if popup:
             popup(p)
         if toast:
-            text, colour = toast
-            w = p.f["body"].getlength(text) + 30
-            x0 = (LIST_X0 + LIST_X1 - w) / 2
-            p.d.rounded_rectangle((x0, self.H - 44, x0 + w, self.H - 12), radius=16, fill=(46, 52, 75))
-            p.text((x0 + 15, self.H - 28), text, fill=colour, anchor="lm")
+            p.toast(*toast, LIST_X0, LIST_X1)
         self.zooms = [] if popup else p.zooms
         self._key, self._cache = key, (p.to_bgr(), p.hits)
         return self._cache
@@ -353,35 +375,34 @@ class DecksScreen:
         return x
 
     def _deck_list(self, p, pending):
-        p.text((LIST_X0, 28), "Decks", font="title", anchor="lm")
-        p.text((LIST_X0 + 80, 30), f"{len(self.decks)} deck{'s' if len(self.decks) != 1 else ''}", font="body",
-               fill=MUTED, anchor="lm")
+        p.text((LIST_X0 + 4, 32), "My decks", font="title", anchor="lm")
         x = self.W - 16
-        for label, action, style in reversed([("Import Deck", "import_new", "normal"), ("New Deck", "new", "primary")]):
-            w = p.f["button"].getlength(label) + 30
-            p.button((x - w, 12, x, 46), label, action, style=style)
+        for label, action, style, icon in reversed([("Import", "import_new", "normal", "get"), ("New deck", "new", "primary", "add")]):
+            w = p.button_w(label, icon)
+            p.button((x - w, 10, x, 54), label, action, style=style, icon=icon)
             x -= w + 8
-        y = 60
+        y = 64
         if pending:
-            p.d.rounded_rectangle((LIST_X0, y, self.W - 16, y + 44), radius=10, fill=(52, 46, 30))
-            p.text((LIST_X0 + 14, y + 22), f"Unfinished scan: {pending['deck_name']} - {len(pending['entries'])} cards "
-                                           "scanned so far", font="body", fill=YELLOW, anchor="lm")
-            p.button((self.W - 16 - 230, y + 6, self.W - 16 - 126, y + 38), "Resume", "resume_pending", style="primary")
-            p.button((self.W - 16 - 118, y + 6, self.W - 24, y + 38), "Discard", "discard_pending", style="danger")
-            y += 54
+            p.d.rounded_rectangle((LIST_X0, y, self.W - 16, y + 52), radius=12, fill=(52, 46, 30))
+            p.icon(LIST_X0 + 26, y + 27, "camera", 22, YELLOW)
+            p.text((LIST_X0 + 48, y + 26), f"You were scanning {pending['deck_name']} ({len(pending['entries'])} cards)", font="name", fill=YELLOW,
+                   anchor="lm", width=self.W - 400)
+            p.button((self.W - 16 - 262, y + 6, self.W - 16 - 132, y + 46), "Carry on", "resume_pending", style="primary")
+            p.button((self.W - 16 - 124, y + 6, self.W - 22, y + 46), "Stop", "discard_pending", style="danger")
+            y += 62
         if not self.decks:
-            p.text((self.W / 2, y + 140), "No decks yet", font="name", anchor="mm")
-            p.text((self.W / 2, y + 170), "Click New Deck, choose the commander, then Scan Deck and feed the cards "
-                                          "through the scanner.", font="body", fill=MUTED, anchor="mm")
+            p.icon(self.W / 2, y + 120, "decks", 70, MUTED)
+            p.text((self.W / 2, y + 190), "No decks yet", font="title", anchor="mm")
+            p.text((self.W / 2, y + 226), "Press New deck, pick your commander, then scan the cards.", font="body", fill=MUTED, anchor="mm")
             return
         if any(b["leaders"] and not b["checked"] for b in self.brackets.values()):
-            p.text((LIST_X0 + 170, 30), "Checking for combos..." if self._checking else
-                   "Combos aren't checked yet. " + ("" if self.app.userdb.meta_get("player_stats") == "yes" else
-                                                             "Turn on Other players' stats in Analyse."),
+            p.text((LIST_X0 + 150, 33), "Looking for combos..." if self._checking else
+                   "Combos not checked yet" + ("" if self.app.userdb.meta_get("player_stats") == "yes" else
+                                               ": turn on Player stats in Analyse"),
                    font="small", fill=YELLOW, anchor="lm")
-        # two decks side by side under their bracket's heading; scrolled a line at a time
-        tile_h, head_h, cols, gap = 174, 40, 2, 10
-        tile_w = (self.W - 16 - LIST_X0 - gap) // cols
+        # decks side by side under their bracket's heading; scrolled a line at a time
+        tile_h, head_h, gap = 178, 46, 12
+        tile_w = (self.W - 16 - LIST_X0 - gap * (TILES - 1)) // TILES
         lines = self.bracket_lines()
         heights = [head_h if line[0] == "head" else tile_h for line in lines]
         last = len(lines) - 1  # the first line on screen when scrolled right down
@@ -393,137 +414,133 @@ class DecksScreen:
             if y > self.H - 40:  # the last row may be cut off, which shows there is more below
                 break
             if line[0] == "head":
-                p.text((LIST_X0 + 4, y + 21), brackets.GROUPS[line[1]], font="title", fill=GOLD, anchor="lm")
-                w = p.f["title"].getlength(brackets.GROUPS[line[1]])
-                p.text((LIST_X0 + w + 18, y + 23), f"{line[2]} deck{'s' if line[2] != 1 else ''}", font="body", fill=MUTED, anchor="lm")
+                number = line[1]
+                x = LIST_X0 + 4
+                if number:
+                    x = p.badge(x, y + 7, number, 32, left=True) + 12
+                p.text((x, y + 24), brackets.GROUPS[number].split(": ")[-1] if number != 2 else "Friendly", font="title", fill=BRACKET[number], anchor="lm")
             else:
                 shown += [(d, i, y) for i, d in enumerate(line[1])]
             y += h
         for d, i, ty in shown:
             b = self.brackets.get(d["deck_id"]) or dict(number=0, changers=[])
             tx = LIST_X0 + i * (tile_w + gap)
-            box = (tx, ty, tx + tile_w, ty + tile_h - 8)
-            p.d.rounded_rectangle(box, radius=12, fill=CARD_BG, outline=EDGE)
+            box = (tx, ty, tx + tile_w, ty + tile_h - 10)
+            p.d.rounded_rectangle(box, radius=14, fill=CARD_BG, outline=EDGE)
             card = self.images.small(d.get("commander_scryfall_id"), d.get("commander_image"))
             if card is not None:
-                p.art_banner(card, (tx + 1, ty + 1, tx + tile_w, ty + tile_h - 8), radius=11)
-            p.paste(card, tx + 10, ty + 5, 112, 156, radius=7, card=d.get("commander_scryfall_id"))
-            x, room = tx + 138, tile_w - 138 - 16
-            p.text((x, ty + 18), d["name"], font="name", width=room - 120)
-            p.text((tx + tile_w - 16, ty + 30), self.money(d["value"]), font="big", anchor="rm",
-                   fill=GOLD if d["value"] >= 100 else TEXT)
-            cmd = d["commander"] or "No commander yet"
-            if d.get("partner"):
-                cmd += " + " + d["partner"]
-            p.text((x, ty + 52), cmd, font="body", fill=MUTED if d["commander"] else YELLOW, width=room)
-            p.text((x, ty + 86), f"{d['card_count']} cards", font="row", fill=TEXT)
-            ox = x + p.f["row"].getlength(f"{d['card_count']} cards") + 16
-            p.text((ox, ty + 86), f"{d['owned']} owned", font="row", fill=GREEN)
-            ox += p.f["row"].getlength(f"{d['owned']} owned") + 10
-            p.text((ox, ty + 86), f"/ {d['missing']} missing", font="row", fill=RED if d["missing"] else MUTED)
-            if d["card_count"]:  # how much of the deck you own
-                share = min(1, d["owned"] / d["card_count"])
-                p.d.rounded_rectangle((x, ty + 112, x + 220, ty + 117), radius=3, fill=BUTTON)
-                if share:
-                    p.d.rounded_rectangle((x, ty + 112, x + max(6, 220 * share), ty + 117), radius=3, fill=GREEN)
-            n = len(b["changers"])
-            k = len(b.get("combos", ()))
-            combo = f", {k} combo{'s' if k != 1 else ''}" if k else ""
-            p.text((x, ty + 130), (f"{n} Game Changer{'s' if n != 1 else ''}{combo} - " if b["number"] else "")
-                   + f"updated {when(d['updated_at'])}", font="small", fill=MUTED)
-            if b["number"]:
-                self._bracket_badge(p, tx + tile_w - 16, ty + 118, b["number"])
+                p.art_banner(card, (tx + 1, ty + 1, tx + tile_w, ty + tile_h - 10), radius=13)
             p.hit(box, ("open", d["deck_id"]))
-
-    def _bracket_badge(self, p, right, y, number):
-        label = brackets.SHORT[number]
-        w = max(34, p.f["name"].getlength(label) + 18)
-        p.d.rounded_rectangle((right - w, y, right, y + 32), radius=9, fill=GOLD)
-        p.text((right - w / 2, y + 16), label, font="name", fill=(26, 20, 0), anchor="mm")
+            p.paste(card, tx + 8, ty + 7, 110, 154, radius=7, card=d.get("commander_scryfall_id"))
+            x, right = tx + 132, tx + tile_w - 12
+            yy = p.lines(x, ty + 12, d["name"], "name", width=right - x, most=2, step=24)
+            if not d["commander"]:
+                p.text((x, yy + 4), "No commander yet", font="small", fill=YELLOW)
+            facts = [(f"{d['missing']} missing", RED, "warn")] if d["missing"] else []
+            facts += [(f"{d['card_count']} cards", YELLOW, "warn")] if d["card_count"] != deckrules.DECK_SIZE else []
+            k = len(b.get("combos", ()))
+            facts += [(f"{k} combo{'s' if k != 1 else ''}", TEXT, "combo")] if k else []
+            saved = self.saved.get(d["deck_id"])
+            facts = facts[:1 if saved else 2]
+            cy = ty + tile_h - 10 - 12 - 24
+            if saved:
+                n = len(saved["swaps"])
+                end = p.chip(x, cy, f"{n} swap{'s' if n != 1 else ''} saved", GREEN, fill=(24, 58, 44), icon="saved")
+                p.hit((x, cy - 4, end, cy + 28), ("saved", d["deck_id"]))
+                cy -= 32
+            cx = x
+            for text, colour, icon in facts:
+                cx = p.chip(cx, cy, text, colour, icon=icon)
+            if yy + 24 < cy:
+                p.text((x, yy + 4), self.money(d["value"]), font="body", fill=GOLD if d["value"] >= 100 else TEXT)
+            if b["number"]:
+                p.badge(right, ty + tile_h - 10 - 46, b["number"])
 
     def _deck_view(self, p, pending):
         info = self.info
         if info is None:
             return None
         # top bar
-        p.button((LIST_X0, 10, LIST_X0 + 90, 44), "< Decks", "back")
-        p.text((LIST_X0 + 104, 27), info["name"], font="title", anchor="lm", width=300)
-        tx = LIST_X0 + 104 + min(300, p.f["title"].getlength(info["name"])) + 14
-        tx = p.chip(tx, 17, info["format"].title(), MUTED)
-        self._pips(p, tx + 4, 18, info["identity"])
+        p.button((LIST_X0, 10, LIST_X0 + 106, 54), "Decks", "back", icon="back")
+        tx = LIST_X0 + 122
         x = self.W - 16
         scanning_this = pending and pending["deck_id"] == self.deck_id
         full = info["count"] >= deckrules.DECK_SIZE  # nothing left to scan in, but it can be checked
-        scan_label = f"Resume scan ({len(pending['entries'])})" if scanning_this else "Check my deck" if full else "Scan Deck"
-        anchors = {}
-        for label, action, style in reversed([(scan_label, "check" if full and not scanning_this else "scan", "primary"), ("Get swaps", "improve", "primary"),
-                                              ("Add Card", "add", "normal"),
-                                              ("Print Deck", "print", "normal"),
-                                              ("Take apart", "apart", "normal"),
-                                              ("Commander", "dd:commander", "dd"), ("More", "dd:more", "dd")]):
-            w = p.f["button"].getlength(label) + (40 if style == "dd" else 28)
-            if style == "dd":
-                p.dropdown((x - w, 10, x, 44), label, action, active=self.open_dd == action[3:])
-                anchors[action[3:]] = x - w
-            else:
-                p.button((x - w, 10, x, 44), label, action, style=style)
+        scan_label = "Carry on scanning" if scanning_this else "Check" if full else "Scan"
+        for label, action, style, icon in reversed([
+                ("Get swaps", "improve", "primary", "swap"),
+                (scan_label, "check" if full and not scanning_this else "scan", "normal" if full or scanning_this else "primary", "camera"),
+                ("Add", "add", "normal", "add"), ("Print", "print", "normal", "print"),
+                ("More", "dd:more", "selected" if self.open_dd else "normal", "more")]):
+            w = p.button_w(label, icon)
+            p.button((x - w, 10, x, 54), label, action, style=style, icon=icon)
             x -= w + 8
+        b = self.brackets.get(self.deck_id) or dict(number=0)
+        name_w = min(p.f["title"].getlength(info["name"]), x - tx - 24 * len(info["identity"] or "C") - 20)
+        p.text((tx, 32), info["name"], font="title", anchor="lm", width=name_w + 1)
+        self._pips(p, tx + name_w + 14, 22, info["identity"], 20)
         # summary line
-        y = 56
+        y = 62
         n = info["count"]
-        if n == deckrules.DECK_SIZE:
-            count_text, count_colour = f"Deck complete - {n} cards", GREEN
-        elif n > deckrules.DECK_SIZE:
-            count_text, count_colour = f"{n} / {deckrules.DECK_SIZE} cards - too many", YELLOW
-        else:
-            count_text, count_colour = f"{n} / {deckrules.DECK_SIZE} cards", TEXT
-        p.text((LIST_X0, y + 14), count_text, font="name", fill=count_colour, anchor="lm")
-        x = LIST_X0 + p.f["name"].getlength(count_text) + 20
-        p.text((x, y + 14), self.money(info["value"]), font="name", fill=GOLD if info["value"] >= 100 else TEXT,
-               anchor="lm")
+        ok = n == deckrules.DECK_SIZE
+        p.icon(LIST_X0 + 14, y + 18, "yes" if ok else "warn", 18, GREEN if ok else YELLOW)
+        count_text = f"{n} cards" if ok else f"{n} of {deckrules.DECK_SIZE} cards"
+        p.text((LIST_X0 + 30, y + 17), count_text, font="name", fill=GREEN if ok else YELLOW, anchor="lm")
+        x = LIST_X0 + 30 + p.f["name"].getlength(count_text) + 20
+        p.text((x, y + 17), self.money(info["value"]), font="name", fill=GOLD if info["value"] >= 100 else TEXT, anchor="lm")
         x += p.f["name"].getlength(self.money(info["value"])) + 20
-        own = f"{info['owned']} owned"
-        p.text((x, y + 14), own, font="body", fill=GREEN, anchor="lm")
-        x += p.f["body"].getlength(own) + 10
-        p.text((x, y + 14), f"{info['missing']} missing", font="body", fill=RED if info["missing"] else MUTED,
-               anchor="lm")
+        if info["missing"]:
+            p.text((x, y + 17), f"{info['missing']} missing", font="name", fill=RED, anchor="lm")
         # grouping / sorting toggles
         gx = LIST_X1 - 12
-        for label, action, on in reversed([(f"Combos ({len(self.combos())})", ("group", "combos"), self.grouping == "combos"),
-                                           ("By type", ("group", "type"), self.grouping == "type"),
-                                           ("All A-Z", ("group", "all"), self.grouping == "all"),
+        for label, action, on in reversed([("By type", ("group", "type"), self.grouping == "type"),
+                                           ("A-Z", ("group", "all"), self.grouping == "all"),
+                                           (f"Combos ({len(self.combos())})", ("group", "combos"), self.grouping == "combos"),
                                            ("Name", ("sort", "name"), self.sort == "name"),
                                            ("Price", ("sort", "price"), self.sort == "price")]):
-            w = p.f["label"].getlength(label) + 20
-            p.button((gx - w, y + 2, gx, y + 26), label, action, style="selected" if on else "ghost", font="label")
-            gx -= w + (14 if label == "Name" else 4)
-        self._card_list(p, y + 36)
+            w = p.f["label"].getlength(label) + 22
+            p.button((gx - w, y + 1, gx, y + 33), label, action, style="selected" if on else "ghost", font="label")
+            gx -= w + (24 if label == "Name" else 4)
+        self._card_list(p, y + 42)
         if self.selected is not None:
             self._card_detail(p)
         else:
             self._overview(p)
         if not self.open_dd:
             return None
+        x0, y0, width = self.W - 16 - 300, 58, 300
         if self.open_dd == "commander":
-            items = [("search_cmd", "Search for the commander"), ("scan_cmd", "Scan the commander"),
-                     ("search_partner", "Search for a partner"), ("scan_partner", "Scan a partner")]
+            items = [("search_cmd", "Search for the commander", "search"), ("scan_cmd", "Scan the commander", "camera"),
+                     ("search_partner", "Search for a partner", "search"), ("scan_partner", "Scan a partner", "camera")]
             if any(r["role"] == "partner" for r in self.rows):
-                items.append(("remove_partner", "Remove the partner"))
-            width = 250
+                items.append(("remove_partner", "Remove the partner", "no"))
+        elif self.open_dd == "card":
+            r = next((x for x in self.rows if x["id"] == self.selected), None)
+            if r is None:
+                return None
+            items = [("card:printing", "Change the version", "copy")]
+            if r["collection_item_id"]:
+                items.append(("card:unlink", "Unlink my copy", "link"))
+            elif r["ownership"] == "available":
+                items.append(("card:link", "Link my copy", "link"))
+            items.append(("card:main", "Not the commander", "no") if r["role"] in ("commander", "partner") else ("card:commander", "Make it the commander", "star"))
+            if r["role"] != "partner":
+                items.append(("card:partner", "Make it the partner", "person"))
+            y0 = self._more_y - 40 * len(items) - 12
         else:
-            items = [("check", "Check my deck (rescan)"), ("scan_more", "Scan cards into deck")]
+            items = []
             if self.app.userdb.last_applied(self.deck_id):
-                items.append(("undo", "Undo last change"))
-            items += [("rename", "Rename deck"), ("duplicate", "Duplicate deck"), ("import_into", "Import cards into deck"),
-                     ("export", "Export deck"), ("link_all", "Link owned copies now"),
-                      ("own_all", "I own all these cards"), ("delete", "Delete deck")]
-            width = 230
-        x0 = min(anchors.get(self.open_dd, self.W - width - 16), self.W - width - 8)
-        return lambda pp: pp.popup_list(x0, 48, width, items, "menu", None, max_rows=10)
+                items.append(("undo", "Undo last change", "undo"))
+            items += [("check", "Check my deck (rescan)", "camera"), ("scan_more", "Scan more cards", "camera"), ("commander", "Commander...", "star"),
+                      ("rename", "Rename", "edit"), ("duplicate", "Copy this deck", "copy"), ("import_into", "Import cards", "get"),
+                      ("export", "Export", "send"), ("owned", "What do I own?", "collection"), ("link_all", "Link my copies", "link"),
+                      ("own_all", "I own all these cards", "yes"), ("apart", "Take apart", "build"), ("delete", "Delete deck", "delete")]
+        return lambda pp: pp.popup_list(x0, y0, width, items, "menu", None, max_rows=14)
 
     def _card_list(self, p, top):
         lines = self.grid_lines()
-        heights = [GROUP_H if l[0] == "group" else ROW_H for l in lines]
+        cols, row_h, pw, ph = self.grid()
+        heights = [GROUP_H if l[0] == "group" else COMBO_H if l[0] == "combo" else row_h for l in lines]
         avail = self.H - top - 8
         # scroll is in lines; clamp so the last lines are reachable
         total, maxs = 0, len(lines)
@@ -545,19 +562,20 @@ class DecksScreen:
         for i in range(self.scroll, len(lines)):
             line = lines[i]
             h = heights[i]
-            if y + h > self.H - 6:
+            if y > self.H - 60:  # the last row may be cut off, which shows there is more below
                 break
             if line[0] == "group":
-                p.text((LIST_X0 + 4, y + 15), f"{line[1].upper()}  ({line[2]})", font="label", fill=YELLOW, anchor="lm")
+                p.text((LIST_X0 + 4, y + 16), line[1], font="name", fill=YELLOW, anchor="lm")
+                p.text((LIST_X0 + 14 + p.f["name"].getlength(line[1]), y + 17), str(line[2]), font="body", fill=MUTED, anchor="lm")
                 y += h
                 continue
             if line[0] == "combo":
                 self._combo_row(p, line[1], y)
                 y += h
                 continue
-            w = (LIST_X1 - 14 - LIST_X0 - 8 * (COLS - 1)) // COLS
+            step = (LIST_X1 - 18 - LIST_X0 - pw - 6) / max(1, cols - 1)
             for k, r in enumerate(line[1]):
-                self._card_tile(p, r, LIST_X0 + k * (w + 8), y, w, problem)
+                self._card_tile(p, r, LIST_X0 + 3 + k * step, y + 3, pw, ph, problem)
             y += h
         self._sb["visible"] = sum(1 for i in range(self.scroll, len(lines))
                                   if top + sum(heights[self.scroll:i + 1]) <= self.H - 6)
@@ -566,7 +584,7 @@ class DecksScreen:
     def _combo_row(self, p, c, y):
         """One combo: its cards, what it does, and what else you need."""
         x, right = LIST_X0, LIST_X1 - 14
-        box = (x, y, right, y + ROW_H - 8)
+        box = (x, y, right, y + COMBO_H - 8)
         p.d.rounded_rectangle(box, radius=10, fill=CARD_BG, outline=EDGE)
         have = {r["card_name"]: r for r in self.rows}
         for n in c["cards"][:4]:
@@ -581,35 +599,37 @@ class DecksScreen:
             lines = _wrap(p, text, font, w) if text else []
             for i, line in enumerate(lines[:most]):
                 p.text((x, y), line + (" ..." if i == most - 1 and len(lines) > most else ""), font=font, fill=colour, width=w)
-                y += 22 if font == "name" else 20
-        p.text((x, box[3] - 12), "Click to see how it works", font="small", fill=MUTED, anchor="ls")
+                y += 26 if font == "name" else 22
+        p.button((right - 96, box[3] - 44, right - 10, box[3] - 10), "How?", ("combo", c["url"]), icon="why")
         p.hit(box, ("combo", c["url"]))
 
-    def _card_tile(self, p, r, x, y, w, problem):
-        box = (x, y, x + w, y + ROW_H - 8)
+    def _card_tile(self, p, r, x, y, w, h, problem):
+        """The card's picture, with only what the picture can't tell you."""
         chosen, leader = r["id"] == self.selected, r["role"] in ("commander", "partner")
-        p.d.rounded_rectangle(box, radius=10, fill=ROW_SEL if chosen else CARD_BG, outline=GREEN if chosen else EDGE)
-        p.paste(self.images.small(r["scryfall_id"], r.get("image_small"), PIC_W, PIC_H), x + 5, y + 5, PIC_W, PIC_H,
-                radius=6, card=r["scryfall_id"])
-        tx, right = x + PIC_W + 18, x + w - 12
-        name = r["card_name"] if r["quantity"] == 1 else f"{r['quantity']} x {r['card_name']}"
-        lines = _wrap(p, name, "name", right - tx - 14)
-        for j, line in enumerate(lines[:1] + ([" ".join(lines[1:])] if len(lines) > 1 else [])):
-            p.text((tx, y + 9 + j * 22), line, font="name", fill=YELLOW if leader else TEXT, width=right - tx - 14)
-        if r["card_name"] in problem:
-            p.text((right, y + 11), "!", font="name", fill=RED, anchor="ra")
-        p.text((tx, y + 58), f"{(r.get('set_code') or '').upper()} #{num(r.get('collector_number'))}", font="row",
-               fill=MUTED, width=110)
-        foil = (r["finish"] or "nonfoil") != "nonfoil"
-        p.text((tx + 118, y + 58), finish_label(r["finish"] or "nonfoil"), font="row", fill=YELLOW if foil else MUTED)
-        p.text((tx, y + 82), OWN_SHORT[r["ownership"]], font="row", fill=OWN_COLOUR[r["ownership"]], width=right - tx)
-        if r["card_name"] in (self.brackets.get(self.deck_id) or {}).get("changers", ()):
-            p.text((tx, y + 106), "Game Changer", font="label", fill=GOLD, anchor="lm")
-        if r["card_name"] in self.protected:
-            p.text((tx, y + 124), "protected", font="label", fill=GREEN, anchor="lm")
-        p.text((right, y + 122), self.money(r["price"]), font="price", anchor="rm",
-               fill=GOLD if r["price"] >= HIGH_VALUE else TEXT)
-        p.hit(box, ("card", r["id"]))
+        if chosen or leader:
+            p.d.rounded_rectangle((x - 3, y - 3, x + w + 3, y + h + 3), radius=11, fill=GREEN if chosen else GOLD)
+        card = self.images.small(r["scryfall_id"], r.get("image_small"), w, h)
+        p.paste(card, x, y, w, h, radius=8, card=r["scryfall_id"])
+        if card is None:
+            p.lines(x + 8, y + 10, r["card_name"], "small", width=w - 16, most=4)
+        if r["quantity"] > 1:
+            p.d.rounded_rectangle((x + w - 50, y + h - 38, x + w - 6, y + h - 6), radius=10, fill=(14, 16, 25))
+            p.text((x + w - 28, y + h - 22), f"x{r['quantity']}", font="name", anchor="mm")
+        marks = [("warn", RED)] if r["card_name"] in problem else []
+        marks += [("star", GOLD)] if r["card_name"] in (self.brackets.get(self.deck_id) or {}).get("changers", ()) else []
+        marks += [("shield", GREEN)] if r["card_name"] in self.protected else []
+        for i, (icon, colour) in enumerate(marks):
+            p.d.ellipse((x + 6 + i * 34, y + h - 38, x + 38 + i * 34, y + h - 6), fill=(14, 16, 25))
+            p.icon(x + 22 + i * 34, y + h - 21, icon, 18, colour)
+        ty, own = y + h + 15, r["ownership"]
+        price = self.money(r["price"])
+        p.text((x + w - 2, ty), price, font="rowb", anchor="rm", fill=GOLD if r["price"] >= HIGH_VALUE else TEXT)
+        room = w - p.f["rowb"].getlength(price) - 8
+        if own in ("deck_only", "available", "in_use", "missing"):
+            p.text((x + 2, ty), OWN_SHORT[own], font="label", fill=OWN_COLOUR[own], anchor="lm", width=room)
+        elif (r["finish"] or "nonfoil") != "nonfoil":
+            p.text((x + 2, ty), finish_label(r["finish"]), font="label", fill=YELLOW, anchor="lm", width=room)
+        p.hit((x, y, x + w, y + h + 28), ("card", r["id"]))
 
     def _scrollbar(self, p):
         """Vertical scrollbar for the deck card list: shows where you are; click above /
@@ -634,6 +654,7 @@ class DecksScreen:
     _sb = None
     zooms = ()  # see ui.Painter.zooms
     _found = False  # the background look-up has news
+    _more_y = 300  # where the card panel's More button is
     _drag = None  # offset of the pointer inside the thumb while dragging it
 
     def max_scroll(self):
@@ -645,8 +666,8 @@ class DecksScreen:
         """Lines per Page Up / Down: the card rows that fit, minus one for overlap. Fixed
         (not "what's on screen now", which changes with group headings), so Page Down then
         Page Up comes back to the same place."""
-        sb = self._sb or dict(top=0, bottom=10 * ROW_H)
-        return max(1, (sb["bottom"] - sb["top"]) // ROW_H - 1)
+        sb, row = self._sb or dict(top=0, bottom=self.H), COMBO_H if self.grouping == "combos" else self.grid()[1]
+        return max(1, (sb["bottom"] - sb["top"]) // row - 1)
 
     def scroll_to(self, line):
         self.scroll = max(0, min(int(line), self.max_scroll()))
@@ -670,188 +691,130 @@ class DecksScreen:
             self.bump()
 
     def _pane(self, p, title=""):
-        x0, y0, x1, y1 = PANE_X0, 56, self.W - 16, self.H - 10
-        p.d.rounded_rectangle((x0, y0, x1, y1), radius=12, fill=CARD_BG)
-        if title:
-            p.text((x0 + 16, y0 + 14), title, font="name", fill=YELLOW)
+        x0, y0, x1, y1 = PANE_X0, 64, self.W - 16, self.H - 10
+        p.d.rounded_rectangle((x0, y0, x1, y1), radius=14, fill=CARD_BG)
         return x0, y0, x1, y1
 
     def _overview(self, p):
         info = self.info
         x0, y0, x1, y1 = self._pane(p)
-        cmds = info["commanders"]
+        cmds, left, right = info["commanders"], x0 + 16, x1 - 16
+        h = min(224, max(160, (y1 - y0) // 3))
+        w = round(h * 63 / 88)
+        box = (left, y0 + 16, left + w, y0 + 16 + h)
         if cmds:
             c = cmds[0]
-            p.paste(self.images.large(c["scryfall_id"], c.get("image_normal"), c.get("image_small")), x0 + 14, y0 + 14,
-                    130, 181, radius=7)
-            p.hit((x0 + 14, y0 + 14, x0 + 144, y0 + 195), ("view", c["scryfall_id"]))
+            p.paste(self.images.large(c["scryfall_id"], c.get("image_normal"), c.get("image_small")), left, y0 + 16, w, h, radius=8)
+            p.hit(box, ("view", c["scryfall_id"]))
             if len(cmds) > 1:
                 c2 = cmds[1]
-                p.paste(self.images.small(c2["scryfall_id"], c2.get("image_small")), x0 + 100, y0 + 120, 60, 84,
-                        radius=5)
+                p.paste(self.images.small(c2["scryfall_id"], c2.get("image_small")), left + w - 74, y0 + h - 92, 80, 112, radius=6)
         else:
-            p.d.rounded_rectangle((x0 + 14, y0 + 14, x0 + 144, y0 + 195), radius=7, fill=BUTTON)
-            p.text((x0 + 79, y0 + 104), "No commander", font="small", fill=MUTED, anchor="mm")
-            p.hit((x0 + 14, y0 + 14, x0 + 144, y0 + 195), "search_cmd")
-        tx = x0 + 160
-        y = y0 + 16
-        names = " + ".join(c["card_name"] for c in cmds) or "Choose a commander (Commander menu)"
-        for line in _wrap(p, names, "rowb", x1 - tx - 12)[:3]:
-            p.text((tx, y), line, font="rowb", fill=YELLOW if cmds else MUTED)
-            y += 20
-        y += 4
-        self._pips(p, tx, y, info["identity"])
-        y += 26
-        p.text((tx, y), deckrules.colour_words(info["identity"]), font="small", fill=MUTED, width=x1 - tx - 12)
-        y += 26
-        o = info["ownership"]
-        for label, value, colour in (("Exact printing", o["exact"], GREEN),
-                                     ("Other printing / finish", o["different_finish"] + o["different_printing"], GREEN),
-                                     ("In deck, not in Collection", o["deck_only"], YELLOW),
-                                     ("Not owned / used elsewhere", info["missing"], RED)):
-            p.text((tx, y), label, font="small", fill=MUTED)
-            p.text((x1 - 16, y), str(value), font="rowb", fill=colour if value else MUTED, anchor="ra")
-            y += 19
-        y = max(y, y0 + 205) + 4
+            p.d.rounded_rectangle(box, radius=8, fill=BUTTON)
+            p.icon(left + w / 2, y0 + h / 2, "add", 34, MUTED)
+            p.text((left + w / 2, y0 + h / 2 + 40), "Pick a commander", font="label", fill=YELLOW, anchor="mm")
+            p.hit(box, "search_cmd")
+        tx, y = left + w + 18, y0 + 18
+        y = p.lines(tx, y, " + ".join(c["card_name"].split(" // ")[0] for c in cmds) or "No commander yet", "name", YELLOW, right - tx, 3)
         b = self.brackets.get(self.deck_id)
         if b and b["number"]:
-            top = y
-            self._bracket_badge(p, x1 - 16, y + 4, b["number"])
-            p.text((x0 + 16, y + 2), brackets.GROUPS[b["number"]], font="name", fill=GOLD)
-            y += 26
-            lines = [part for w in b["why"] for part in _wrap(p, w, "small", x1 - x0 - 90)]
-            for line in lines[:3]:
-                p.text((x0 + 16, y), line, font="small")
-                y += 17
-            p.button((x0 + 16, y + 4, x1 - 16, y + 34), f"Why is it a {brackets.SHORT[b['number']]}, and how do I change it?", "bracket", font="label")
-            y += 44
-            p.hit((x0 + 8, top, x1 - 8, y - 4), "bracket")
-        warns = info["warnings"]
-        p.text((x0 + 16, y), f"WARNINGS ({len(warns)})" if warns else "NO WARNINGS", font="label",
-               fill=RED if warns else GREEN)
-        y += 20
-        shown = 0
-        for w in warns:
-            if y > y1 - 150:
+            bx = p.badge(tx, y + 8, b["number"], 38, left=True)
+            p.text((bx + 10, y + 27), "Bracket", font="name", fill=BRACKET[b["number"]], anchor="lm")
+            p.hit((tx, y + 6, right, y + 48), "bracket")
+            p.button((tx, y + 56, tx + 104, y + 94), "Why?", "bracket", icon="why")
+        y = y0 + h + 32
+        saved = self.saved.get(self.deck_id)
+        if saved:
+            n = len(saved["swaps"])
+            p.button((left, y, right, y + 46), f"See {n} saved swap{'s' if n != 1 else ''}", ("saved", self.deck_id), style="selected", icon="saved")
+            y += 56
+        share = min(1, info["owned"] / info["count"]) if info["count"] else 0
+        p.text((left, y + 2), "You own", font="body", fill=MUTED)
+        p.text((right, y + 2), f"{info['owned']} of {info['count']}", font="rowb", fill=GREEN if share == 1 else YELLOW, anchor="ra")
+        p.d.rounded_rectangle((left, y + 28, right, y + 36), radius=4, fill=BUTTON)
+        if share:
+            p.d.rounded_rectangle((left, y + 28, left + max(8, (right - left) * share), y + 36), radius=4, fill=GREEN)
+        y += 50
+        for i, warning in enumerate(info["warnings"]):
+            if y > y1 - 60 or i == 3:
+                p.button((left, y, right, y + 34), f"{len(info['warnings']) - i} more warnings", "warnings", font="label")
+                y += 42
                 break
-            lines = _wrap(p, w["text"], "small", x1 - x0 - 44)[:2]
-            p.text((x0 + 16, y), "!", font="rowb", fill=RED if w["kind"] in ("legality", "colour", "duplicate") else YELLOW)
-            for line in lines:
-                p.text((x0 + 30, y), line, font="small")
-                y += 17
-            y += 3
-            shown += 1
-        if shown < len(warns):
-            p.text((x0 + 30, y), f"... and {len(warns) - shown} more", font="small", fill=MUTED)
-            y += 20
-        y = max(y + 6, y1 - 130)
-        p.text((x0 + 16, y), "MOST VALUABLE", font="label", fill=MUTED)
-        y += 20
-        for r in info["top"]:
-            if y > y1 - 20:
-                break
-            p.text((x0 + 16, y), r["card_name"], font="small", width=x1 - x0 - 120)
-            p.text((x1 - 16, y), self.money(r["price"]), font="rowb", fill=GOLD if r["price"] >= HIGH_VALUE else TEXT,
-                   anchor="ra")
-            p.hit((x0 + 10, y - 2, x1 - 10, y + 18), ("card", r["id"]))
-            y += 20
+            p.icon(left + 10, y + 11, "warn", 18, RED if warning["kind"] in ("legality", "colour", "duplicate") else YELLOW)
+            y = p.lines(left + 28, y, warning["text"], "small", width=right - left - 28, most=2) + 6
+        if y < y1 - 110:
+            p.text((left, y + 4), "Worth the most", font="body", fill=MUTED)
+            y += 34
+            top = info["top"][:4]
+            ph = min(140, y1 - y - 34)
+            pw = min(round(ph * 63 / 88), (right - left - 30) // 4)
+            for i, r in enumerate(top if ph >= 60 else []):
+                x = left + i * (pw + 10)
+                p.paste(self.images.small(r["scryfall_id"], r.get("image_small")), x, y, pw, pw * 88 / 63, radius=6, card=r["scryfall_id"])
+                p.text((x + pw / 2, y + pw * 88 / 63 + 14), self.money(r["price"]), font="label", fill=GOLD, anchor="mm")
+                p.hit((x, y, x + pw, y + pw * 88 / 63 + 22), ("card", r["id"]))
 
     def _card_detail(self, p):
         r = next((x for x in self.rows if x["id"] == self.selected), None)
         if r is None:
             return self._overview(p)
         x0, y0, x1, y1 = self._pane(p)
-        p.button((x1 - 34, y0 + 8, x1 - 8, y0 + 34), "x", "close")
-        iw, ih = 150, 209
-        p.paste(self.images.large(r["scryfall_id"], r.get("image_normal"), r.get("image_small")), x0 + 14, y0 + 14,
-                iw, ih, radius=7)
-        p.hit((x0 + 14, y0 + 14, x0 + 14 + iw, y0 + 14 + ih), ("view", r["scryfall_id"]))  # click = large viewer
-        tx, tw = x0 + 14 + iw + 14, x1 - (x0 + 14 + iw + 14) - 40
-        y = y0 + 16
-        for line in _wrap(p, r["card_name"], "name", tw + 30)[:2]:
-            p.text((tx, y), line, font="name")
-            y += 22
-        p.text((tx, y + 2), r.get("set_name") or "", font="small", fill=MUTED, width=tw + 30)
-        y += 20
-        p.text((tx, y + 2), f"{(r.get('set_code') or '').upper()} #{num(r.get('collector_number'))} - "
-                            f"{(r.get('rarity') or '').title()}", font="small", fill=MUTED, width=tw + 30)
-        y += 20
-        p.text((tx, y + 2), r.get("type_line") or "", font="small", fill=MUTED, width=tw + 30)
-        y += 22
-        self._pips(p, tx, y + 2, r.get("color_identity") or "", size=16)
-        y += 26
-        p.text((tx, y), self.money(r["price"]), font="big", fill=GOLD if r["price"] >= HIGH_VALUE else TEXT)
-        y += 34
-        p.text((tx, y), f"each - total {self.money(r['value'])}", font="small", fill=MUTED)
-        y += 22
-        p.text((tx, y), OWNERSHIP_LABELS[r["ownership"]], font="rowb", fill=OWN_COLOUR[r["ownership"]],
-               width=tw + 30)
-        # ownership details
-        y = y0 + 14 + ih + 10
-        copies = self.store.copies(r["card_name"])
-        owned = sum(c["quantity"] for c in copies)
-        free = sum(c["available"] for c in copies)
-        p.text((x0 + 16, y), f"Owned: {owned}   Available: {free}", font="body", fill=TEXT if owned else MUTED)
-        y += 22
+        left, right = x0 + 16, x1 - 16
+        found = self.replacing.get((self.deck_id, r["card_name"])) if r["role"] == "main" else None
+        picked = found and found.get("picks")
+        ih = min(280, y1 - y0 - (320 if not picked else 330))
+        ih = max(ih, 150)
+        iw = round(ih * 63 / 88)
+        p.paste(self.images.large(r["scryfall_id"], r.get("image_normal"), r.get("image_small")), left, y0 + 16, iw, ih, radius=9)
+        p.hit((left, y0 + 16, left + iw, y0 + 16 + ih), ("view", r["scryfall_id"]))  # click = large viewer
+        p.button((x1 - 46, y0 + 8, x1 - 8, y0 + 46), "", "close", style="ghost", icon="no")
+        tx = left + iw + 16
+        y = p.lines(tx, y0 + 16, r["card_name"], "name", width=x1 - 50 - tx, most=3)
+        p.text((tx, y + 4), self.money(r["price"]), font="big", fill=GOLD if r["price"] >= HIGH_VALUE else TEXT)
+        y += 44
+        p.text((tx, y), OWN_SHORT[r["ownership"]], font="rowb", fill=OWN_COLOUR[r["ownership"]], width=right - tx)
+        y += 24
         used = {}
-        for c in copies:
+        for c in self.store.copies(r["card_name"]):
             for u in c["used_in"]:
                 used[u["name"]] = used.get(u["name"], 0) + u["copies"]
-        if used:
-            text = "Used in: " + ", ".join(f"{n} ({q})" for n, q in used.items())
-            for line in _wrap(p, text, "small", x1 - x0 - 32)[:2]:
-                p.text((x0 + 16, y), line, font="small", fill=MUTED)
-                y += 18
-        y += 4
-        # editing
-        lx, vx = x0 + 16, x0 + 110
-        p.text((lx, y + 14), "Quantity", font="small", fill=MUTED, anchor="lm")
-        p.button((vx, y, vx + 32, y + 28), "-", "qty-")
-        p.text((vx + 52, y + 14), str(r["quantity"]), font="name", anchor="mm")
-        p.button((vx + 72, y, vx + 104, y + 28), "+", "qty+")
-        y += 34
-        p.text((lx, y + 14), "Finish", font="small", fill=MUTED, anchor="lm")
+        used.pop(self.info["name"], None)
+        lines = [f"{(r.get('set_code') or '').upper()} #{num(r.get('collector_number'))}"] + (["Also in " + ", ".join(used)] if used else [])
+        for line in lines:
+            if y < y0 + ih - 10:
+                y = p.lines(tx, y, line, "small", MUTED, right - tx, 2) + 2
+        y = y0 + 16 + ih + 14
+        if picked:
+            return self._replacement(p, left, right, y + 2, r["card_name"], found)
+        p.button((left, y, left + 44, y + 40), "-", "qty-", font="name")
+        p.text((left + 70, y + 20), str(r["quantity"]), font="name", anchor="mm")
+        p.button((left + 96, y, left + 140, y + 40), "+", "qty+", font="name")
         avail = [f for f in (r.get("available_finishes") or "nonfoil").split(",") if f in FINISHES]
-        bx = vx
-        for f in avail:
-            w = p.f["label"].getlength(finish_label(f)) + 20
-            p.button((bx, y, bx + w, y + 28), finish_label(f), ("finish", f),
+        bx = left + 156
+        for f in avail if len(avail) > 1 else []:
+            w = p.f["label"].getlength(finish_label(f)) + 22
+            p.button((bx, y, bx + w, y + 40), finish_label(f), ("finish", f),
                      style="selected" if f == (r["finish"] or "nonfoil") else "ghost", font="label")
             bx += w + 4
-        y += 34
-        found = self.replacing.get((self.deck_id, r["card_name"])) if r["role"] == "main" else None
-        if found and found.get("picks"):
-            return self._replacement(p, x0 + 16, x1 - 16, y + 4, r["card_name"], found)
-        half = (x1 - x0 - 32 - 6) / 2
-        p.button((x0 + 16, y, x0 + 16 + half, y + 28), "Change printing", "printing", font="label")
-        if r["collection_item_id"]:
-            p.button((x0 + 22 + half, y, x1 - 16, y + 28), "Unlink copy", "unlink", font="label")
-        elif r["ownership"] == "available":
-            p.button((x0 + 22 + half, y, x1 - 16, y + 28), "Link owned copy", "link", style="primary", font="label")
-        else:
-            p.button((x0 + 22 + half, y, x1 - 16, y + 28), "Link owned copy", None, style="disabled", font="label")
-        y += 34
-        if r["role"] in ("commander", "partner"):
-            p.button((x0 + 16, y, x0 + 16 + half, y + 28), "Make main-deck card", ("role", "main"), font="label")
-        else:
-            p.button((x0 + 16, y, x0 + 16 + half, y + 28), "Make commander", ("role", "commander"), font="label")
-        if r["role"] != "partner":
-            p.button((x0 + 22 + half, y, x1 - 16, y + 28), "Make partner", ("role", "partner"), font="label")
+        y += 52
+        half = (right - left - 8) / 2
         if r["role"] == "main":
-            y += 34
-            if r["card_name"] in self.protected:
-                p.button((x0 + 16, y, x1 - 16, y + 28), "Protected from cut suggestions - Unprotect",
-                         ("protect", False), font="label")
-            else:
-                p.button((x0 + 16, y, x1 - 16, y + 28), "Protect from cuts (the analyser will never suggest cutting it)",
-                         ("protect", True), font="label")
-            y += 34
-            p.button((x0 + 16, y, x1 - 16, y + 32), "Finding a card you own... this takes about a minute" if found == {} else "Find a replacement",
-                     None if found == {} else "replace", style="disabled" if found == {} else "primary")
+            p.button((left, y, right, y + 48), "Looking... about a minute" if found == {} else "Find a replacement",
+                     None if found == {} else "replace", style="disabled" if found == {} else "primary", icon="clock" if found == {} else "swap", font="name")
+            y += 56
             if found and found.get("error"):
-                p.text((x0 + 16, y + 38), found["error"], font="small", fill=YELLOW, width=x1 - x0 - 32)
-        y = y1 - 40
-        p.button((x0 + 16, y, x1 - 16, y + 30), "Remove from deck", "remove", style="danger")
+                y = p.lines(left, y, found["error"], "small", YELLOW, right - left, 2) + 4
+            kept = r["card_name"] in self.protected
+            p.button((left, y, left + half, y + 42), "Kept safe" if kept else "Never cut", ("protect", not kept), style="selected" if kept else "normal",
+                     icon="shield")
+            x = left + half + 8
+        else:
+            x = left
+        self._more_y = y
+        p.button((x, y, right, y + 42), "More", "dd:card", style="selected" if self.open_dd == "card" else "normal", icon="more")
+        y = max(y + 50, y1 - 56)
+        if y + 42 <= y1 - 4:
+            p.button((left, y, right, y + 42), "Remove from deck", "remove", style="danger", icon="delete")
 
     # ---- input ---------------------------------------------------------------------------
 
@@ -872,6 +835,10 @@ class DecksScreen:
             self.menu(action[1])
         elif isinstance(action, tuple) and action[0] == "open":
             self.open_deck(action[1])
+        elif isinstance(action, tuple) and action[0] == "saved":
+            self.app.switch_tab("analyse")
+            self.app.analyse_screen.mode = "coach"
+            self.app.analyse_screen.select_deck(action[1])
         elif isinstance(action, tuple) and action[0] == "view":
             from card_viewer import open_viewer
             open_viewer(self.app, self.store.card(action[1]))
@@ -946,6 +913,11 @@ class DecksScreen:
             return FAILED
 
     def menu(self, item):
+        if item == "commander":
+            self.open_dd = "commander"
+        elif item.startswith("card:"):
+            what = item[5:]
+            self.action(("role", what) if what in ("main", "commander", "partner") else what)
         {"search_cmd": lambda: self.pick_commander(False), "scan_cmd": lambda: self.app.start_commander_scan(
             self.deck_id, False), "search_partner": lambda: self.pick_commander(True),
          "scan_partner": lambda: self.app.start_commander_scan(self.deck_id, True),
@@ -953,7 +925,7 @@ class DecksScreen:
          "import_into": lambda: self.import_deck(into=self.deck_id), "export": self.export,
          "check": lambda: self.action("check"), "scan_more": lambda: self.action("scan"),
          "undo": lambda: confirm_undo(self.app, self.store, self.deck_id, self.refresh),
-         "link_all": self.link_all, "own_all": self.own_all, "delete": self.delete}.get(item, lambda: None)()
+         "apart": self.take_apart, "owned": self.what_i_own, "link_all": self.link_all, "own_all": self.own_all, "delete": self.delete}.get(item, lambda: None)()
 
     def action(self, action):
         if action == "new":
@@ -982,6 +954,8 @@ class DecksScreen:
             return self.print_deck()
         if action == "bracket":
             return self.explain_bracket()
+        if action == "warnings":
+            return self.app.open_dialog(Dialog("Warnings", ["- " + w["text"] for w in self.info["warnings"][:14]]))
         r = next((x for x in self.rows if x["id"] == self.selected), None)
         if r is None:
             return
@@ -1015,6 +989,11 @@ class DecksScreen:
             return self.confirm_remove(r)
         elif action == "replace":
             self.find_replacement(r["card_name"])
+        elif action == "rep_why":
+            found = self.replacing[(self.deck_id, r["card_name"])]
+            s = found["picks"][found["at"]]
+            return self.app.open_dialog(Dialog(s["add"], ["## You gain", s["why"]] + (["## You lose", s["loss"]] if s["loss"] else [])
+                                               + (["## Works with", ", ".join(s["with"])] if s.get("with") else [])))
         elif action in ("rep_yes", "rep_next", "rep_no"):
             found = self.replacing[(self.deck_id, r["card_name"])]
             if action == "rep_yes":
@@ -1041,9 +1020,15 @@ class DecksScreen:
         self.app.open_dialog(Dialog(brackets.title(c), lines, buttons=[("Open on Commander Spellbook", True, "normal"), ("OK", None, "primary")],
                                     on_done=done))
 
+    def what_i_own(self):
+        o = self.info["ownership"]
+        self.app.open_dialog(Dialog("What do I own?", [
+            f"{o['exact']} are exactly this version", f"{o['different_finish'] + o['different_printing']} are another version",
+            f"{o['deck_only']} are in the deck, but not in your Collection", f"{self.info['missing']} you don't own, or another deck uses them"]))
+
     def explain_bracket(self):
         b = self.brackets[self.deck_id]
-        lines = [f"- {s}" if s != h else h.upper() for h, said in b["explain"] for s in [h] + said]
+        lines = [f"- {s}" if s != h else "## " + h for h, said in b["explain"] for s in [h] + said]
         lines += [] if b["checked"] else ["- Combos weren't checked yet, so it could be higher."]
 
         def done(v, _t):
@@ -1512,6 +1497,59 @@ class DeckImportPreview(Dialog):
         if added is not FAILED:
             sc.app.toast(f"Imported {n} cards - {added} new in your Collection", GREEN)
         sc.open_deck(deck)
+
+
+class DeckPicker(Dialog):
+    """Choose a deck by its commander's picture. A green mark shows which decks have swaps saved."""
+
+    def __init__(self, screen, on_done):
+        super().__init__("Which deck?")
+        self.screen, self.pick, self.scroll = screen, on_done, 0
+        import advisor
+        store, db = screen.store, screen.app.userdb
+        bracket = brackets.of_decks(store.conn)
+        self.items = []
+        for d in store.deck_list():
+            n = (bracket.get(d["deck_id"]) or {}).get("number") or 0
+            rows = [r for r in store.deck_cards(d["deck_id"]) if r["role"] in ("commander", "partner", "main")]
+            saved = advisor.saved_swaps(db, d["deck_id"], n or 2, rows) if advisor.load_state(db, d["deck_id"]) else []
+            self.items.append((d, n, len(saved[0]["swaps"]) if saved else 0))
+        self.items.sort(key=lambda t: t[1] or 9)
+
+    def draw(self, canvas_bgr):
+        p, W, H = over(canvas_bgr)
+        cols, w = 7, 166
+        h, step = w * 88 / 63, w * 88 / 63 + 50
+        fit = max(1, int((H - 120) // step))
+        rows = -(-len(self.items) // cols)
+        self.scroll = max(0, min(self.scroll, rows - fit))
+        bw, bh = cols * (w + 14) + 34, 70 + min(rows, fit) * step + 14
+        x0, y0 = (W - bw) / 2, max(8, (H - bh) / 2)
+        p.d.rounded_rectangle((x0, y0, x0 + bw, y0 + bh), radius=16, fill=CARD_BG, outline=BUTTON_HI)
+        p.text((x0 + 24, y0 + 36), self.title, font="title", anchor="lm")
+        if rows > fit:
+            p.text((x0 + 200, y0 + 38), "scroll for more", font="body", fill=MUTED, anchor="lm")
+        p.button((x0 + bw - 60, y0 + 14, x0 + bw - 16, y0 + 58), "", ("btn", None), icon="no")
+        for i, (d, n, saved) in enumerate(self.items[self.scroll * cols:(self.scroll + fit) * cols]):
+            x, y = x0 + 24 + i % cols * (w + 14), y0 + 70 + i // cols * step
+            if d["deck_id"] == self.screen.deck_id:
+                p.d.rounded_rectangle((x - 4, y - 4, x + w + 4, y + h + 4), radius=12, fill=GREEN)
+            p.paste(self.screen.images.small(d.get("commander_scryfall_id"), d.get("commander_image"), w, round(h)), x, y, w, h, radius=9)
+            if n:
+                p.badge(x + w - 6, y + h - 42, n)
+            if saved:
+                p.chip(x + 6, y + h - 32, str(saved), GREEN, fill=(16, 42, 32), icon="saved")
+            p.text((x + w / 2, y + h + 20), d["name"], font="rowb", anchor="mm", width=w)
+            p.hit((x, y, x + w, y + h + 36), ("btn", d["deck_id"]))
+        self.hits = p.hits
+        return p.to_bgr()
+
+    def wheel(self, delta):
+        self.scroll += -1 if delta > 0 else 1
+
+    def finish(self, value):
+        self.done = True
+        self.pick(value)
 
 
 def _wrap(p, text, font, width):

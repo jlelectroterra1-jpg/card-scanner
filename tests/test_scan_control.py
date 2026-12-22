@@ -219,7 +219,7 @@ class ScanControlTests(unittest.TestCase):
         s.fit_window(1920, 1017)
         frame = np.zeros((1080, 1920, 3), np.uint8)
         s.draw_window(frame)
-        for tab, x in (("collection", 150), ("decks", 238), ("analyse", 318), ("scanner", 54)):
+        for tab, x in (("collection", 220), ("decks", 350), ("analyse", 470), ("scanner", 80)):
             s.on_mouse(cv2.EVENT_LBUTTONDOWN, int(x * scanner.Zoom.k), int(20 * scanner.Zoom.k), 0, None)
             self.assertEqual(s.tab, tab)
             h, w = s.draw_window(frame).shape[:2]

@@ -13,13 +13,13 @@ import analyser
 import brackets
 import edhrec_paste
 from decks import DeckStore
-from decks_view import _wrap
+from decks_view import advisor_short, when
 from providers import edhrec_url
-from ui import BUTTON, CARD_BG, EDGE, GREEN, MUTED, RED, TEXT, YELLOW, Dialog
+from ui import BRACKET, BUTTON, BUTTON_HI, CARD_BG, EDGE, GOLD, GREEN, MUTED, RED, TEXT, YELLOW, Dialog, over
 from userdb import UserDB, UserDBError
 
-SWAP_H, READ_H, BUY_H, TRY_H, HEAD_H = 132, 82, 100, 44, 30
-RATING = {"core": ("KEY CARD", GREEN), "good": ("GOOD", TEXT), "ok": ("OKAY", MUTED), "weak": ("WEAK", RED)}
+READ_H, BUY_H, TRY_H, HEAD_H, PER_ROW = 118, 128, 76, 44, 3
+RATING = {"core": ("Key card", GREEN), "good": ("Good", TEXT), "ok": ("Okay", MUTED), "weak": ("Weak", RED)}
 COUNTS = [("Lands", "lands"), ("Ramp", "ramp"), ("Card Draw", "card draw"), ("Removal", "removal"), ("Board Wipe", "board wipes")]
 
 
@@ -29,11 +29,35 @@ def clipboard_count():
     return ctypes.windll.user32.GetClipboardSequenceNumber() if os.name == "nt" else 0
 
 
+def swap_tile(p, card, x, y, w, h, cut, add, reason, on, buttons, note=None):
+    """[card going out] -> [card coming in], one short reason and a few buttons.
+    card(p, name, x, y, w, h) draws a picture; buttons: (words, action, style, icon); note: (words, colour) at the top."""
+    p.d.rounded_rectangle((x, y, x + w, y + h), radius=14, fill=(22, 48, 42) if on else CARD_BG, outline=GREEN if on else EDGE, width=2 if on else 1)
+    ph = h - 126
+    pw = min(ph * 63 / 88, (w - 70) / 2)
+    ph, mid = pw * 88 / 63, x + w / 2
+    for name, cx, colour, icon in ((cut, mid - 26 - pw / 2, RED, "no"), (add, mid + 26 + pw / 2, GREEN, "yes")):
+        x0, y0 = cx - pw / 2, y + 12
+        p.d.rounded_rectangle((x0 - 3, y0 - 3, x0 + pw + 3, y0 + ph + 3), radius=9, fill=colour)
+        card(p, name, x0, y0, pw, ph)
+        p.d.ellipse((x0 - 10, y0 - 10, x0 + 16, y0 + 16), fill=colour)
+        p.icon(x0 + 3, y0 + 4, icon, 14, (14, 20, 24))
+    p.icon(mid, y + 12 + ph / 2, "right", 26, TEXT)
+    if note:
+        p.chip(mid + 26 + pw - p.f["label"].getlength(note[0]) - 16, y + ph - 16, *note)
+    p.lines(x + 14, y + ph + 22, reason, "small", width=w - 28, most=2, step=20)
+    bw = (w - 24 - 6 * (len(buttons) - 1)) / len(buttons)
+    for i, (label, action, style, icon) in enumerate(buttons):
+        p.button((x + 12 + i * (bw + 6), y + h - 48, x + 12 + i * (bw + 6) + bw, y + h - 10), label, action, style=style, icon=icon)
+
+
 class CoachPanel:
     def __init__(self, screen):
         self.s = screen
         self.state, self.rows, self.trying, self.facts = {}, [], [], {}
         self.accepted = set()
+        self.saved = []       # advisor.saved_swaps: every answer still useful, newest first
+        self.show = None      # the goal whose saved swaps are open, when it isn't the one you chose last
         self.started = None   # when Claude was asked, while waiting
         self.asking = None    # the deck it was asked about
         self.signed_out = False
@@ -61,7 +85,7 @@ class CoachPanel:
         self.accepted, self.scroll, self.signed_out = set(), 0, False
         self.fits = {}   # card you don't play here -> Recommander's score, 0 to 1
         self._mine = {}  # card name -> your version of it (for the pictures)
-        self.state, self.rows, self.trying, self.facts, self.pairs = {}, [], [], {}, []
+        self.state, self.rows, self.trying, self.facts, self.pairs, self.saved = {}, [], [], {}, [], []
         if self.deck_id is None:
             return
         self.state = advisor.load_state(self.udb, self.deck_id)
@@ -72,6 +96,14 @@ class CoachPanel:
         self.pairs = (brackets.known_pairs(r["card_name"] for r in self.rows) or []) + [c for res in self.results() for c in res.get("pairs") or [] if isinstance(c, dict)]
         self.facts = {n: dict(name=n, text=t or "", changer=bool(g)) for n, t, g in self.udb.conn.execute(
             f"SELECT name, oracle_text, game_changer FROM scry.oracle_cards WHERE name IN ({','.join('?' * len(names))})", names)}
+        self.saved = advisor.saved_swaps(self.udb, self.deck_id, self.bracket()[0], self.rows)
+        self.s.bump()
+
+    def open_saved(self):
+        """Coming (back) to a deck: show the swaps Claude found last, whichever bracket they were for."""
+        self.show = None
+        if self.saved and (self.entry() is None or not self.entry()["swaps"]):
+            self.show = self.saved[0]["goal"]
         self.s.bump()
 
     def bracket(self, swaps=()):
@@ -87,7 +119,7 @@ class CoachPanel:
 
     def goal(self):
         """What you chose: the bracket to bring the deck down to, else the usual goal."""
-        return self.state.get("down") or self.s.profile()["goal"]
+        return self.show or self.state.get("down") or self.s.profile()["goal"]
 
     def target(self):
         return advisor.target_for(self.goal(), self.bracket()[0])
@@ -105,9 +137,11 @@ class CoachPanel:
 
     def result(self):
         """The answer for the bracket you have chosen now."""
-        if self.state.get("results"):
-            return self.state["results"].get(("down" if self.going_down() else "") + str(self.target()))
-        return self.state.get("result") if self.target() == self.bracket()[0] else None  # from before you could choose
+        return (self.entry() or {}).get("result")
+
+    def entry(self):
+        key = ("down" if self.going_down() else "") + str(self.target())
+        return next((s for s in self.saved if s["key"] == key), None)
 
     def swaps(self):
         names = {r["card_name"] for r in self.rows}
@@ -191,51 +225,62 @@ class CoachPanel:
             self.app.toast(f"No swaps this time: {err}", RED)
         elif deck_id == self.deck_id:
             self.load()
+            if self.result() is None or not self.swaps():
+                self.open_saved()
             n = len(self.swaps())
-            self.app.toast(f"{n} swaps ready" if n else "Done - nothing to change for the bracket you have chosen now", GREEN)
+            self.app.toast(f"{n} swap{'s' if n != 1 else ''} ready. They are saved" if n else "Done. Nothing better found for this bracket", GREEN)
+        else:
+            self.app.toast(f"The swaps for {self.udb.deck(deck_id)['name']} are ready and saved" if self.udb.deck(deck_id) else "Done", GREEN)
         self.s.bump()
 
-    # ---- left: the three things you choose --------------------------------------------------
+    # ---- left: the deck, and what the swaps should do -----------------------------------------
     def left(self, p, x0, x1, y):
-        now, swaps, want = self.bracket()[0], self.swaps(), self.target()
-        after = self.bracket(swaps)[0]
-        p.text((x0, y), "WHAT SHOULD THE SWAPS DO?", font="label", fill=MUTED)
-        y += 18
+        now, want = self.bracket()[0], self.target()
+        found = {s["key"]: len(s["swaps"]) for s in self.saved}
+        p.text((x0, y), "What do you want?", font="name")
+        y += 32
+        rows, bottom = [], self.s.H - 74
         for goal, n in advisor.TARGET.items():  # the brackets from where the deck is now, upwards
             if n >= min(now, 4):
                 n = max(n, now)
-                p.button((x0, y, x1, y + 30), f"Push it up to bracket {n}" if n > now else f"Stronger, but stay bracket {brackets.SHORT[now]}",
-                         ("goal", goal), style="selected" if n == want else "ghost", font="label")
-                y += 34
-        for n in range(min(now, 5) - 1, 1, -1):
-            p.button((x0, y, x1, y + 30), f"Weaker: bring it down to bracket {brackets.SHORT[n]}", ("c_down", n),
-                     style="selected" if n == want else "ghost", font="label")
-            y += 34
-        text = f"Now bracket {brackets.SHORT[now]}."
-        if swaps:
-            text += f" With all {len(swaps)} swaps: {'still ' if after == now else ''}{brackets.SHORT[after]}."
-        p.text((x0, y + 2), text, font="small", fill=GREEN if (after <= want if want < now else after >= want) else YELLOW, width=x1 - x0)
-        y += 28
-        n = len(self.udb.protected_cards(self.deck_id))
-        p.button((x0, y, x1, y + 34), f"Cards I won't cut ({n})", ("c_keep", None))
-        p.button((x0, y + 42, x1, y + 76), f"Other players' stats: {'ON' if self.stats_on() else 'OFF'}", ("c_stats", None))
-        page = self.state.get("edhrec")
-        p.button((x0, y + 84, x1, y + 118), f"EDHREC page: added {page['when']}" if page else "Add an EDHREC page", ("c_edhrec", None))
-        p.text((x0, y + 128), "Swaps only use cards you own that no other deck is using.", font="small", fill=MUTED, width=x1 - x0)
-        by = self.s.H - 120
-        chosen = len(self.accepted)
+                rows.append((n, str(n), ("goal", goal), f"Go up to {n}" if n > now else "Stronger, same bracket", "up" if n > now else "star"))
+        rows += [(n, f"down{n}", ("c_down", n), f"Weaker, down to {brackets.SHORT[n]}", "down") for n in range(min(now, 5) - 1, 1, -1)]
+        step = min(50, (bottom - 8 - y - 44) // len(rows))
+        for n, key, action, label, icon in rows:
+            on = n == want
+            p.d.rounded_rectangle((x0, y, x1, y + step - 6), radius=10, fill=BUTTON_HI if on else CARD_BG, outline=GREEN if on else None, width=2)
+            p.icon(x0 + 22, y + step / 2 - 2, icon, 18, BRACKET[n])
+            p.text((x0 + 42, y + step / 2 - 3), label, font="button", anchor="lm")
+            if found.get(key):
+                w = p.f["label"].getlength(str(found[key])) + 36
+                p.chip(x1 - w - 10, y + step / 2 - 15, str(found[key]), GREEN, fill=(24, 58, 44), icon="saved")
+            p.hit((x0, y, x1, y + step - 6), action)
+            y += step
+        p.button((x0, y + 2, x1, y + 40), "More", ("c_more", None), icon="more", style="selected" if self.s.open_dd == "coach" else "normal")
+        self._more_y = y
+        chosen, by = len(self.accepted), bottom
         if self.started:
-            p.d.rounded_rectangle((x0, by, x1, by + 48), radius=10, fill=BUTTON)
-            p.text(((x0 + x1) / 2, by + 24), f"Working... {self.elapsed() // 60}:{self.elapsed() % 60:02d}", font="button", anchor="mm")
+            other = "" if self.asking == self.deck_id else f"{(self.udb.deck(self.asking) or {'name': ''})['name']}: "
+            p.d.rounded_rectangle((x0, by, x1, by + 60), radius=12, fill=BUTTON)
+            p.icon(x0 + 30, by + 31, "clock", 22, YELLOW)
+            p.text((x0 + 54, by + 30), f"{other}working {self.elapsed() // 60}:{self.elapsed() % 60:02d}", font="name", anchor="lm", width=x1 - x0 - 64)
         elif chosen:
-            p.button((x0, by, x1, by + 48), f"Put {chosen} swap{'s' if chosen != 1 else ''} in my deck", ("c_apply", None),
-                     style="primary", font="name")
-        else:
-            p.button((x0, by, x1, by + 48), "Get new swaps" if self.result() else "Get swaps", ("c_start", None),
-                     style="disabled" if self.state.get("checking") else "primary", font="name")
-        undo = self.udb.last_applied(self.deck_id) is not None
-        p.button((x0, by + 58, x1, by + 88), "Undo last change", "undo" if undo else None,
-                 style="normal" if undo else "disabled", font="label")
+            p.button((x0, by, x1, by + 60), f"Make {chosen} swap{'s' if chosen != 1 else ''}", ("c_apply", None), style="primary", font="name", icon="yes")
+        else:  # with fresh swaps saved there is no need to ask again
+            entry = self.entry()
+            fresh = entry and entry["fresh"] and entry["swaps"]
+            p.button((x0, by, x1, by + 60), "Look again" if self.result() else "Get swaps", ("c_start", None),
+                     style="disabled" if self.state.get("checking") else "normal" if fresh else "primary", font="name", icon="refresh" if self.result() else "swap")
+
+    def menu(self):
+        """The More list on the left: (items, where its bottom goes)."""
+        page = self.state.get("edhrec")
+        items = [("c_keep", f"Never cut these cards ({len(self.udb.protected_cards(self.deck_id))})", "shield"),
+                 ("c_stats", f"Player stats: {'on' if self.stats_on() else 'off'}", "person"),
+                 ("c_edhrec", f"EDHREC page ({page['when']})" if page else "Add an EDHREC page", "page")]
+        if self.udb.last_applied(self.deck_id) is not None:
+            items.append(("undo", "Undo last change", "undo"))
+        return items, self._more_y
 
     # ---- right --------------------------------------------------------------------------------
     def right(self, p, x0, x1, y):
@@ -243,123 +288,128 @@ class CoachPanel:
             return
         cx, cy = (x0 + x1) / 2, self.s.H / 2
         if self.signed_out:
+            p.icon(cx, cy - 130, "person", 60, MUTED)
             p.text((cx, cy - 70), "Sign in to Claude once", font="title", anchor="mm")
-            p.text((cx, cy - 36), "It uses the Claude plan you already pay for. A window opens and your browser does the rest.",
-                   font="body", fill=MUTED, anchor="mm")
-            p.button((cx - 210, cy, cx - 5, cy + 44), "Sign in", ("c_signin", None), style="primary", font="name")
-            p.button((cx + 5, cy, cx + 210, cy + 44), "I've signed in", ("c_start", None), font="name")
+            p.text((cx, cy - 34), "It uses the plan you already pay for.", font="body", fill=MUTED, anchor="mm")
+            p.button((cx - 210, cy, cx - 5, cy + 56), "Sign in", ("c_signin", None), style="primary", font="name")
+            p.button((cx + 5, cy, cx + 210, cy + 56), "I've signed in", ("c_start", None), font="name")
         elif self.started and self.asking == self.deck_id:
-            p.text((cx, cy - 20), self.step + "...", font="name", anchor="mm")
-            p.text((cx, cy + 12), "It reads every card, then double-checks each swap. This takes several minutes. You can keep using the app.", font="body", fill=MUTED,
-                   anchor="mm")
+            self._leader(p, cx, cy - 240, 160)
+            p.text((cx, cy + 20), self.step + "...", font="title", anchor="mm")
+            p.d.rounded_rectangle((cx - 220, cy + 50, cx + 220, cy + 62), radius=6, fill=BUTTON)
+            p.d.rounded_rectangle((cx - 220, cy + 50, cx - 220 + 440 * min(0.95, 0.04 + self.elapsed() / 400), cy + 62), radius=6, fill=GREEN)
+            p.text((cx, cy + 92), "This takes about 5 minutes.", font="body", fill=MUTED, anchor="mm")
+            p.text((cx, cy + 118), "You can do other things. The swaps are saved for you.", font="body", fill=MUTED, anchor="mm")
         elif self.state.get("checking"):
             self._check_list(p, x0, x1, y)
         elif self.result() or self.trying:
             self._advice(p, x0, x1, y)
+        elif self.going_down():
+            self._way_down(p, x0, x1, y)
         else:
-            if self.going_down():
-                return self._way_down(p, x0, x1, y)
-            p.text((cx, cy - 84), "Better swaps in three steps", font="title", anchor="mm")
-            for i, line in enumerate(("1.  Check the card list is right", "2.  Claude works out what every card does in your deck, "
-                                      "then double-checks its swaps", "3.  Say yes or no to each swap")):
-                p.text((cx - 220, cy - 40 + i * 30), line, font="name")
-            p.text((cx, cy + 74), "Nothing in your deck changes until you say so.", font="body", fill=MUTED, anchor="mm")
+            self._leader(p, cx, cy - 290, 190)
+            p.text((cx, cy + 10), "Find better cards you already own", font="title", anchor="mm")
+            for i, (icon, line) in enumerate((("list", "Check the list"), ("clock", "Wait 5 minutes"), ("yes", "Say yes or no"))):
+                bx = cx - 330 + i * 230
+                p.d.rounded_rectangle((bx, cy + 50, bx + 200, cy + 150), radius=14, fill=CARD_BG)
+                p.icon(bx + 100, cy + 84, icon, 30, GREEN)
+                p.text((bx + 100, cy + 124), line, font="rowb", anchor="mm")
+            p.text((cx, cy + 184), "Your deck only changes when you say so.", font="body", fill=MUTED, anchor="mm")
+
+    def _leader(self, p, cx, y, w):
+        name = next((r["card_name"] for r in self.rows if r["role"] == "commander"), None)
+        if name:
+            self._card(p, name, cx - w / 2, y, w, w * 88 / 63)
 
     def _way_down(self, p, x0, x1, y):
         """What to take out for a lower bracket. Worked out from the rules, so it needs no waiting."""
-        p.text((x0, y + 2), f"To make it a bracket {brackets.SHORT[self.target()]}", font="title")
-        y += 46
+        bx = p.badge(x0, y + 4, self.bracket()[0], 44, left=True)
+        p.icon(bx + 26, y + 27, "right", 22, MUTED)
+        bx = p.badge(bx + 52, y + 4, self.target(), 44, left=True)
+        p.text((bx + 16, y + 26), "Take these out", font="title", anchor="lm")
+        y += 70
+        names = brackets.forcing(list(self.facts.values()), self.pairs, self.target()) & {r["card_name"] for r in self.rows}
+        for i, n in enumerate(sorted(names)[:8]):
+            self._card(p, n, x0 + i * 126, y, 118, 165)
+        y += 184 if names else 0
         for step in self.to_do():
-            for i, line in enumerate(_wrap(p, step, "name", x1 - x0 - 24)):
-                p.text((x0 + (0 if i == 0 else 16), y), ("- " if i == 0 else "") + line, font="name")
-                y += 26
-            y += 8
-        p.text((x0, y + 8), "Press Get swaps and Claude picks what to put in instead, from cards you own.", font="body", fill=MUTED)
-        p.text((x0, y + 30), "Nothing in your deck changes until you say so.", font="body", fill=MUTED)
+            p.icon(x0 + 10, y + 13, "no", 16, RED)
+            y = p.lines(x0 + 30, y, step, "body", width=x1 - x0 - 40) + 8
+        p.lines(x0, y + 8, "Press Get swaps. Claude picks what to put in instead, from cards you own.", "body", MUTED, x1 - x0)
 
     def _check_list(self, p, x0, x1, y):
         cards = {}
-        for r in self.rows:  # one line per card, whichever printings it is made of
+        for r in self.rows:  # one picture per card, whichever printings it is made of
             cards[r["card_name"]] = cards.get(r["card_name"], 0) + r["quantity"]
-        n, leaders = sum(cards.values()), {r["card_name"] for r in self.rows if r["role"] != "main"}
-        p.text((x0, y + 2), "Is this your deck?", font="title")
-        p.text((x0, y + 34), f"{n} cards" + ("" if n == 100 else " - a Commander deck has 100") + ". Click a card to see it.",
-               font="body", fill=MUTED if n == 100 else YELLOW)
-        p.button((x1 - 330, y + 4, x1 - 180, y + 42), "Fix the list", ("c_fix", None))
-        p.button((x1 - 170, y + 4, x1, y + 42), "Yes, it's right", ("c_confirm", None), style="primary")
-        top, step = y + 66, 19
-        per = max(1, (self.s.H - top - 10) // step)
-        cols = max(4, -(-len(cards) // per))
-        w = (x1 - x0) / cols
+        n = sum(cards.values())
+        p.text((x0, y + 22), "Is this your deck?", font="title", anchor="lm")
+        p.text((x0 + 250, y + 23), f"{n} cards" + ("" if n == 100 else " (should be 100)"), font="name", fill=GREEN if n == 100 else YELLOW, anchor="lm")
+        p.button((x1 - 330, y, x1 - 196, y + 48), "Fix it", ("c_fix", None), icon="edit")
+        p.button((x1 - 186, y, x1, y + 48), "Yes, go", ("c_confirm", None), style="primary", icon="yes", font="name")
+        top, w = y + 62, 110  # as big as fits without scrolling
+        while w > 40 and -(-len(cards) // int((x1 - x0 + 6) // (w + 6))) * (w * 88 / 63 + 6) > self.s.H - top - 8:
+            w -= 2
+        cols, h = int((x1 - x0 + 6) // (w + 6)), w * 88 / 63
         for i, (name, qty) in enumerate(cards.items()):
-            x, yy = x0 + (i // per) * w, top + (i % per) * step
-            p.text((x, yy), f"{qty}  {name}", font="small", width=w - 10, fill=YELLOW if name in leaders else TEXT)
-            p.hit((x, yy, x + w - 6, yy + step - 1), ("view", name))
+            x, yy = x0 + i % cols * (w + 6), top + i // cols * (h + 6)
+            self._card(p, name, x, yy, w, h)
+            if qty > 1:
+                p.d.rounded_rectangle((x + w - 34, yy + h - 26, x + w - 3, yy + h - 3), radius=8, fill=(14, 16, 25))
+                p.text((x + w - 18, yy + h - 15), f"x{qty}", font="label", anchor="mm")
 
     def _advice(self, p, x0, x1, y):
-        res, swaps = self.result(), self.swaps()
+        res, swaps, entry = self.result(), self.swaps(), self.entry()
+        read, buy = [], []
         if res:
-            p.text((x0, y), "HOW THIS DECK WINS", font="label", fill=MUTED)
-            p.button((x1 - 130, y - 4, x1, y + 22), "That's not right", ("c_plan", None), font="label")
-            y += 20
-            for line in _wrap(p, res["plan"], "body", x1 - x0 - 150)[:4]:
-                p.text((x0, y), line, font="body")
-                y += 20
-            c = res.get("counts") or {}
-            p.text((x0, y + 2), "   ".join(f"{c.get(k, 0)} {label}" for k, label in COUNTS), font="small", fill=MUTED)
-            if res.get("sources"):
-                p.text((x1, y + 2), "Player data: " + ", ".join(res["sources"]), font="small", fill=MUTED, anchor="ra")
-            y += 26
-            p.text((x0, y), "WHAT MAKES IT TOO STRONG" if res.get("down") else "WHAT'S HOLDING IT BACK", font="label", fill=MUTED)
-            y += 18
-            for pr in res["problems"]:
-                n = len(pr["cards"])
-                text = f"{pr.get('title', '')}" + (f" ({n} card{'s' if n != 1 else ''})" if n else "")
-                p.text((x0, y), text, font="rowb", fill=YELLOW, width=330)
-                p.text((x0 + 340, y), pr.get("detail", ""), font="row", width=x1 - x0 - 340)
-                y += 21
-            y += 8
+            p.button((x1 - 190, y, x1, y + 44), "How it wins", ("c_wins", None), icon="why")
+            p.lines(x0, y, res["plan"], "body", width=x1 - x0 - 220, most=2)
+            y += 58
             read, buy = res.get("cards") or [], self.to_buy()
             x = x0
-            for key, label in (("swaps", f"Swaps ({len(swaps)})"), ("cards", f"What each card does ({len(read)})")):
-                w = p.f["button"].getlength(label) + 28
-                p.button((x, y, x + w, y + 30), label, ("c_view", key), style="selected" if self.view == key else "normal")
+            for key, label, icon in (("swaps", f"Swaps ({len(swaps)})", "swap"), ("cards", "Every card", "list"), ("buy", f"Buy ({len(buy)})", "buy")):
+                w = p.button_w(label, icon)
+                p.button((x, y, x + w, y + 40), label, ("c_view", key), style="selected" if self.view == key else "ghost", icon=icon)
                 x += w + 8
-            label = f"Worth buying ({len(buy)})"  # off to the side: everything else is about cards you own
-            w = p.f["button"].getlength(label) + 28
-            p.button((x1 - w, y, x1, y + 30), label, ("c_view", "buy"), style="selected" if self.view == "buy" else "ghost")
-            y += 38
+            found = f"{when(entry['when'])}" if entry["when"] else ""
+            text, colour = ((f"Saved {found}".strip(), GREEN) if entry["fresh"] else ("Deck changed. Look again?", YELLOW))
+            p.chip(x1 - p.f["label"].getlength(text) - 42, y + 8, text, colour, icon="saved" if entry["fresh"] else "warn")
+            y += 52
         view = self.view if res else "swaps"
         if view == "cards":
-            rows = [("read", c) for c in read] or [("head", "Press Get new swaps and Claude will explain every card in your deck")]
+            rows = [("read", c) for c in read] or [("head", "Press Look again to see what every card does")]
         elif view == "buy":
-            rows = [("buy", b) for b in buy] or [("head", "Nothing here yet" + (
-                " - press Get new swaps" if self.stats_on() or self.state.get("edhrec") else
-                " - turn on Other players' stats or add an EDHREC page, then press Get new swaps"))]
+            rows = [("buy", b) for b in buy] or [("head", "Nothing here yet. Press Look again." if self.stats_on() or self.state.get("edhrec") else
+                                                  "Turn on Player stats under More, then press Look again.")]
         else:
-            rows = [("swap", s) for s in swaps]
+            rows = [("swap", swaps[i:i + PER_ROW]) for i in range(0, len(swaps), PER_ROW)]
             if res and res.get("down"):
                 rows += [("head", f"Still to do: {t}") for t in self.to_do(swaps)]
             if res and not swaps:
-                rows.append(("head", "No swaps left here - press Get new swaps when you want more ideas"))
+                rows.append(("head", "No swaps left. Press Look again for new ideas."))
             if self.trying:
-                rows.append(("head", "TRYING OUT - play a few games, then tell me how they did"))
+                rows.append(("head", "Trying out. How did they play?"))
                 rows += [("try", t) for t in self.trying]
-            if res and res.get("dropped"):
-                rows.append(("head", f"{len(res['dropped'])} more ideas were thrown out by the double-check"))
         self.scroll = max(0, min(self.scroll, len(rows) - 1))
-        height = dict(swap=SWAP_H, read=READ_H, buy=BUY_H, head=HEAD_H, **{"try": TRY_H})
-        i = self.scroll
-        while i < len(rows) and y + height[rows[i][0]] <= self.s.H - 4:
+        room = self.s.H - y - 6
+        swap_h = max(248, min(320, room // 2)) if len(swaps) > PER_ROW else 330
+        height = dict(swap=swap_h, read=READ_H, buy=BUY_H, head=HEAD_H, **{"try": TRY_H})
+        i, top = self.scroll, y
+        while i < len(rows) and y < self.s.H - 40:  # the last row may be cut off, which shows there is more below
             kind, row = rows[i]
             if kind == "head":
-                p.text((x0, y + 15), row, font="label", fill=MUTED, anchor="lm")
+                p.text((x0, y + 24), row, font="name", fill=YELLOW, anchor="lm", width=x1 - x0)
+            elif kind == "swap":
+                w = (x1 - x0 - 12 * (PER_ROW - 1)) / PER_ROW
+                for k, s in enumerate(row):
+                    self._swap(p, x0 + k * (w + 12), y, w, swap_h - 12, s)
             else:
-                dict(swap=self._swap, read=self._read, buy=self._buy, **{"try": self._try})[kind](p, x0, x1, y, row)
+                dict(read=self._read, buy=self._buy, **{"try": self._try})[kind](p, x0, x1, y, row)
             y += height[kind]
             i += 1
-        if i < len(rows) or self.scroll:
-            p.text((x1, self.s.H - 4), "scroll for more", font="small", fill=MUTED, anchor="rs")
+        if self.scroll or y > self.s.H:  # a thin bar at the edge shows where you are
+            h = max(30, room * room / max(room, sum(height[k] for k, _ in rows)))
+            at = top + (room - h) * self.scroll / max(1, len(rows) - 1)
+            p.d.rounded_rectangle((x1 + 5, at, x1 + 11, at + h), radius=3, fill=BUTTON_HI)
 
     def mine(self, name):
         """(id, picture link) of your own version: the one in the deck, else one you own, else any."""
@@ -389,69 +439,47 @@ class CoachPanel:
         p.paste(self.s.images.small(sid, url), x, y, w, h, radius=4, card=sid)
         p.hit((x, y, x + w, y + h), ("view", name))
 
-    def _swap(self, p, x0, x1, y, s):
+    def scores(self, name):
+        """The numbers other players' data gives a card, in words."""
+        return ", ".join((["Game Changer"] if self.facts.get(name, {}).get("changer") else [])
+                         + [t for t in (self.recommander(name), self.edhrec(name)) if t])
+
+    def _swap(self, p, x, y, w, h, s):
+        """[card going out] -> [card coming in], one short reason, and Yes / No / Why."""
         on = s["add"] in self.accepted
-        p.d.rounded_rectangle((x0, y, x1, y + SWAP_H - 7), radius=10, fill=CARD_BG, outline=GREEN if on else EDGE)
-        self._card(p, s["cut"], x0 + 7, y + 7, 79, 111)
-        self._card(p, s["add"], x0 + 93, y + 7, 79, 111)
-        tx, right = x0 + 186, x1 - 130
-        half = (right - tx) / 2
-        out, into = "Take out  " + s["cut"] + self._score(s["cut"]), "Put in  " + s["add"] + self._score(s["add"])
-        w = min(half, p.f["rowb"].getlength(out))
-        p.text((tx, y + 9), out, font="rowb", fill=RED, width=half)
-        p.text((tx + w + 18, y + 9), into, font="rowb", fill=GREEN, width=right - tx - w - 18)
-        yy = y + 31
-        for label, text, lines in (("Why this" if self.going_down() else "You gain", s["why"], 3), ("You lose", s.get("loss"), 1),
-                                   ("Works with", ", ".join(s.get("with") or []), 1)):
-            if text:
-                p.text((tx, yy), label, font="small", fill=MUTED)
-                got = _wrap(p, text, "small", right - tx - 74)
-                for i, line in enumerate(got[:lines]):
-                    more = " ..." if i == lines - 1 and len(got) > lines else ""
-                    p.text((tx + 74, yy), line + more, font="small", width=right - tx - 74)
-                    yy += 16
-                yy += 3
-        p.button((x1 - 114, y + 18, x1 - 12, y + 56), "Yes" if not on else "Chosen", ("c_yes", s["add"]),
-                 style="primary" if on else "normal")
-        p.button((x1 - 114, y + 66, x1 - 12, y + 104), "No", ("c_no", (s["cut"], s["add"])))
+        swap_tile(p, self._card, x, y, w, h, s["cut"], s["add"], s.get("short") or advisor_short(s["why"]), on,
+                  [("Yes", ("c_yes", s["add"]), "primary" if on else "normal", "yes"), ("No", ("c_no", (s["cut"], s["add"])), "normal", "no"),
+                   ("Why?", ("c_why", s["add"]), "ghost", None)])
 
     def _read(self, p, x0, x1, y, c):
         """One card already in the deck: what the AI thinks it does there."""
-        p.d.rounded_rectangle((x0, y, x1, y + READ_H - 7), radius=10, fill=CARD_BG, outline=EDGE)
-        self._card(p, c["name"], x0 + 7, y + 4)
-        tx, right = x0 + 68, x1 - 150
+        p.d.rounded_rectangle((x0, y, x1, y + READ_H - 8), radius=12, fill=CARD_BG, outline=EDGE)
+        self._card(p, c["name"], x0 + 8, y + 7, 68, 95)
+        tx = x0 + 92
         label, colour = RATING[c["rating"]]
-        p.text((tx, y + 7), c["name"], font="rowb", width=right - tx - 420)
-        p.text((right - 90, y + 9), self.edhrec(c["name"]), font="small", fill=MUTED, anchor="ra")
-        p.text((right, y + 9), label, font="label", fill=colour, anchor="ra")
-        lines = _wrap(p, c["does"], "small", right - tx)
-        for i, line in enumerate(lines[:2]):
-            p.text((tx, y + 27 + i * 16), line, font="small", width=right - tx)
-        if c.get("with"):
-            p.text((tx, y + 28 + min(2, len(lines)) * 16), "Works with " + ", ".join(c["with"]), font="small", fill=MUTED,
-                   width=right - tx)
-        p.button((x1 - 134, y + 20, x1 - 12, y + 54), "That's wrong", ("c_wrong", c["name"]), font="label")
+        p.text((tx, y + 10), c["name"], font="name", width=x1 - tx - 300)
+        p.chip(tx + min(x1 - tx - 300, p.f["name"].getlength(c["name"])) + 12, y + 9, label, colour)
+        p.lines(tx, y + 40, c["does"], "body", width=x1 - tx - 150, most=2)
+        p.button((x1 - 118, y + 34, x1 - 12, y + 74), "Wrong?", ("c_wrong", c["name"]), icon="edit", font="label")
 
     def _buy(self, p, x0, x1, y, b):
-        p.d.rounded_rectangle((x0, y, x1, y + BUY_H - 7), radius=10, fill=CARD_BG, outline=EDGE)
-        self._card(p, b["add"], x0 + 7, y + 6, 58, 81)
-        tx, right = x0 + 80, x1 - 130
-        p.text((tx, y + 9), b["add"], font="rowb", width=right - tx)
-        p.text((x1 - 14, y + 9), self.s.money(b["price"]) if b.get("price") else "no price", font="price", anchor="ra")
-        for i, line in enumerate(_wrap(p, b["why"], "small", right - tx)[:2]):
-            p.text((tx, y + 31 + i * 16), line, font="small", width=right - tx)
+        p.d.rounded_rectangle((x0, y, x1, y + BUY_H - 8), radius=12, fill=CARD_BG, outline=EDGE)
+        self._card(p, b["add"], x0 + 8, y + 7, 76, 106)
+        tx = x0 + 100
+        p.text((tx, y + 12), b["add"], font="name", width=x1 - tx - 150)
+        p.text((x1 - 16, y + 10), self.s.money(b["price"]) if b.get("price") else "no price", font="big", fill=GOLD, anchor="ra")
+        yy = p.lines(tx, y + 42, b["why"], "body", width=x1 - tx - 40, most=2)
         extra = [f"Instead of {b['cut']}"] if b.get("cut") else []
-        extra += ["Works with " + ", ".join(b["with"])] if b.get("with") else []
         extra += [t for t in (self.recommander(b["add"]), self.edhrec(b["add"])) if t]
-        p.text((tx, y + 67), "   ".join(extra), font="small", fill=MUTED, width=x1 - 14 - tx)
+        p.text((tx, yy + 2), "   ".join(extra), font="small", fill=MUTED, width=x1 - 14 - tx)
 
     def _try(self, p, x0, x1, y, t):
-        p.d.rounded_rectangle((x0, y, x1, y + TRY_H - 6), radius=8, fill=CARD_BG)
-        p.text((x0 + 14, y + 19), t["into"], font="rowb", anchor="lm", width=300)
-        p.hit((x0, y, x0 + 320, y + TRY_H - 6), ("view", t["into"]))
-        p.text((x0 + 330, y + 19), f"replaced {t['out']}", font="small", fill=MUTED, anchor="lm", width=x1 - x0 - 580)
-        p.button((x1 - 236, y + 5, x1 - 124, y + 33), "Works well", ("c_good", t["into"]), font="label")
-        p.button((x1 - 116, y + 5, x1 - 8, y + 33), "Didn't work", ("c_bad", t["into"]), font="label")
+        p.d.rounded_rectangle((x0, y, x1, y + TRY_H - 8), radius=12, fill=CARD_BG)
+        self._card(p, t["into"], x0 + 10, y + 5, 41, 57)
+        p.text((x0 + 66, y + 22), t["into"], font="name", anchor="lm", width=x1 - x0 - 420)
+        p.text((x0 + 66, y + 46), f"replaced {t['out']}", font="small", fill=MUTED, anchor="lm", width=x1 - x0 - 420)
+        p.button((x1 - 316, y + 12, x1 - 176, y + 56), "Good", ("c_good", t["into"]), icon="heart")
+        p.button((x1 - 166, y + 12, x1 - 12, y + 56), "Didn't work", ("c_bad", t["into"]), icon="no")
 
     # ---- input ----------------------------------------------------------------------------------
     def wheel(self, delta):
@@ -478,8 +506,19 @@ class CoachPanel:
             except (advisor.AdviceError, OSError) as e:
                 self.app.toast(str(e), RED)
         elif kind == "c_down":
+            self.show = None
             self.save(down=v)
             self.load()
+        elif kind == "c_more":
+            self.s.open_dd = "coach"
+        elif kind == "c_menu":
+            if v == "undo":
+                return self.s.confirm_undo()
+            self.click(v, None)
+        elif kind == "c_why":
+            self.app.open_dialog(SwapDialog(self, v))
+        elif kind == "c_wins":
+            self.how_it_wins()
         elif kind == "c_plan":
             self.fix_plan()
         elif kind == "c_keep":
@@ -502,6 +541,17 @@ class CoachPanel:
             self.judge(v, "good", "played well")
         elif kind == "c_bad":
             self.ask_why(f"What went wrong with {v}?", lambda why: self.judge(v, "not_for_deck", f"tried it, didn't work: {why}"))
+
+    def how_it_wins(self):
+        res = self.result()
+        c = res.get("counts") or {}
+        lines = [res["plan"], "## " + ("What makes it too strong" if res.get("down") else "What holds it back")]
+        lines += [f"{pr.get('title', '')}: {pr.get('detail', '')}" for pr in res["problems"]]
+        lines += ["## What is in it", ", ".join(f"{c.get(k, 0)} {label}" for k, label in COUNTS)]
+        lines += ["Player stats from " + " and ".join(res["sources"])] if res.get("sources") else []
+        lines += [f"The second check threw out {len(res['dropped'])} more ideas."] if res.get("dropped") else []
+        self.app.open_dialog(Dialog("How this deck wins", lines, buttons=[("That's not right", "fix", "normal"), ("OK", None, "primary")],
+                                    on_done=lambda v, _t: v and self.fix_plan()))
 
     def judge(self, card, verdict, said):
         self.udb.set_suggestion_feedback(self.deck_id, card, verdict)
@@ -673,11 +723,58 @@ class CoachPanel:
                 analyser.apply_swaps(self.udb, self.s.store, self.deck_id, [dict(out=s["cut"], into=s["add"]) for s in chosen])
             except (UserDBError, ValueError) as e:
                 return self.app.toast(f"Nothing changed: {e}", RED)
-            was = self.confirmed()
+            rows = [r for r in self.s.store.deck_cards(self.deck_id) if r["role"] in ("commander", "partner", "main")]
+            advisor.list_changed(self.udb, self.deck_id, rows, advisor.list_stamp(self.rows))
             self.s.after_change()
-            if was:  # you confirmed the old list and every change since is one you just made
-                self.save(confirmed=advisor.list_stamp(self.rows))
+            if not self.swaps():
+                self.open_saved()
             self.app.toast("Done. Play a few games, then tell me how they did", GREEN)
         self.app.open_dialog(Dialog(f"Make {len(chosen)} swap{'s' if len(chosen) != 1 else ''}?",
                                     [f"{s['cut']}  ->  {s['add']}" for s in chosen] + ["You can undo this."],
                                     buttons=[("Cancel", None, "normal"), ("Make the swaps", True, "primary")], on_done=done))
+
+
+class SwapDialog(Dialog):
+    """Why? on a swap: both cards big, and the whole reason beside them."""
+
+    def __init__(self, panel, add):
+        super().__init__("Why this swap?")
+        self.panel, self.swap = panel, next(s for s in panel.swaps() if s["add"] == add)
+
+    def draw(self, canvas_bgr):
+        p, W, H = over(canvas_bgr)
+        s, c = self.swap, self.panel
+        ph = min(400, H - 200)
+        pw = ph * 63 / 88
+        bw, bh = min(W - 60, 1240), ph + 116
+        x0, y0 = (W - bw) / 2, (H - bh) / 2
+        p.d.rounded_rectangle((x0, y0, x0 + bw, y0 + bh), radius=16, fill=CARD_BG, outline=BUTTON_HI)
+        for name, x, colour, word in ((s["cut"], x0 + 24, RED, "Out"), (s["add"], x0 + 72 + pw, GREEN, "In")):
+            p.text((x + pw / 2, y0 + 26), word, font="title", fill=colour, anchor="mm")
+            p.d.rounded_rectangle((x - 4, y0 + 44, x + pw + 4, y0 + 52 + ph), radius=16, fill=colour)
+            sid, url = c.mine(name)
+            card = c.s.store.card(sid) or {}
+            p.paste(c.s.images.large(sid, card.get("image_normal"), url), x, y0 + 48, pw, ph, radius=13)
+            nums = c.scores(name)
+            if nums:
+                p.text((x + pw / 2, y0 + ph + 72), nums, font="small", fill=MUTED, anchor="mm", width=pw + 36)
+        p.icon(x0 + 48 + pw, y0 + 48 + ph / 2, "right", 30, TEXT)
+        tx, right, y = x0 + 2 * pw + 108, x0 + bw - 24, y0 + 24
+        for head, text, colour in (("Why" if c.going_down() else "You gain", s["why"], GREEN), ("You lose", s.get("loss"), RED),
+                                   ("Works with", ", ".join(s.get("with") or []), YELLOW)):
+            if text and y < y0 + bh - 130:
+                p.text((tx, y), head, font="name", fill=colour)
+                y = p.lines(tx, y + 28, text, "body", width=right - tx, most=int(max(2, (y0 + bh - 100 - y) // 26))) + 12
+        w = (right - tx - 16) / 3
+        for i, (label, value, style, icon) in enumerate((("Yes", "yes", "primary", "yes"), ("No", "no", "normal", "no"), ("Close", None, "normal", None))):
+            p.button((tx + i * (w + 8), y0 + bh - 66, tx + i * (w + 8) + w, y0 + bh - 18), label, ("btn", value), style=style, icon=icon)
+        self.hits = p.hits
+        return p.to_bgr()
+
+    def finish(self, value):
+        self.done = True
+        if value == "yes":
+            self.panel.accepted.add(self.swap["add"])
+        elif value == "no":
+            self.panel.reject(self.swap["cut"], self.swap["add"])
+        self.panel.s.bump()

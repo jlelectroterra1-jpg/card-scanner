@@ -10,6 +10,11 @@ from PIL import Image, ImageDraw, ImageFont
 
 FONT_DIR = os.path.join(os.environ.get("WINDIR", r"C:\Windows"), "Fonts")
 
+# Trebuchet is one of the fonts recommended for dyslexic readers: open shapes, and b/d/p/q that differ.
+# It comes with Windows, and so does the icon font.
+REGULAR, BOLD = ["trebuc.ttf", "segoeui.ttf", "arial.ttf"], ["trebucbd.ttf", "segoeuib.ttf", "arialbd.ttf"]
+ICON_FONT = ["segmdl2.ttf"]
+
 BG = (14, 16, 25)
 CARD_BG = (25, 28, 42)
 BUTTON = (41, 46, 66)
@@ -137,13 +142,15 @@ def _money(view, usd):
     return fmt(usd) if fmt else f"${usd:,.2f}"
 
 
+_icons = {}
+
+
 class Panel:
     def __init__(self, width, height):
         self.W, self.H = width, height
-        reg, semi, bold = ["segoeui.ttf", "arial.ttf"], ["seguisb.ttf", "arialbd.ttf"], ["segoeuib.ttf", "arialbd.ttf"]
         self.f = {
-            "big": _font(bold, 27), "price": _font(bold, 30), "name": _font(semi, 19), "body": _font(reg, 15),
-            "small": _font(reg, 13), "label": _font(semi, 12), "button": _font(semi, 14), "row": _font(reg, 14),
+            "big": _font(BOLD, 28), "price": _font(BOLD, 30), "name": _font(BOLD, 20), "body": _font(REGULAR, 17),
+            "small": _font(REGULAR, 15), "label": _font(BOLD, 14), "button": _font(BOLD, 16), "row": _font(REGULAR, 16),
         }
         self._key = None
         self._cache = None
@@ -172,18 +179,27 @@ class Panel:
             lines = [lines[0], self._fit(" ".join(lines[1:]), font, width)]
         return lines
 
-    def _button(self, d, box, label, action, buttons, primary=False, danger=False):
+    @staticmethod
+    def _icon(d, x, y, name, size, fill):
+        from ui import ICONS
+        d.text((x, y), ICONS[name], font=_icons.setdefault(size, _font(ICON_FONT, size)), fill=fill, anchor="mm")
+
+    def _button(self, d, box, label, action, buttons, primary=False, danger=False, icon=None, on=False):
         x0, y0, x1, y1 = box
-        d.rounded_rectangle(box, radius=8, fill=GREEN if primary else BUTTON)
+        d.rounded_rectangle(box, radius=10, fill=GREEN if primary else BUTTON_HI if on else BUTTON, outline=GREEN if on else None, width=2)
         colour = (10, 30, 16) if primary else (RED if danger else TEXT)
-        tw = self.f["button"].getlength(label)
-        d.text(((x0 + x1 - tw) / 2, (y0 + y1) / 2), label, font=self.f["button"], fill=colour, anchor="lm")
+        extra = (26 if label else 18) if icon else 0
+        label = self._fit(label, self.f["button"], x1 - x0 - 8 - extra)
+        x = (x0 + x1 - self.f["button"].getlength(label) - extra) / 2
+        if icon:
+            self._icon(d, x + 9, (y0 + y1) / 2 + 1, icon, 18, colour)
+        d.text((x + extra, (y0 + y1) / 2), label, font=self.f["button"], fill=colour, anchor="lm")
         buttons.append((x0, y0, x1, y1, action))
 
     def _chip(self, d, x, y, text, colour):
-        w = self.f["label"].getlength(text) + 14
-        d.rounded_rectangle((x, y, x + w, y + 20), radius=10, fill=BUTTON)
-        d.text((x + 7, y + 10), text, font=self.f["label"], fill=colour, anchor="lm")
+        w = self.f["label"].getlength(text) + 18
+        d.rounded_rectangle((x, y, x + w, y + 24), radius=12, fill=BUTTON)
+        d.text((x + 9, y + 12), text, font=self.f["label"], fill=colour, anchor="lm")
         return x + w + 6
 
     @staticmethod
@@ -201,137 +217,98 @@ class Panel:
 
     def _header(self, d, v):
         p = 16
-        d.text((p, 14), f"{v['count']} card{'s' if v['count'] != 1 else ''}", font=self.f["big"], fill=TEXT)
-        total = _money(v, v['total'])
-        d.text((self.W - p, 14), total, font=self.f["big"], fill=GOLD if v["total"] >= 100 else TEXT, anchor="ra")
-        x = self._scan_chip(d, p, 46, v)
-        if v["rate"] and v.get("auto_scan"):
-            sub = f"{v['rate']:.0f} cards/min"
-            d.text((x, 56), sub, font=self.f["small"], fill=MUTED, anchor="lm")
-            x += self.f["small"].getlength(sub) + 10
+        d.text((p, 10), f"{v['count']} card{'s' if v['count'] != 1 else ''}", font=self.f["big"], fill=TEXT)
+        d.text((self.W - p, 10), _money(v, v["total"]), font=self.f["big"], fill=GOLD, anchor="ra")
+        x = self._scan_chip(d, p, 50, v)
         if v.get("lock"):
-            x = self._chip(d, x, 46, f"SET {v['lock'].upper()}", YELLOW)
+            x = self._chip(d, x, 50, f"Only {v['lock'].upper()}", YELLOW)
         if v.get("foil_default"):
-            x = self._chip(d, x, 46, "FOIL", YELLOW)
-        bg = v.get("bg") or {}
-        label, colour = {"ok": ("BG OK", GREEN), "check": ("CHECK BG", YELLOW),
-                         "stale": ("RELEARN BG", YELLOW)}.get(bg.get("state"), ("NO BG", RED))
-        x = self._chip(d, x, 46, label, colour)
-        cam = f"camera {v['camera']}"
-        d.text((self.W - p, 56), cam, font=self.f["small"], fill=MUTED, anchor="rm")
-        d.line((p, 76, self.W - p, 76), fill=BUTTON, width=1)
+            x = self._chip(d, x, 50, "All foil", YELLOW)
+        text, colour = {"ok": (None, GREEN), "check": ("Check background", YELLOW),
+                        "stale": ("Learn background again", YELLOW)}.get((v.get("bg") or {}).get("state"), ("Learn the background", RED))
+        if text:  # only when there is something to do
+            self._chip(d, x, 50, text, colour)
+        elif v["rate"] and v.get("auto_scan"):
+            d.text((self.W - p, 62), f"{v['rate']:.0f} a minute", font=self.f["small"], fill=MUTED, anchor="rm")
 
     def _scan_chip(self, d, x, y, v):
-        """SCANNING (green dot) / SCANNER OFF (red dot) - always visible in the header."""
+        """Scanning (green dot) / Off (red dot) - always visible in the header."""
         on = v.get("auto_scan")
-        text = "SCANNING" if on else "SCANNER OFF"
-        w = self.f["label"].getlength(text) + 30
-        d.rounded_rectangle((x, y, x + w, y + 20), radius=10, fill=(30, 70, 44) if on else BUTTON)
-        d.ellipse((x + 8, y + 6, x + 16, y + 14), fill=GREEN if on else RED)
-        d.text((x + 22, y + 10), text, font=self.f["label"], fill=GREEN if on else TEXT, anchor="lm")
+        text = "Scanning" if on else "Off"
+        w = self.f["label"].getlength(text) + 34
+        d.rounded_rectangle((x, y, x + w, y + 24), radius=12, fill=(30, 70, 44) if on else BUTTON)
+        d.ellipse((x + 9, y + 7, x + 19, y + 17), fill=GREEN if on else RED)
+        d.text((x + 25, y + 12), text, font=self.f["label"], fill=GREEN if on else TEXT, anchor="lm")
         return x + w + 6
 
     def _scan_control(self, d, v, buttons, top):
-        """The Start / Stop Scan button, between the last card and the recent list."""
-        p = 16
-        on = v.get("auto_scan")
-        box = (p, top, p + 190, top + 40)
-        if on:
-            d.rounded_rectangle(box, radius=10, fill=BUTTON_HI, outline=RED, width=2)
-            d.text(((box[0] + box[2]) / 2, top + 20), "Stop Scan  (P)", font=self.f["button"], fill=TEXT, anchor="mm")
-        else:
-            d.rounded_rectangle(box, radius=10, fill=GREEN)
-            d.text(((box[0] + box[2]) / 2, top + 20), "Start Scan  (P)", font=self.f["button"], fill=(10, 30, 16),
-                   anchor="mm")
+        """The big Start / Stop button, between the last card and the recent list."""
+        p, h = 16, 52
+        on, wide = v.get("auto_scan"), not v.get("show_destination")
+        box = (p, top, self.W - p if wide else p + 200, top + h)
+        d.rounded_rectangle(box, radius=12, fill=BUTTON_HI if on else GREEN, outline=RED if on else None, width=2)
+        colour, word = (TEXT, "Stop") if on else ((10, 30, 16), "Start")
+        x = (box[0] + box[2] - self.f["name"].getlength(word) - 30) / 2
+        self._icon(d, x + 9, top + h / 2 + 1, "stop" if on else "play", 20, colour)
+        d.text((x + 30, top + h / 2), word, font=self.f["name"], fill=colour, anchor="lm")
         buttons.append((*box, "scan_toggle"))
-        if v.get("show_destination"):  # (the header already says whether it's scanning)
+        if not wide:
             skip = v.get("skip_owned")
-            b = (box[2] + 8, top, self.W - p, top + 40)
-            d.rounded_rectangle(b, radius=10, fill=(30, 70, 44) if skip else BUTTON, outline=GREEN if skip else EDGE)
-            d.text(((b[0] + b[2]) / 2, top + 20), f"Skip cards I have: {'ON' if skip else 'OFF'}", font=self.f["button"],
-                   fill=GREEN if skip else TEXT, anchor="mm")
+            b = (box[2] + 8, top, self.W - p, top + h)
+            d.rounded_rectangle(b, radius=12, fill=(30, 70, 44) if skip else BUTTON, outline=GREEN if skip else None, width=2)
+            d.ellipse((b[0] + 14, top + 19, b[0] + 28, top + 33), fill=GREEN if skip else BG)
+            d.text((b[0] + 38, top + h / 2), "Skip cards I have", font=self.f["button"], fill=GREEN if skip else TEXT, anchor="lm")
             buttons.append((*b, "skip_owned"))
-            return top + 50
-        x = box[2] + 14
-        d.ellipse((x, top + 9, x + 10, top + 19), fill=GREEN if on else RED)
-        d.text((x + 16, top + 14), "Scanning: ON" if on else "Scanning: OFF", font=self.f["button"],
-               fill=GREEN if on else TEXT, anchor="lm")
-        d.text((x, top + 32), "scans when a card holds still" if on else "SPACE scans one card",
-               font=self.f["small"], fill=MUTED, anchor="lm")
-        return top + 50
+        return top + h + 12
 
     def _last_card(self, img, d, v, buttons, top):
-        p = 16
-        last = v["last"]
+        p, last = 16, v["last"]
+        d.rounded_rectangle((p, top, self.W - p, top + 262), radius=14, fill=CARD_BG, outline=EDGE)
         if last is None:
-            d.rounded_rectangle((p, top, self.W - p, top + 250), radius=12, fill=CARD_BG, outline=EDGE)
-            d.text((self.W / 2, top + 95), "Put a card in the box", font=self.f["name"], fill=TEXT, anchor="mm")
-            for i, line in enumerate(["Press Start Scan, then it scans by itself" if not v.get("auto_scan") else
-                                      "It scans by itself when the card holds still.",
-                                      "Take it away (or drop the next one on top)",
-                                      "and keep going."]):
-                d.text((self.W / 2, top + 130 + i * 20), line, font=self.f["small"], fill=MUTED, anchor="mm")
-            return top + 262
-        d.rounded_rectangle((p, top, self.W - p, top + 250), radius=12, fill=CARD_BG, outline=EDGE)
-        iw, ih = 148, 206
-        self._paste(img, last["image"], p + 10, top + 10, iw, ih)
+            self._icon(d, self.W / 2, top + 84, "camera", 56, MUTED)
+            d.text((self.W / 2, top + 146), "Put a card in the box", font=self.f["name"], fill=TEXT, anchor="mm")
+            d.text((self.W / 2, top + 178), "Hold it still. It scans by itself." if v.get("auto_scan") else "Then press Start",
+                   font=self.f["body"], fill=MUTED, anchor="mm")
+            return top + 274
+        iw, ih = 143, 200
+        self._paste(img, last["image"], p + 10, top + 10, iw, ih, radius=8)
         buttons.append((p + 10, top + 10, p + 10 + iw, top + 10 + ih, "view_last"))  # click = large viewer
-        x = p + 10 + iw + 14
+        x = p + 10 + iw + 16
         width = self.W - p - 10 - x
-        y = top + 12
+        y = top + 14
         for line in self._wrap2(last["name"], self.f["name"], width):
             d.text((x, y), line, font=self.f["name"], fill=TEXT)
-            y += 25
-        d.text((x, y + 2), self._fit(last["set_name"], self.f["small"], width), font=self.f["small"], fill=MUTED)
-        y += 22
-        rc = RARITY.get(last["rarity"], MUTED)
-        d.ellipse((x, y + 5, x + 9, y + 14), fill=rc)
-        d.text((x + 15, y), f"{last['set_code'].upper()} #{last['number']} · {last['rarity']}", font=self.f["small"], fill=MUTED)
-        y += 26
-        foil = last["finish"] != "nonfoil"
-        cx = self._chip(d, x, y, last["finish"].upper() if foil else "NON-FOIL", YELLOW if foil else MUTED)
-        uncertain = last.get("uncertain")
-        if uncertain:
-            self._chip(d, cx, y, "PRINTING UNCERTAIN", YELLOW)
-        y += 32
-        price = last["price"]
+            y += 26
+        uncertain, price = last.get("uncertain"), last["price"]
         # An uncertain printing's price is provisional ("~"): the cheapest regular printing was assumed.
-        ptxt = ("~" if uncertain else "") + _money(v, price)
-        d.text((x, y), ptxt, font=self.f["price"], fill=YELLOW if uncertain else (GOLD if price >= HIGH_VALUE else TEXT))
-        y += 42
-        parts = []
-        if last.get("card_conf") is not None:
-            parts.append(f"card {last['card_conf']:.0%}")
-        if last.get("chosen"):
-            parts.append("printing chosen by you")
-        elif last.get("printing_conf") is not None:
-            parts.append(f"printing {last['printing_conf']:.0%}")
-        elif last["printings"] > 1:
-            parts.append(f"printing {last['printing']} of {last['printings']}")
-        if parts:
-            d.text((x, y), self._fit(" · ".join(parts), self.f["small"], width), font=self.f["small"],
-                   fill=YELLOW if uncertain else MUTED)
-        if last.get("how"):
-            d.text((x, y + 18), f"recognised by {last['how']}", font=self.f["small"], fill=MUTED)
+        d.text((x, y + 4), ("~" if uncertain else "") + _money(v, price), font=self.f["price"],
+               fill=YELLOW if uncertain else (GOLD if price >= HIGH_VALUE else TEXT))
+        y += 48
+        for line in self._wrap2(last["set_name"], self.f["small"], width):
+            d.text((x, y), line, font=self.f["small"], fill=MUTED)
+            y += 19
+        d.ellipse((x, y + 5, x + 9, y + 14), fill=RARITY.get(last["rarity"], MUTED))
+        d.text((x + 15, y), f"{last['set_code'].upper()} #{last['number']}", font=self.f["small"], fill=MUTED)
+        y += 26
+        cx = self._chip(d, x, y, last["finish"].title(), YELLOW) if last["finish"] != "nonfoil" else x
+        if uncertain:
+            self._chip(d, cx, y, "Which version?", YELLOW)
         # Buttons along the bottom of the card block, under the picture.
-        labels = [("‹ Print", "prev", False, False), ("Print ›", "next", False, False),
-                  ("Choose", "choose", False, bool(uncertain)), ("Foil", "foil", False, False),
-                  ("Remove", "remove", True, False)]
-        bx, by = p + 10, top + 224
-        n = len(labels)
-        bw = (self.W - 2 * p - 20 - (n - 1) * 6) / n
-        for i, (label, action, danger, primary) in enumerate(labels):
-            x0 = bx + i * (bw + 6)
-            self._button(d, (int(x0), by, int(x0 + bw), by + 22), label, action, buttons, danger=danger,
-                         primary=primary)
-        return self._have(d, last, buttons, top + 256) if last.get("have") else top + 262
+        by, bx = top + 218, p + 10
+        for w, label, action, icon in ((36, "", "prev", "back"), (112, "Version", "choose", None), (36, "", "next", "right"),
+                                       (84, "Foil", "foil", "star"), (0, "Remove", "remove", None)):
+            x1 = bx + w if w else self.W - p - 10
+            self._button(d, (bx, by, x1, by + 36), label, action, buttons, danger=action == "remove", icon=icon,
+                         primary=action == "choose" and bool(uncertain), on=action == "foil" and last["finish"] != "nonfoil")
+            bx = x1 + 6
+        return self._have(d, last, buttons, top + 270) if last.get("have") else top + 274
 
     def _have(self, d, last, buttons, top):
-        """NEW / YOU HAVE IT / EXTRA COPY, straight under the last card."""
+        """New / You have it / Extra copy, straight under the last card."""
         p = 16
         kind, text = last["have"]
-        title, colour, fill = {"new": ("NEW", GREEN, (22, 62, 44)), "spare": ("YOU HAVE IT", YELLOW, (70, 56, 24)),
-                               "copy": ("EXTRA COPY", (130, 185, 255), (28, 48, 84))}[kind]
+        title, colour, fill = {"new": ("New", GREEN, (22, 62, 44)), "spare": ("You have it", YELLOW, (70, 56, 24)),
+                               "copy": ("Extra copy", (130, 185, 255), (28, 48, 84))}[kind]
         d.rounded_rectangle((p, top, self.W - p, top + 34), radius=10, fill=fill)
         d.text((p + 12, top + 17), title, font=self.f["name"], fill=colour, anchor="lm")
         x, right = p + 24 + self.f["name"].getlength(title), self.W - p - 12
@@ -344,102 +321,95 @@ class Panel:
 
     def _recent(self, img, d, v, top, bottom):
         p = 16
-        d.text((p, top), "RECENT", font=self.f["label"], fill=MUTED)
+        if bottom - top < 60 or not (v["recent"] or v.get("skipped")):
+            return
+        d.text((p, top), "Before that", font=self.f["label"], fill=MUTED)
         if v.get("skipped") and v.get("show_destination"):
-            label = f"{v['skipped']} skipped - show"
-            w = self.f["label"].getlength(label) + 20
-            self._button(d, (int(self.W - p - w), top - 4, self.W - p, top + 16), label, "show_skipped", self._buttons)
-        y = top + 20
-        row_h = 30
+            label = f"{v['skipped']} skipped"
+            w = self.f["button"].getlength(label) + 24
+            self._button(d, (int(self.W - p - w), top - 6, self.W - p, top + 20), label, "show_skipped", self._buttons)
+        y, row_h = top + 24, 46
         for r in v["recent"]:
-            if y + row_h > bottom:
+            if y + row_h - 4 > bottom:
                 break
-            self._paste(img, r["image"], p, y, 20, 28, radius=3)
+            self._paste(img, r["image"], p, y, 30, 42, radius=4)
             price = r["price"]
             ptxt = _money(v, price)
             pw = self.f["row"].getlength(ptxt)
-            name = ("Skipped: " if r.get("skipped") else "") + r["name"] + (f" ({r['finish']})" if r["finish"] != "nonfoil" else "") + \
-                (" - printing?" if r.get("uncertain") else "")
-            d.text((p + 30, y + 14), self._fit(name, self.f["row"], self.W - 2 * p - 30 - pw - 60), font=self.f["row"],
-                   fill=TEXT, anchor="lm")
-            d.text((self.W - p - pw - 10, y + 14), r["set_code"].upper(), font=self.f["small"], fill=MUTED, anchor="rm")
-            d.text((self.W - p, y + 14), ptxt, font=self.f["row"], fill=GOLD if price >= HIGH_VALUE else MUTED, anchor="rm")
+            d.text((p + 42, y + 21), self._fit(r["name"], self.f["row"], self.W - 2 * p - 52 - pw - 26), font=self.f["row"],
+                   fill=MUTED if r.get("skipped") else TEXT, anchor="lm")
+            if r.get("uncertain"):
+                self._icon(d, self.W - p - pw - 14, y + 21, "why", 14, YELLOW)
+            elif r["finish"] != "nonfoil":
+                self._icon(d, self.W - p - pw - 14, y + 21, "star", 14, YELLOW)
+            d.text((self.W - p, y + 21), ptxt, font=self.f["row"], fill=GOLD if price >= HIGH_VALUE else MUTED, anchor="rm")
             y += row_h
-        if not v["recent"]:
-            d.text((p, y + 4), "Nothing yet", font=self.f["small"], fill=MUTED)
 
     def _destination(self, d, buttons):
-        """Where 'Add to Collection' puts the scanned cards, and the button itself."""
-        dest = self.f
-        p = 16
-        y = self.H - 90
-        v = self._view
+        """Where 'Add' puts the scanned cards, and the button itself."""
+        p, y, v = 16, self.H - 116, self._view
         pending = v.get("pending", 0)
-        name = v.get("destination") or "Main Collection"
-        label = f"To: {name}"
         lw = self.W - 2 * p - 190
-        box = (p, y, p + lw, y + 34)
-        d.rounded_rectangle(box, radius=8, fill=BUTTON if v.get("can_choose_destination") else CARD_BG)
-        d.text((p + 10, y + 17), self._fit(label, dest["button"], lw - 30), font=dest["button"], fill=TEXT, anchor="lm")
+        box = (p, y, p + lw, y + 44)
+        d.rounded_rectangle(box, radius=10, fill=BUTTON if v.get("can_choose_destination") else CARD_BG)
+        self._icon(d, p + 20, y + 23, "collection", 18, MUTED)
+        d.text((p + 38, y + 22), self._fit(v.get("destination") or "Main Collection", self.f["button"], lw - 62), font=self.f["button"], fill=TEXT, anchor="lm")
         if v.get("can_choose_destination"):
-            cx, cy = p + lw - 14, y + 17
-            d.polygon([(cx - 4, cy - 2), (cx + 4, cy - 2), (cx, cy + 3)], fill=MUTED)
+            cx, cy = p + lw - 14, y + 22
+            d.polygon([(cx - 5, cy - 3), (cx + 5, cy - 3), (cx, cy + 4)], fill=MUTED)
             buttons.append((*box, "destination"))
-        bx = p + lw + 6
-        self._button(d, (bx, y, self.W - p, y + 34), f"Add {pending} to Collection" if pending else "Add to Collection",
-                     "add_collection", buttons, primary=bool(pending))
+        self._button(d, (p + lw + 6, y, self.W - p, y + 44), f"Save {pending} card{'s' if pending != 1 else ''}" if pending else "Save cards",
+                     "add_collection", buttons, primary=bool(pending), icon="add")
 
     def _deck_header(self, d, v):
         """Scan Deck / Scan Commander mode: what we're scanning into, and progress."""
         dm = v["deck_mode"]
         p = 16
         if dm["kind"] == "commander":
-            self._chip(d, p, 10, "SCAN THE " + ("PARTNER" if dm.get("partner") else "COMMANDER"), YELLOW)
+            self._chip(d, p, 8, "Scan the " + ("partner" if dm.get("partner") else "commander"), YELLOW)
             d.text((p, 38), self._fit(dm["name"], self.f["name"], self.W - 2 * p), font=self.f["name"], fill=TEXT)
             d.text((p, 64), "Put the commander in the box", font=self.f["small"], fill=MUTED)
-            d.line((p, 84, self.W - p, 84), fill=BUTTON, width=1)
             return
-        chip_x = self.W - p - (self.f["label"].getlength("SCANNING" if v.get("auto_scan") else "SCANNER OFF") + 30)
+        chip_x = self.W - p - (self.f["label"].getlength("Scanning" if v.get("auto_scan") else "Off") + 34)
         self._scan_chip(d, chip_x, 8, v)
-        x = self._chip(d, p, 8, "CHECKING DECK" if dm.get("check") else "SCANNING DECK", YELLOW)
-        d.text((x + 4, 18), self._fit(dm["name"], self.f["button"], chip_x - x - 14), font=self.f["button"],
+        x = self._chip(d, p, 8, "Checking" if dm.get("check") else "Deck", YELLOW)
+        d.text((x + 4, 20), self._fit(dm["name"], self.f["button"], chip_x - x - 14), font=self.f["button"],
                fill=TEXT, anchor="lm")
         n, size = dm["count"], dm["size"]
         if n == size:
-            text, colour = f"{n} / {size}  complete", GREEN
+            text, colour = f"{n} / {size}  done", GREEN
         elif n > size:
             text, colour = f"{n} / {size}  too many", YELLOW
         else:
             text, colour = f"{n} / {size}", TEXT
-        d.text((p, 34), text, font=self.f["big"], fill=colour)
-        d.text((self.W - p, 34), _money(v, dm["value"]), font=self.f["big"], fill=TEXT, anchor="ra")
-        d.text((p, 68), self._fit(f"Commander: {dm['commander']}  -  {dm['unique']} unique", self.f["small"],
+        d.text((p, 32), text, font=self.f["big"], fill=colour)
+        d.text((self.W - p, 32), _money(v, dm["value"]), font=self.f["big"], fill=TEXT, anchor="ra")
+        d.text((p, 68), self._fit(dm["commander"], self.f["small"],
                                   self.W - 2 * p), font=self.f["small"], fill=MUTED)
-        d.line((p, 86, self.W - p, 86), fill=BUTTON, width=1)
 
     def _deck_footer(self, d, buttons, v):
         dm = v["deck_mode"]
         p = 16
-        y = self.H - 90
+        y = self.H - 116
         if dm["kind"] == "commander":
-            self._button(d, (p, y, self.W - p, y + 34), "Cancel", "cancel_commander", buttons)
+            self._button(d, (p, y, self.W - p, y + 44), "Cancel", "cancel_commander", buttons, icon="no")
             return
         half = (self.W - 2 * p - 6) * 0.62
-        self._button(d, (p, y, p + half, y + 34), "See what changed" if dm.get("check") else "Finish scan", "finish_deck", buttons, primary=True)
-        self._button(d, (p + half + 6, y, self.W - p, y + 34), "Pause", "pause_deck", buttons)
+        self._button(d, (p, y, p + half, y + 44), "See what changed" if dm.get("check") else "Finish", "finish_deck", buttons, primary=True, icon="yes")
+        self._button(d, (p + half + 6, y, self.W - p, y + 44), "Pause", "pause_deck", buttons, icon="pause")
 
     def _footer_buttons(self, d, buttons):
-        p, gap = 16, 6
-        y = self.H - 46
-        items = [("Export", "export", True), ("Lock set", "lock", False), ("New list", "new", False),
-                 ("Camera", "camera", False), ("Background", "bg_menu", False)]
-        widths = [self.f["button"].getlength(label) + 16 for label, _, _ in items]
-        extra = (self.W - 2 * p - gap * (len(items) - 1) - sum(widths)) / len(items)
-        x0 = p
-        for (label, action, primary), w in zip(items, widths):
-            w += extra
-            self._button(d, (int(x0), y, int(x0 + w), y + 32), label, action, buttons, primary=primary)
-            x0 += w + gap
+        """The rarer things: a picture with one word under it."""
+        p, gap, y = 16, 6, self.H - 64
+        items = [("Export", "export", "send"), ("One set", "lock", "lock"), ("New list", "new", "list"),
+                 ("Camera", "camera", "camera"), ("Backdrop", "bg_menu", "page")]
+        w = (self.W - 2 * p - gap * (len(items) - 1)) / len(items)
+        for i, (label, action, icon) in enumerate(items):
+            x = p + i * (w + gap)
+            d.rounded_rectangle((x, y, x + w, y + 56), radius=10, fill=CARD_BG)
+            self._icon(d, x + w / 2, y + 19, icon, 20, TEXT)
+            d.text((x + w / 2, y + 42), label, font=self.f["label"], fill=MUTED, anchor="mm")
+            buttons.append((int(x), y, int(x + w), y + 56, action))
 
     def _background_menu(self, img, d, v, buttons, top):
         p = 16
@@ -447,29 +417,24 @@ class Panel:
         d.text((p, top), "Background", font=self.f["name"], fill=YELLOW)
         y = top + 34
         state = bg.get("state")
-        status = {"ok": ("Learned - empty playmat is ignored.", GREEN),
-                  "check": ("Saved background doesn't match what the camera sees now.", YELLOW),
-                  "stale": ("Saved background is for a different camera or scan box.", YELLOW)}.get(
-            state, ("No background learned - auto-scan is off.", RED))
+        status = {"ok": ("Learned. All good.", GREEN), "check": ("The table looks different now.", YELLOW),
+                  "stale": ("The camera or the box has moved.", YELLOW)}.get(state, ("Not learned yet.", RED))
         d.text((p, y), status[0], font=self.f["body"], fill=status[1])
-        y += 24
+        y += 40
+        for n, line in enumerate(("Take every card out of the box", "Press Learn"), 1):
+            d.ellipse((p, y, p + 30, y + 30), fill=BUTTON_HI)
+            d.text((p + 15, y + 15), str(n), font=self.f["button"], fill=TEXT, anchor="mm")
+            d.text((p + 42, y + 15), line, font=self.f["body"], fill=TEXT, anchor="lm")
+            y += 40
         if bg.get("saved_at"):
-            d.text((p, y), f"Learned {bg['saved_at']}  ·  camera {bg.get('camera')}  ·  box {bg.get('zone_text', '')}",
-                   font=self.f["small"], fill=MUTED)
-            y += 22
-        for line in ["Take every card out of the scan box, then press Learn.",
-                     "The scanner remembers it (also after restarting) and won't",
-                     "treat the empty playmat as a card. Relearn if the camera,",
-                     "the box, the playmat or the lighting changes a lot."]:
-            d.text((p, y + 6), line, font=self.f["small"], fill=TEXT)
-            y += 20
+            d.text((p, y + 4), f"Last learned {bg['saved_at']}", font=self.f["small"], fill=MUTED)
+            y += 24
         y += 18
-        self._button(d, (p, y, self.W - p, y + 36),
-                     "Relearn background (B)" if state else "Learn background (B)", "bg_learn", buttons, primary=True)
-        y += 44
+        self._button(d, (p, y, self.W - p, y + 52), "Learn", "bg_learn", buttons, primary=True, icon="camera")
+        y += 60
         half = (self.W - 2 * p - 6) / 2
-        self._button(d, (p, y, int(p + half), y + 34), "Clear background (K)", "bg_clear", buttons, danger=True)
-        self._button(d, (int(p + half + 6), y, self.W - p, y + 34), "Close", "bg_close", buttons)
+        self._button(d, (p, y, int(p + half), y + 44), "Forget it", "bg_clear", buttons, danger=True)
+        self._button(d, (int(p + half + 6), y, self.W - p, y + 44), "Close", "bg_close", buttons)
 
     def _review(self, img, d, v, buttons, top):
         p = 16
@@ -479,22 +444,21 @@ class Panel:
         self._paste(img, r["image"], p, y, 110, 153)
         x = p + 122
         for i, c in enumerate(r["choices"][:5]):
-            box = (x, y + i * 40, self.W - p, y + i * 40 + 34)
+            box = (x, y + i * 52, self.W - p, y + i * 52 + 46)
             d.rounded_rectangle(box, radius=8, fill=BUTTON)
-            self._paste(img, c["image"], x + 6, box[1] + 3, 20, 28, radius=3)
-            d.text((x + 34, box[1] + 17), f"{i + 1}  " + self._fit(c["name"], self.f["row"], self.W - p - x - 90),
+            self._paste(img, c["image"], x + 6, box[1] + 3, 28, 40, radius=3)
+            d.text((x + 44, box[1] + 23), f"{i + 1}  " + self._fit(c["name"], self.f["row"], self.W - p - x - 72),
                    font=self.f["row"], fill=TEXT, anchor="lm")
-            d.text((self.W - p - 10, box[1] + 17), f"{c['score']:.0f}%", font=self.f["small"], fill=MUTED, anchor="rm")
             buttons.append((*box, f"pick:{i}"))
-        y += 5 * 40 + 6
+        y += 5 * 52 + 6
         half = (self.W - 2 * p - 6) / 2
-        self._button(d, (p, y, int(p + half), y + 32), "Type the name (S)", "search", buttons)
-        self._button(d, (int(p + half + 6), y, self.W - p, y + 32), "Skip (X)", "skip", buttons)
+        self._button(d, (p, y, int(p + half), y + 46), "Type it", "search", buttons, icon="edit")
+        self._button(d, (int(p + half + 6), y, self.W - p, y + 46), "Skip", "skip", buttons, icon="no")
 
     def _typing(self, img, d, v, buttons, top):
         p = 16
         t = v["typing"]
-        title = "Type the card name" if t["kind"] == "search" else "Lock to a set (code, empty = any)"
+        title = "Type the card name" if t["kind"] == "search" else "Only scan one set (its code)"
         d.text((p, top), title, font=self.f["name"], fill=YELLOW)
         y = top + 34
         d.rounded_rectangle((p, y, self.W - p, y + 38), radius=8, fill=(14, 15, 18), outline=BUTTON_HI)
@@ -509,7 +473,7 @@ class Panel:
                    fill=GREEN if sel else TEXT, anchor="lm")
             buttons.append((*box, f"sugg:{i}"))
             y += 40
-        d.text((p, y + 6), "ENTER = ok    ESC = cancel" + ("    Up / Down = choose" if t["kind"] == "search" else ""),
+        d.text((p, y + 6), "Enter = OK     Esc = cancel",
                font=self.f["small"], fill=MUTED)
 
     # ---- main ---------------------------------------------------------------
@@ -536,7 +500,7 @@ class Panel:
             y = self._last_card(img, d, view, buttons, top)
             y = self._scan_control(d, view, buttons, y - 4)
             footer_row = view.get("show_destination") or view.get("deck_mode")
-            self._recent(img, d, view, y + 4, self.H - 96 if footer_row else self.H - 56)
+            self._recent(img, d, view, y + 4, self.H - 122 if footer_row else self.H - 70)
             if view.get("deck_mode"):
                 self._deck_footer(d, buttons, view)
             elif view.get("show_destination"):

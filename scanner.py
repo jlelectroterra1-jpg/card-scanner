@@ -42,7 +42,7 @@ FOOTER_H = 70
 POP_W, POP_H = 394, 550  # the readable card picture beside the mouse
 POP_DELAY = 0.25         # seconds the mouse rests first, so moving across a list doesn't flash cards
 WIN = "Card Scanner"
-NAV_H = 40  # tab bar across the top: Scanner | Collection | Decks | Analyse
+NAV_H = 52  # tab bar across the top: Scanner | Collection | Decks | Analyse
 TABS = [("scanner", "Scanner"), ("collection", "Collection"), ("decks", "Decks"), ("analyse", "Analyse"),
         ("brackets", "Brackets")]
 F_KEYS = {0x700000: "scanner", 0x710000: "collection", 0x720000: "decks", 0x730000: "analyse",
@@ -720,26 +720,26 @@ class Scanner:
         p = Painter(width, NAV_H, NAV_BG)
         x = 12
         for key, label in TABS:
-            w = p.f["tab"].getlength(label) + 30
+            w = p.f["tab"].getlength(label) + 62
             active = key == self.tab
+            colour = (238, 238, 242) if active else UI_MUTED
             if active:
-                p.d.rounded_rectangle((x + 12, NAV_H - 4, x + w - 12, NAV_H - 1), radius=2, fill=GOLD)
-            p.text((x + w / 2, NAV_H / 2), label, font="tab", fill=(238, 238, 242) if active else UI_MUTED,
-                   anchor="mm")
+                p.d.rounded_rectangle((x + 12, NAV_H - 5, x + w - 12, NAV_H - 1), radius=2, fill=GOLD)
+            p.icon(x + 28, NAV_H / 2, "camera" if key == "scanner" else key, 22, GOLD if active else UI_MUTED)
+            p.text((x + 46, NAV_H / 2), label, font="tab", fill=colour, anchor="lm")
             p.hit((x, 0, x + w, NAV_H), ("tab", key))
             x += w + 4
         cur, rate = display_currency(self.settings)
         xr = width - 12
         rate_label = f"1 USD = R{self.settings['usd_zar']:.2f}" if self.settings.get("usd_zar") else "set USD/ZAR rate"
         w = p.f["small"].getlength(rate_label) + 20
-        p.button((xr - w, 7, xr, NAV_H - 7), rate_label, ("rate", None), style="ghost", font="small")
+        p.button((xr - w, 9, xr, NAV_H - 9), rate_label, ("rate", None), style="ghost", font="small")
         xr -= w + 8
         for code in ("ZAR", "USD"):
-            w = 52
-            p.button((xr - w, 7, xr, NAV_H - 7), code, ("currency", code),
+            w = 58
+            p.button((xr - w, 9, xr, NAV_H - 9), code, ("currency", code),
                      style="selected" if cur == code else "ghost", font="label")
             xr -= w + 4
-        p.text((xr - 8, NAV_H / 2), "Show prices in", font="small", fill=UI_MUTED, anchor="rm")
         self._nav_hits = p.hits
         return p.to_bgr()
 
@@ -1185,7 +1185,7 @@ class Scanner:
         if entry.get("skipped"):
             self.set_status(f"Skipped {ascii_text(top['name'])} - you have it: {ascii_text(entry['have']['text'])}", YELLOW)
         elif entry.get("printing_uncertain"):
-            self.set_status(f"+ {ascii_text(top['name'])} - printing uncertain (Choose to pick it)", YELLOW)
+            self.set_status(f"+ {ascii_text(top['name'])} - which version? Press Version", YELLOW)
         else:
             self.set_status(f"+ {ascii_text(top['name'])}", GREEN)
 
@@ -1300,7 +1300,7 @@ class Scanner:
             if self.background is None and not self.drag:
                 put(canvas, "Clear the box, then press B", (x0 + px(6), y0 + px(22)), YELLOW, 0.55)
             elif not self.auto_scan and not self.drag:
-                put(canvas, "SCANNER OFF - P to start", (x0 + px(6), y0 + px(22)), GREY, 0.55)
+                put(canvas, "Scanner off", (x0 + px(6), y0 + px(22)), GREY, 0.55)
             elif self.locked and not self.busy and not self.drag:
                 put(canvas, "Scanned - waiting for next card", (x0 + px(6), y0 + px(22)), GREY, 0.5)
         else:
@@ -1319,15 +1319,12 @@ class Scanner:
             p.d.ellipse((14, 16, 24, 26), fill=tuple(self.status_color[::-1]))
             p.text((34, 21), self.status, font="name", anchor="lm", width=VIEW_W - 50)
             x = 14
-            for k, what in (("P", "start / stop"), ("Space", "scan one"), ("R", "same card again"),
-                            ("B", "learn background"), ("C", "next / reload camera"), ("Q", "quit")):
-                w = p.f["label"].getlength(k) + 14
-                p.d.rounded_rectangle((x, 42, x + w, 61), radius=5, fill=BUTTON)
-                p.text((x + w / 2, 51), k, font="label", anchor="mm")
-                p.text((x + w + 6, 51), what, font="small", fill=UI_MUTED, anchor="lm")
-                x += w + 6 + p.f["small"].getlength(what) + 16
-            p.text((x, 51), "Drag the video to move the box", font="small", fill=UI_MUTED, anchor="lm",
-                   width=VIEW_W - x - 8)
+            for k, what in (("P", "Start or stop"), ("Space", "Scan one card"), ("R", "Same card again"), ("Mouse", "Draw a new box")):
+                w = p.f["button"].getlength(k) + 20
+                p.d.rounded_rectangle((x, 46, x + w, 74), radius=7, fill=BUTTON)
+                p.text((x + w / 2, 60), k, font="button", anchor="mm")
+                p.text((x + w + 8, 60), what, font="body", fill=UI_MUTED, anchor="lm")
+                x += w + 8 + p.f["body"].getlength(what) + 24
             self._footer = (key, p.to_bgr())
         return self._footer[1]
 

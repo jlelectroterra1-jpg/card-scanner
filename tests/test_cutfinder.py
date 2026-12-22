@@ -270,9 +270,12 @@ class ScreenTests(Base):
         orig = p.text
         p.text = lambda xy, t, *a, **k: (out.append(str(t)), orig(xy, t, *a, **k))
         sc._swaps(p, 372, 1384, 52)
-        joined = " ".join(out)
-        for word in ("OUT", "IN", "WHY OUT", "WHY IN", "WHAT YOU LOSE", "WHAT IMPROVES", "NET:"):
+        sc.click(0, 0, [(0, 0, 1, 1, next(h[4] for h in p.hits if h[4] == ("why", 0)))])  # the reasons are behind Why?
+        dlg = sc.app.dialog
+        joined = " ".join(out + dlg.message)
+        for word in ("Why out", "Why in", "You lose", "You gain", "All in all"):
             self.assertIn(word, joined)
+        self.assertIn(("pin", res["swaps"][0]["out"]), [b[1] for b in dlg.buttons])
         self.assertNotIn("%", joined)  # no uncalibrated percentages
         self.assertTrue(any(h[4] == ("toggle", 0) for h in p.hits))
 

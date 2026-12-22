@@ -287,7 +287,7 @@ class OwnershipTests(Base):
         sc = screen(self.db, self.st, res, d)
         p, out = texts()
         sc._consider(p, 372, 1384, 52)
-        self.assertIn("No strong upgrades found in your available Collection.", out)
+        self.assertIn("No strong upgrades found in your cards.", out)
         self.assertTrue(any(h[4] == ("explore_all", None) for h in p.hits))
 
 
@@ -421,7 +421,7 @@ class ScreenTests(Base):
         p, out = texts()
         sc._consider(p, 372, 1384, 52)
         joined = " ".join(out)
-        self.assertIn("Cards worth considering", joined)
+        self.assertIn("Needs:", joined)
         self.assertNotIn("confidence", joined.lower().replace("lower-confidence", ""))  # no numeric score shown
         idx = cards[0][1]
         name = res["considered"][idx]["name"]

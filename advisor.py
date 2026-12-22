@@ -16,6 +16,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 
 import analyser
 import brackets
@@ -64,7 +65,7 @@ Write for a player, in plain English, no jargon you do not explain. Answer with 
  "cards": [{"name": "card in the deck", "does": "one short sentence: what it does in this deck", "with": ["1 to 3 cards"],
             "rating": "core, good, ok or weak"}],
  "problems": [{"title": "short name", "detail": "one sentence, at most 16 words", "cards": ["cards in the deck this is about"]}],
- "swaps": [{"cut": "name", "add": "name", "fixes": "title of the problem it fixes", "why": "what you gain, one or two short sentences",
+ "swaps": [{"cut": "name", "add": "name", "fixes": "title of the problem it fixes", "short": "the main reason in at most 9 easy words", "why": "what you gain, one or two short sentences",
             "loss": "what the cut card did that you give up, at most 14 words", "with": ["1 to 3 cards in the deck the new card works with"]}],
  "buy": [{"add": "name", "cut": "card it would replace", "why": "one short sentence", "with": ["1 to 3 cards in the deck"]}]}
 Give the 2 or 3 biggest problems."""
@@ -84,7 +85,7 @@ the 2 or 3 biggest problems again, corrected against the card text: a card you d
 Plain English for a player, who never saw the first version: put things right in "why" without saying it was corrected or checked.
 Answer with ONLY this JSON:
 {"swaps": [{"cut": "name", "add": "name", "case_for_cut_card": "best reason to keep it, one sentence", "keep": true,
-            "why": "what you gain, checked, at most 40 words", "loss": "what the CUT card did that you give up, at most 14 words"}],
+            "short": "the main reason, checked, in at most 9 easy words", "why": "what you gain, checked, at most 40 words", "loss": "what the CUT card did that you give up, at most 14 words"}],
  "cards": [{"name": "card in the deck", "does": "corrected sentence", "with": ["1 to 3 cards"], "rating": "core, good, ok or weak"}],
  "plan": "how the deck wins, in two short sentences, at most 45 words together",
  "problems": [{"title": "short name", "detail": "one sentence, at most 16 words", "cards": ["cards in the deck this is about"]}]}"""
@@ -421,7 +422,7 @@ def ask(b, goal="improve", plan_note="", history="", send=_claude, step=lambda t
             for s in swaps:
                 v = said.get((s["cut"], s["add"])) or {}
                 if v.get("keep") is True and (must is not None or cards.get(s["cut"], {}).get("rating") != "core"):
-                    kept.append(dict(s, why=v.get("why") or s["why"], loss=v.get("loss") or s.get("loss") or ""))
+                    kept.append(dict(s, short=str(v.get("short") or s.get("short") or ""), why=v.get("why") or s["why"], loss=v.get("loss") or s.get("loss") or ""))
                 else:
                     dropped.append(dict(cut=s["cut"], add=s["add"], why=str(v.get("case_for_cut_card") or "")))
             swaps, over, _ = check(b, dict(swaps=kept), target)  # again: a thrown-out swap may have made room for another
@@ -476,9 +477,40 @@ def get_swaps(udb, store, deck_id, goal, step=lambda text: None):
     facts = brief(udb, store, deck_id, player_stats(rows) if stats_on else None, state.get("edhrec"))
     notes = "\n".join(f"- {n['card']}: {n['said']}" for n in state.get("notes", []))
     result = ask(facts, goal, state.get("plan_note", ""), notes, step=step)
+    result.update(when=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), stamps=[list_stamp(rows)])
     results = dict(load_state(udb, deck_id).get("results") or {})
     save_state(udb, deck_id, results=dict(results, **{("down" if result["down"] else "") + str(result["target"]): result}))
     return result
+
+
+def saved_swaps(udb, deck_id, now, rows):
+    """Every answer kept for this deck that fits the bracket it is in now, newest first:
+    [dict(goal, key, result, swaps, fresh, when)]. fresh: the card list is still the one Claude read."""
+    state = load_state(udb, deck_id)
+    results = state.get("results") or ({str(now): state["result"]} if state.get("result") else {})  # one answer, from before you could choose
+    names, stamp, out = {r["card_name"] for r in rows}, list_stamp(rows), {}
+    for goal in list(TARGET) + [n for n in (2, 3, 4) if n < now]:
+        target = target_for(goal, now)
+        key = ("down" if target < now else "") + str(target)
+        if key in results and key not in out:
+            res = results[key]
+            out[key] = dict(goal=goal, key=key, result=res, swaps=still_possible(udb, deck_id, names, res.get("swaps") or []),
+                            fresh=stamp in (res.get("stamps") or [state.get("confirmed")]), when=res.get("when"))
+    age = {k: i for i, k in enumerate(results)}
+    return sorted(out.values(), key=lambda s: (bool(s["swaps"]), s["when"] or "", age[s["key"]]), reverse=True)
+
+
+def list_changed(udb, deck_id, rows, before):
+    """You made swaps from the app's own list: the saved answers are still about this deck.
+    before: the card list's stamp just before."""
+    stamp, state = list_stamp(rows), load_state(udb, deck_id)
+    changes = {}
+    if state.get("confirmed") == before:
+        changes["confirmed"] = stamp
+    if state.get("results"):
+        changes["results"] = {k: dict(r, stamps=r["stamps"] + [stamp]) if before in r.get("stamps", []) else r for k, r in state["results"].items()}
+    if changes:
+        save_state(udb, deck_id, **changes)
 
 
 def still_possible(udb, deck_id, names, swaps):
