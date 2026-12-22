@@ -389,6 +389,20 @@ analysis),
 (picture recognition of small, blurry cards) and
 `python tests/test_scanner_smoke.py` (auto-scan loop).
 
+## Test my deck (playtest.py, playtest_view.py)
+Press **Test** on a deck, in the PC app or the web app. Everything runs on this PC, without AI or internet.
+
+- **Opening hand:** draw 7, keep or take a new hand (the first new one is free, later ones cost a card), then draw turn by turn.
+- **Quick games:** 1,000 simple solo games in under a second: good first hands, lands, wrong colours, the commander's turn, mana.
+- **Combos:** how often you have all the pieces by turn 5, 8 and 10, counting tutors. It does not check that the combo works.
+- **Real games:** one hidden game against each of 50 decks (your own others, then ready-made Commander decks) with
+  [Forge](https://github.com/Card-Forge/forge). It takes about 7 minutes in the background. Its computer player is weaker than
+  a person, most of all with combos, so compare two tests of your own rather than trusting one number.
+
+Forge is optional and not part of this project: unpack Forge into `data/forge/app` and Java 17 or newer into `data/forge/java`,
+and put `userDir=../user/` and `cacheDir=../cache/` in `data/forge/app/forge.profile.properties`. Games are one against one:
+games with four computer players often ran out of time.
+
 ## Your decks on your phone (phone/, webapp.py)
 Double-click **Start Web App.bat**. Your decks open in the browser; **On my phone** shows a code to scan with the
 phone (same Wi-Fi, PC on, window left open). It shows each deck's cards, bracket estimate, mana curve, card types, colours

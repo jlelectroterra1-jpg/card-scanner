@@ -145,5 +145,26 @@ dialog img.code { border-radius: 14px; width: 260px; margin: auto; }
   background: #2b3347; border-radius: 14px; padding: 6px 6px 6px 16px; display: flex; align-items: center; gap: 4px; box-shadow: 0 6px 24px #000a; }
 #toast[hidden] { display: none; }
 #toast button { min-height: 44px; min-width: 44px; padding: 0 12px; color: var(--gold); font-weight: 600; }
+/* test */
+.deal { display: flex; justify-content: space-between; font-size: 19px; margin-bottom: 10px; }
+.hand { grid-template-columns: repeat(auto-fill, minmax(min(29%, 150px), 1fr)); margin-bottom: 6px; }
+.pair-of { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; max-width: 520px; margin: auto; }
+.facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(135px, 1fr)); gap: 10px; margin: 12px 0; }
+.fact { background: var(--line); border-top: 6px solid var(--mark); border-radius: 14px; padding: 12px 6px; text-align: center; display: grid; justify-items: center; gap: 2px; font-weight: 700; }
+.fact b { font-size: 30px; line-height: 1.2; } .fact b, .fact .icon { color: var(--mark); }
+.good { --mark: var(--green); } .fair { --mark: var(--b3); } .bad { --mark: var(--red); }
+.two { columns: 330px 2; }
+.tip { background: var(--line); border-radius: 12px; padding: 12px 14px; margin-bottom: 8px; font-weight: 700; display: flex; gap: 10px; align-items: center; }
+.tip .icon { color: var(--b3); } .tip.yes .icon { color: var(--green); }
+.odds { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 16px; border-top: 1px solid #ffffff1a; padding: 12px 0; margin-top: 8px; }
+.odds .tokens { grid-template-columns: repeat(auto-fit, 60px); min-width: 130px; flex: 1; }
+.by { display: flex; gap: 12px; text-align: center; font-size: 14px; color: var(--soft); }
+.by b { display: block; font-size: 23px; color: var(--text); } .by b.have { color: var(--green); } .by b.gold { color: var(--gold); }
+.score { display: flex; height: 32px; background: var(--hi); border-radius: 12px; overflow: hidden; margin: 12px 0; }
+.score i { display: grid; place-items: center; font: inherit; font-weight: 700; color: #14181c; background: var(--soft); }
+.score .won { background: var(--green); } .score .lost { background: var(--red); }
+.count { text-align: center; } .count b { font-size: 30px; }
+@media (max-width: 480px) { .tabs a { gap: 5px; font-size: 15px; } }
+
 footer { text-align: center; color: #8f98ab; font-size: 12px; padding: 10px 16px calc(18px + env(safe-area-inset-bottom)); }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }

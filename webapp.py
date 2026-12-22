@@ -24,6 +24,7 @@ import advisor
 import analyser
 import brackets
 import deckrules
+import playtest
 from currency import money
 from decks import DeckStore
 from decks_view import advisor_short, when
@@ -118,6 +119,16 @@ def act(path, what, deck_id, said):
             if (db.last_applied(deck_id) or {}).get("id") != said.get("undo"):
                 raise advisor.AdviceError("The deck has changed since. Undo it in the PC app instead.")
             analyser.undo_last(db, store, deck_id)
+        elif what == "test" and said.get("do") in ("solo", "start", "stop"):
+            try:
+                if said["do"] == "solo":
+                    playtest.solo(db, store, deck_id)
+                elif said["do"] == "start":
+                    playtest.start_games(path, db, store, deck_id)
+                elif deck_id in playtest.MATCHES:
+                    playtest.MATCHES[deck_id].stop()
+            except ValueError as e:
+                raise advisor.AdviceError(str(e)) from None
         else:
             return None
         return dict(ok=True)
@@ -285,6 +296,27 @@ class Decks:
                     groups=[dict(name=g, count=sum(c["qty"] for c in groups[g]), cards=groups[g]) for g in order if g in groups],
                     **stats(main))
 
+    def test(self, deck_id):
+        """Everything the Test page shows. The hands are shuffled on the page itself."""
+        if not self.db.deck(deck_id):
+            return None
+        cards, leaders = playtest.read_deck(self.db, self.store, deck_id)
+        kept, stamp, match = playtest.load(self.db, deck_id), advisor.list_stamp(coached(self.store, deck_id)), playtest.MATCHES.get(deck_id)
+        out = dict(cards=[dict(id=c["id"], name=c["name"], land=c["land"]) for c in cards], ids={c["name"]: c["id"] for c in cards + leaders},
+                   turns=playtest.COMBO_TURNS, total=playtest.OPPONENTS, forge=None, solo=None, ready=bool(playtest.forge_files()), playing=None, error="")
+        for part in ("solo", "forge"):
+            if kept.get(part):
+                out[part] = dict(kept[part], fresh=kept[part]["stamp"] == stamp, when=when(kept[part]["when"]))
+                out[part].pop("games" if part == "forge" else "stamp")
+        if out["solo"]:
+            out["solo"]["tips"] = [dict(icon=i, text=t) for i, t in playtest.tips(kept["solo"])]
+        if match:
+            out["error"] = match.error
+            if not match.done:
+                r = match.summary()
+                out["playing"] = dict(total=match.total, **{k: r[k] for k in ("played", "won", "lost", "draws", "failed")})
+        return out
+
     def tokens(self, deck_id):
         try:
             return dict(tokens=deck_tokens([r for r in self._cards(deck_id) if r["role"] in IN_DECK]))
@@ -393,7 +425,7 @@ class Handler(SimpleHTTPRequestHandler):
                 if m[1] == "img":
                     return self.picture(db, m[2])
                 deck_id = int(m[3] or 0)
-                make = dict(decks=db.list, combos=db.combos, rules=db.rules, deck=lambda: db.deck(deck_id), tokens=lambda: db.tokens(deck_id), jobs=lambda: db.jobs(deck_id)).get(m[2])
+                make = dict(decks=db.list, combos=db.combos, rules=db.rules, deck=lambda: db.deck(deck_id), tokens=lambda: db.tokens(deck_id), test=lambda: db.test(deck_id), jobs=lambda: db.jobs(deck_id)).get(m[2])
                 data = make and make()
             finally:
                 db.close()
@@ -412,6 +444,8 @@ class Handler(SimpleHTTPRequestHandler):
         if (not allowed(self.client_address[0], host) or self.headers.get("Origin") != f"http://{host}"
                 or self.headers.get("Content-Type") != "application/json" or not size.isdigit() or int(size) > 20000):
             self.close_connection = True
+            if size.isdigit() and int(size) <= 20000:
+                self.rfile.read(int(size))  # hanging up on unread words makes Windows drop our answer
             return self.send_error(403)
         try:
             said = json.loads(self.rfile.read(int(size)))

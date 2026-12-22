@@ -470,7 +470,7 @@ class DecksScreen:
         for label, action, style, icon in reversed([
                 ("Get swaps", "improve", "primary", "swap"),
                 (scan_label, "check" if full and not scanning_this else "scan", "normal" if full or scanning_this else "primary", "camera"),
-                ("Add", "add", "normal", "add"), ("Print", "print", "normal", "print"),
+                ("Test", "test", "normal", "play"), ("Add", "add", "normal", "add"),
                 ("More", "dd:more", "selected" if self.open_dd else "normal", "more")]):
             w = p.button_w(label, icon)
             p.button((x - w, 10, x, 54), label, action, style=style, icon=icon)
@@ -531,7 +531,7 @@ class DecksScreen:
             items = []
             if self.app.userdb.last_applied(self.deck_id):
                 items.append(("undo", "Undo last change", "undo"))
-            items += [("check", "Check my deck (rescan)", "camera"), ("scan_more", "Scan more cards", "camera"), ("commander", "Commander...", "star"),
+            items += [("print", "Print", "print"), ("check", "Check my deck (rescan)", "camera"), ("scan_more", "Scan more cards", "camera"), ("commander", "Commander...", "star"),
                       ("rename", "Rename", "edit"), ("duplicate", "Copy this deck", "copy"), ("import_into", "Import cards", "get"),
                       ("export", "Export", "send"), ("owned", "What do I own?", "collection"), ("link_all", "Link my copies", "link"),
                       ("own_all", "I own all these cards", "yes"), ("apart", "Take apart", "build"), ("delete", "Delete deck", "delete")]
@@ -923,7 +923,7 @@ class DecksScreen:
          "scan_partner": lambda: self.app.start_commander_scan(self.deck_id, True),
          "remove_partner": self.remove_partner, "rename": self.rename, "duplicate": self.duplicate,
          "import_into": lambda: self.import_deck(into=self.deck_id), "export": self.export,
-         "check": lambda: self.action("check"), "scan_more": lambda: self.action("scan"),
+         "print": self.print_deck, "check": lambda: self.action("check"), "scan_more": lambda: self.action("scan"),
          "undo": lambda: confirm_undo(self.app, self.store, self.deck_id, self.refresh),
          "apart": self.take_apart, "owned": self.what_i_own, "link_all": self.link_all, "own_all": self.own_all, "delete": self.delete}.get(item, lambda: None)()
 
@@ -950,8 +950,9 @@ class DecksScreen:
             return self.app.analyse_screen.select_deck(self.deck_id)
         if action == "apart":
             return self.take_apart()
-        if action == "print":
-            return self.print_deck()
+        if action == "test":
+            from playtest_view import TestDialog
+            return self.app.open_dialog(TestDialog(self))
         if action == "bracket":
             return self.explain_bracket()
         if action == "warnings":

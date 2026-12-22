@@ -275,9 +275,10 @@ class PrintScreenTests(Base):
         other = self.st.create_deck("Other deck")
         ds = DecksScreen(app, 1400, 610, store=self.st)
         ds.open_deck(self.deck)
-        img, hits = ds.render()
-        hit = next(h for h in hits if h[4] == "print")
-        ds.click((hit[0] + hit[2]) // 2, (hit[1] + hit[3]) // 2, hits)
+        for button in ("dd:more", ("menu", "print")):
+            img, hits = ds.render()
+            hit = next(h for h in hits if h[4] == button)
+            ds.click((hit[0] + hit[2]) // 2, (hit[1] + hit[3]) // 2, hits)
         self.assertIsInstance(app.dialog, PrintDialog)
         self.assertEqual(app.dialog.deck_name, "Talrand Spells")  # the selected deck, not another one
         self.assertEqual(sum(i.qty for i in app.dialog.items), 100)
