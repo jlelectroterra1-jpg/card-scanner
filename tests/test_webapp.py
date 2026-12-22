@@ -28,6 +28,18 @@ class WebAppTests(unittest.TestCase):
         both = [card("A"), card("B")]
         self.assertEqual([webapp.brackets.bracket(both, mild, had)[0] for had in (["A"], ["A", "B"])], [4, 2])  # added on purpose, or already there
 
+    def test_the_explanation_gives_a_way_down_that_works(self):
+        b, gc = webapp.brackets, [card(f"GC{i}", changer=True) for i in range(14)]
+        fast = [card(n, changer=True) for n in sorted(b.FAST_MANA)[:4]]
+        for cards, want in ((fast[:1] + gc[:1], "Take out Ancient Tomb."), (gc[:4], "Take out any 1 of these: GC0, GC1, GC2 or GC3."),
+                            (gc[:2], "Take out GC0 and GC1.")):
+            title, steps = b.explain(cards, [])[-1]
+            self.assertEqual(steps, [want])
+        self.assertEqual(b.explain(fast + gc[:10], [])[-1][1], [f"Take out any 1 of these: {b._names([c['name'] for c in fast], 'or')}.",
+                                                              "Take out 7 more Game Changers, whichever you like."])
+        for before, after in ((fast + gc[:10], fast[1:] + gc[:3]), (fast[:3] + gc[:3], gc[:3])):  # following the steps drops one bracket
+            self.assertEqual(b.bracket(after, [])[0], b.bracket(before, [])[0] - 1)
+
     def test_deck_brackets_combos_and_the_changer_list(self):
         import sqlite3
         b = webapp.brackets

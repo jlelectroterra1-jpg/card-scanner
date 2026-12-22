@@ -100,9 +100,9 @@ class Decks:
         return out
 
     def bracket(self, b):
-        b = b or dict(number=0, why=[], checked=False, changers=[])
+        b = b or dict(number=0, why=[], explain=[], checked=False, changers=[])
         n = b["number"]
-        return dict(number=n, label=brackets.SHORT.get(n, ""), group=brackets.GROUPS[n], why=b["why"], checked=b["checked"],
+        return dict(number=n, label=brackets.SHORT.get(n, ""), group=brackets.GROUPS[n], why=b["why"], explain=b["explain"], checked=b["checked"],
                     changers=len(b["changers"]), rules=brackets.RULES.get(n, []))
 
     def shown_combos(self, b, main):

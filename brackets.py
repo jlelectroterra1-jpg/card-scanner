@@ -45,6 +45,95 @@ def title(combo):
     return " + ".join(n.split(" // ")[0] for n in combo["cards"])
 
 
+def _sorts(cards):
+    """The cards that decide a bracket: (Game Changers, the fast mana among them, land denial, extra turns)."""
+    changers = [c["name"] for c in cards if c["changer"]]
+    return (changers, [n for n in changers if n in FAST_MANA],
+            [c["name"] for c in cards if c["name"] in LAND_DENIAL or re.search(r"destroy all (nonbasic )?lands", c["text"], re.I)],
+            [c["name"] for c in cards if re.search(r"\btakes? (an|two|three|that many|x) extra turns?\b", c["text"], re.I)])
+
+
+def _names(names, last="and"):
+    names = [n.split(" // ")[0].split(", ")[0] for n in names]  # "Narset", or the commas get confusing
+    return f"{', '.join(names[:-1])} {last} {names[-1]}" if len(names) > 1 else "".join(names)
+
+
+def _take(k, names):
+    return f"Take out {_names(names)}." if k == len(names) else f"Take out any {k} of these: {_names(names, 'or')}."
+
+
+def forcing(cards, two_card, target):
+    """Names of the cards that can hold a deck above this bracket."""
+    here = {c["name"] for c in cards}
+    combos = [c["cards"] for c in two_card if target == 2 and c["strong"] and set(c["cards"]) <= here]
+    return {n for names in _sorts(cards) + tuple(combos) for n in names}
+
+
+def steps(cards, two_card, target):
+    """What to take out to bring a deck down to this bracket, in plain English."""
+    changers, fast, denial, turns = _sorts(cards)
+    slow, here = [c for c in changers if c not in fast], {c["name"] for c in cards}
+    combos = [title(c) for c in two_card if target == 2 and c["strong"] and set(c["cards"]) <= here]
+    free, most = {2: (0, 0), 3: (0, 3), 4: (3, 6)}[target]  # fast mana and Game Changers allowed there
+    extra_fast = max(0, len(fast) - free)
+    extra = max(0, len(changers) - extra_fast - most)
+    out = []
+    if target == 2:
+        out += [_take(len(changers), changers)] if changers else []
+    else:
+        out += [_take(extra_fast, fast)] if extra_fast else []
+        if extra:
+            out.append(_take(extra, slow) if target == 3 else f"Take out {extra} more Game Changer{'s' if extra > 1 else ''}, whichever you like.")
+    if len(turns) > 1 and target < 4:
+        out.append(f"Keep only one of these: {_names(turns, 'or')}.")
+    if denial:
+        out.append(_take(len(denial), denial))
+    if combos:
+        out.append("Break these combos by taking out one card from each: " + "; ".join(combos[:3])
+                   + (f"; and {len(combos) - 3} more (see Combos on the deck's page)." if len(combos) > 3 else "."))
+    return out
+
+
+def explain(cards, two_card):
+    """The deck's bracket in plain English: [(heading, [sentences])]. Same rules as bracket()."""
+    n = bracket(cards, two_card)[0]
+    changers, fast, denial, turns = _sorts(cards)
+    here = {c["name"] for c in cards}
+    strong = [c for c in two_card if c["strong"] and set(c["cards"]) <= here]
+    k = len(changers)
+    combos = "; ".join(title(c) for c in strong[:3]) + (f"; and {len(strong) - 3} more (see Combos)" if len(strong) > 3 else "")
+    why = []
+    if n == 2:
+        why = ["It has no Game Changers (Wizards' list of extra-strong cards) and no strong two-card combos, so nothing pushes it higher.",
+               "Whether it is a 1 or a 2 depends on how you play it. The cards can't show that."]
+    if n == 3 and changers:
+        why.append(f"It has {k} Game Changer{'s' if k > 1 else ''}: {_names(changers)}. Brackets 1 and 2 allow none. Bracket 3 allows up to 3.")
+    if n == 3 and strong:
+        why.append(f"It has strong two-card combos that can end a game: {combos}. That makes it at least a 3.")
+    if n >= 4:
+        free, most = (0, 3) if n == 4 else (3, 6)  # fast mana and Game Changers allowed one bracket down
+        extra_fast = max(0, len(fast) - free)
+        if extra_fast:
+            why.append(f"It has {len(fast)} fast mana Game Changer{'s' if len(fast) > 1 else ''}: {_names(fast)} (cards that give you extra mana very early). Bracket {n - 1} allows {'none' if not free else 'up to 3'}.")
+        if k > most:
+            why.append(f"It has {k} Game Changers{'' if extra_fast and n == 4 else ': ' + _names(changers)}. Bracket {n - 1} allows {most}.")
+        if len(turns) > 1 and n == 4:
+            why.append(f"It has {len(turns)} extra-turn cards: {_names(turns)}. Bracket 3 allows no plan to take several extra turns.")
+        if denial:
+            why.append(f"It has cards that wreck everyone's lands: {_names(denial)}. Only bracket 5 allows those.")
+    out = [(f"Why it's a {SHORT[n]}", why)]
+    if n == 3:
+        out.append(("Why it's not a 4", ["It has no more than 3 Game Changers, none of them are fast mana, and there is no plan to take extra turns in a row."]
+                    + (["But if you play to win with those combos, call it a 4."] if strong else [])))
+    if n == 2:
+        out.append(("To make it a 3", ["Add 1 to 3 Game Changers that aren't fast mana. Get swaps can look for ones you own."]))
+    if n == 4:
+        out.append(("Why it's not a 5", ["It has no more than 6 Game Changers, no more than 3 of them are fast mana, and no cards that wreck everyone's lands."]))
+    if n > 2:
+        out.append((f"To make it a {SHORT[n - 1]}", steps(cards, two_card, n - 1)))
+    return out
+
+
 def bracket(cards, two_card, before=None):
     """(number, reasons) for cards [dict(name, text, changer)]. two_card: from pairs(); those not in the deck don't count.
     Wizards' rule is about combos you MEANT to play. Ones that just happen to be in a deck don't make it a 4, but a strong
@@ -54,10 +143,7 @@ def bracket(cards, two_card, before=None):
     two_card = [c for c in two_card if set(c["cards"]) <= here]
     meant = [c for c in two_card if before is not None and not set(c["cards"]) <= set(before)]
     strong = [c for c in two_card if c["strong"] or c in meant]
-    changers = [c["name"] for c in cards if c["changer"]]
-    fast = [n for n in changers if n in FAST_MANA]
-    denial = [c["name"] for c in cards if c["name"] in LAND_DENIAL or re.search(r"destroy all (nonbasic )?lands", c["text"], re.I)]
-    turns = [c["name"] for c in cards if re.search(r"\btakes? (an|two|three|that many|x) extra turns?\b", c["text"], re.I)]
+    changers, fast, denial, turns = _sorts(cards)
     n = 2
     if changers or strong:
         n = 3
@@ -111,7 +197,7 @@ def remember(names, combos):
 
 
 def of_decks(conn, deck_id=None):
-    """{deck id: dict(number, why, changers, combos, checked, names, leaders)} worked out on this PC. number 0 = no commander.
+    """{deck id: dict(number, why, explain, changers, combos, checked, names, leaders)} worked out on this PC. number 0 = no commander.
     combos: the complete ones, strongest first. checked: they have been looked up. conn: the collection database with cards.db attached as scry."""
     decks, known = {}, _known()
     for d, name, role, text, changer in conn.execute(
@@ -127,6 +213,7 @@ def of_decks(conn, deck_id=None):
         found = known.get(_stamp(deck["cards"]))
         number, why = bracket(list(deck["cards"].values()), pairs(found or []))
         out[d] = dict(number=number if deck["leaders"] else 0, why=why, checked=found is not None, leaders=deck["leaders"],
+                      explain=explain(list(deck["cards"].values()), pairs(found or [])),
                       changers=[n for n, c in deck["cards"].items() if c["changer"]],
                       combos=sorted((dict(c, does=[re.sub(r"\bETB\b", "entering", re.sub(r"\bLTB\b", "leaving", x)) for x in c.get("does", [])])
                                      for c in found or [] if c["status"] == "in_deck"), key=lambda c: (not c["strong"], len(c["cards"]))), names=list(deck["cards"]))

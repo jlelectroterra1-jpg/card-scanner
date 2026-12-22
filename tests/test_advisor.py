@@ -176,6 +176,59 @@ class BriefTests(unittest.TestCase):
         self.assertIn("Cyclonic Rift | {1}{U} | Instant", advisor.as_text(b))
         self.assertIn("GAME CHANGER", advisor.as_text(b))
 
+    def test_bringing_a_deck_down_a_bracket(self):
+        db, st, deck = self.make()
+        st.commit_import(deck, st.parse_decklist("Deck\n1 Mana Vault\n1 Cyclonic Rift"))
+        own = analyser.ownership_map(db, deck)
+        own["Rhystic Study"] = dict(own["Opt"])
+        persist = dict(cards=["Ponder", "Mana Vault"], name="Ponder + Mana Vault", status="one_away", missing=[], produces=["x"], also_needs=1)
+        b = advisor.brief(db, st, deck, dict(sources=[], scores={}, combos=[persist]))
+        advisor.as_text(b)  # a combo that only needs "any creature with persist" names no missing card
+        self.assertEqual((advisor.bracket_with(b)[0], advisor.target_for(3, 4), advisor.target_for(3, 2)), (4, 3, 2))
+        self.assertIn("Take out Mana Vault.", advisor.bracket_note(b, 3))
+        self.assertNotIn("It is there already", advisor.bracket_note(b, 3))
+        cards = [dict(name="Mana Vault", does="d", rating="core"), dict(name="Ponder", does="d", rating="weak")]
+        first = json.dumps(dict(plan="p", cards=cards, problems=[], swaps=[
+            swap("Mana Vault", "Rhystic Study"), swap("Ponder", "Lightning Bolt"), swap("Ponder", "Opt"), swap("Mana Vault", "Opt")]))
+        said = [json.dumps(dict(swaps=[dict(swap("Mana Vault", "Opt"), keep=True)])), first]
+        res = advisor.ask(b, 3, send=lambda _t: said.pop())
+        self.assertEqual([(s["cut"], s["add"]) for s in res["swaps"]], [("Mana Vault", "Opt")])  # a key card may go, others may not
+        self.assertEqual((res["down"], res["target"], advisor.bracket_with(b, res["swaps"])[0]), (True, 3, 3))
+
+    def test_one_card_gets_one_replacement(self):
+        from decks_view import DecksScreen
+        from test_analyser import FakeApp
+        db, st, deck = self.make()
+        st.commit_import(deck, st.parse_decklist("Deck\n1 Cyclonic Rift"))
+        own = analyser.ownership_map(db, deck)
+        own["Rhystic Study"] = dict(own["Opt"])
+        said = json.dumps(dict(picks=[dict(add=n, why="w", loss="l", **{"with": []}) for n in
+                                      ("Rhystic Study", "Preordain", "Lightning Bolt", "Opt", "Ancestral Recall")]))
+        b = advisor.brief(db, st, deck)
+        picks, left = advisor.replacements(b, "Cyclonic Rift", send=lambda _t: said)
+        self.assertEqual(([x["add"] for x in picks], left), (["Opt"], 2))  # no Game Changer back in, nothing rejected, off-colour or banned
+        with self.assertRaises(advisor.AdviceError):
+            advisor.replacements(b, "Cyclonic Rift", send=lambda _t: '{"picks": []}')
+        app = FakeApp(db)
+        app.pending_deck_scan, app.money = lambda: None, str
+        sc = DecksScreen(app, 1400, 701, store=st)
+        sc.open_deck(deck)
+        sc.selected = next(r["id"] for r in sc.rows if r["card_name"] == "Cyclonic Rift")
+
+        def press(action):
+            sc.bump()
+            hit = next(h for h in sc.render()[1] if h[4] == action)
+            sc.click((hit[0] + hit[2]) // 2, (hit[1] + hit[3]) // 2, sc.render()[1])
+        with mock.patch.object(advisor, "find_replacement", return_value=(picks, left)):
+            press("replace")
+            t0 = time.time()
+            while not sc.replacing[(deck, "Cyclonic Rift")] and time.time() - t0 < 30:
+                time.sleep(0.05)
+        names = lambda: {r["card_name"] for r in st.deck_cards(deck)}  # noqa: E731
+        self.assertIn("Cyclonic Rift", names())  # nothing changes until you press Swap them
+        press("rep_yes")
+        self.assertTrue("Opt" in names() and "Cyclonic Rift" not in names())
+
     def test_an_unreadable_answer_is_an_error_not_a_crash(self):
         db, st, deck = self.make()
         b = advisor.brief(db, st, deck)
@@ -214,6 +267,16 @@ class BriefTests(unittest.TestCase):
         db.save_analysis_profile(deck, goal="improve")
         co.load()
         self.assertEqual([s["add"] for s in co.swaps()], ["Opt"])
+        # choosing a bracket to go down to, then a normal goal again
+        with mock.patch.object(co, "bracket", lambda swaps=(): (4, [])):
+            co.click("c_down", 3)
+            sc.render()
+            self.assertEqual((co.target(), co.going_down(), co.swaps()), (3, True, []))
+            hit = next(h for h in sc.render()[1] if isinstance(h[4], tuple) and h[4][0] == "goal")
+            sc.click((hit[0] + hit[2]) // 2, (hit[1] + hit[3]) // 2, sc.render()[1])
+            self.assertFalse(co.going_down())
+        db.save_analysis_profile(deck, goal="improve")
+        co.load()
         for view in ("cards", "buy", "swaps"):
             co.click("c_view", view)
             sc.render()

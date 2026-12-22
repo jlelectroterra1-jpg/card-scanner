@@ -77,12 +77,23 @@ too few lands, ramp, card draw or removal. Set it to true only if you would make
 Also correct any card reading that is wrong or missed a synergy. Leave out the ones that are right. Then give the plan and
 the 2 or 3 biggest problems again, corrected against the card text: a card you defended is not a problem.
 
-Plain English for a player. Answer with ONLY this JSON:
+Plain English for a player, who never saw the first version: put things right in "why" without saying it was corrected or checked.
+Answer with ONLY this JSON:
 {"swaps": [{"cut": "name", "add": "name", "case_for_cut_card": "best reason to keep it, one sentence", "keep": true,
             "why": "what you gain, checked, at most 40 words", "loss": "what the CUT card did that you give up, at most 14 words"}],
  "cards": [{"name": "card in the deck", "does": "corrected sentence", "with": ["1 to 3 cards"], "rating": "core, good, ok or weak"}],
  "plan": "how the deck wins, in two short sentences, at most 45 words together",
  "problems": [{"title": "short name", "detail": "one sentence, at most 16 words", "cards": ["cards in the deck this is about"]}]}"""
+REPLACE = """You are an expert Magic: The Gathering Commander deck builder. The owner has decided to take ONE card out of the
+deck below and asks what to put in its place. Rely only on the card text below, never on memory.
+First work out how the commander's own text makes this deck win and what the leaving card did for it. Then go through EVERY card
+under OWNED AND FREE and pick the replacements that do the most in this deck, best first, up to 5. A pick does not have to do the
+same job: say so if the deck needs something else more. Replace a land only with a land, and keep ramp, card draw, removal and the mana curve
+healthy. Check each claim against the card's real text: mana cost, timing, and "you control" / "target" / "nontoken" limits.
+"rank" (1 = most played), "fit" and "EDHREC" are hints, never reasons. Do not argue for keeping the card. Never pad the list.
+Plain English for a player. Answer with ONLY this JSON:
+{"picks": [{"add": "name copied exactly from OWNED AND FREE", "why": "what it does in this deck, at most 35 words",
+            "loss": "what the deck gives up without the old card, at most 14 words", "with": ["1 to 3 cards in the deck it works with"]}]}"""
 COUNTED = ("Ramp", "Card Draw", "Removal", "Board Wipe", "Counterspell", "Protection", "Tutor", "Finisher")
 
 
@@ -191,13 +202,29 @@ def bracket_with(b, swaps=()):
     """(bracket, reasons) of the deck once these swaps are made."""
     out = {s.get("cut") for s in swaps}
     names = [n for n in b["commanders"] + b["main"] if n not in out] + [s["add"] for s in swaps]
-    return brackets.bracket([dict(name=n, text=(b["info"](n) or {}).get("oracle_text") or "", changer=n in b["changers"])
-                             for n in names], b["pairs"], b["commanders"] + b["main"])
+    return brackets.bracket(_facts(b, names), b["pairs"], b["commanders"] + b["main"])
+
+
+def _facts(b, names):
+    return [dict(name=n, text=(b["info"](n) or {}).get("oracle_text") or "", changer=n in b["changers"]) for n in names]
+
+
+def _too_strong(b, target):
+    """The cards that may have to go to bring the deck down to this bracket. None: it isn't going down."""
+    return brackets.forcing(_facts(b, b["commanders"] + b["main"]), b["pairs"], target) if target and target < bracket_with(b)[0] else None
+
+
+def _holds_up(b, add):
+    """Would this new card work against bringing the deck down?"""
+    here = set(b["main"]) | set(b["commanders"]) | {add}
+    return bool(brackets.forcing(_facts(b, [add]), [], 3)) or any(add in c["cards"] and set(c["cards"]) <= here for c in b["pairs"])
 
 
 def check(b, answer, limit=None):
     """(passed swaps, [(swap, why it was thrown out)], problems with only cards really in the deck).
-    limit: no swap may push the deck above this bracket (a deck already above it may stay there)."""
+    limit: no swap may push the deck above this bracket. If the deck is above it now, the swaps are there to bring
+    it down: only cards that hold it up may go, even combo pieces and key cards."""
+    must = _too_strong(b, limit)
     limit = limit and max(limit, bracket_with(b)[0])
     passed, failed, main, owned = [], [], set(b["main"]), set(b["owned"])
     here = main | set(b.get("commanders") or [])
@@ -208,9 +235,11 @@ def check(b, answer, limit=None):
         why = (f"only {MAX_SWAPS} swaps at a time" if len(passed) >= MAX_SWAPS
                else f"{cut} is not in the deck" if cut not in main
                else f"you said never cut {cut}" if cut in b["never_cut"]
-               else f"{cut} is part of a combo: {in_combo[cut]}" if cut in in_combo
+               else f"taking out {cut} doesn't lower the bracket" if must is not None and cut not in must
+               else f"{add} would keep the bracket up" if must is not None and _holds_up(b, add)
+               else f"{cut} is part of a combo: {in_combo[cut]}" if must is None and cut in in_combo
                else f"{cut} was never read" if read is not None and cut not in read and "Land" not in b["info"](cut)["type_line"]
-               else f"{cut} is a key card" if read and read.get(cut, {}).get("rating") == "core"
+               else f"{cut} is a key card" if must is None and read and read.get(cut, {}).get("rating") == "core"
                else f"{cut} is already being cut" if cut in {p["cut"] for p in passed}
                else f"{add} is already being added" if add in {p["add"] for p in passed}
                else f"you rejected {add} for this deck" if add in b["rejected"]
@@ -247,8 +276,8 @@ def as_text(b, adds=None):
     out += ["\nDECK"] + [line(n) for n in b["main"]]
     if adds is not None:
         return "\n".join(out + ["\nNEW CARDS PROPOSED"] + [line(n) for n in adds])
-    out += ["\nCOMBOS ONE CARD AWAY"] + [f"{makes(c)} (missing {c['missing'][0]})" for c in b["combos"]
-                                         if c["status"] == "one_away" and set(c["missing"]) <= set(b["owned"]) | set(b["buy"])]
+    out += ["\nCOMBOS ONE CARD AWAY"] + [f"{makes(c)} (missing {c['missing'][0]})" for c in b["combos"]  # some only need "any creature with ..."
+                                         if c["status"] == "one_away" and c["missing"] and set(c["missing"]) <= set(b["owned"]) | set(b["buy"])]
     out += [f"\nOWNED AND FREE ({len(b['owned'])})"] + [line(n) for n in b["owned"]]
     return "\n".join(out + [f"\nNOT OWNED ({len(b['buy'])})"] + [line(n, price=True) for n in b["buy"]] if b["buy"] else out)
 
@@ -311,8 +340,9 @@ def _json(said):
 
 
 def target_for(goal, now):
-    """The bracket to aim for: your choice, but never below where the deck already is (swaps don't weaken a deck)."""
-    return max(TARGET.get(goal, 3), now)
+    """The bracket to aim for. goal: a name from TARGET never aims below where the deck already is;
+    a number is the lower bracket you want to bring the deck down to."""
+    return min(goal, now) if isinstance(goal, int) else max(TARGET.get(goal, 3), now)
 
 
 def bracket_note(b, target):
@@ -322,6 +352,19 @@ def bracket_note(b, target):
     note = f"\n\nCOMMANDER BRACKETS (official rules)\n{rules}\nTHE DECK NOW: bracket {now} ({'; '.join(why)}).\nTHE OWNER WANTS: bracket {target}."
     note += " Move it up." if target > now else " It is there already: keep it there, but make it as strong as that bracket allows."
     mine = [n for n in b["owned"] if n in b["changers"]]
+    if target < now:
+        todo = " ".join(brackets.steps(_facts(b, b["commanders"] + b["main"]), b["pairs"], target))
+        return note.removesuffix(" It is there already: keep it there, but make it as strong as that bracket allows.") + f"""
+The owner wants the deck WEAKER on purpose, for a friendlier table. This replaces the SWAPS step and every rule about when to keep a swap:
+- WHAT HAS TO GO, worked out from the rules: {todo}
+- Give exactly the swaps that do this and no others. A "core" card or a combo piece may go if it is on that list. Where there
+  is a choice, take out what the plan will miss least. Never the commander.
+- For each, put in the owned card that keeps the deck fun and working: a land for a land, slower mana for fast mana, a fair card that
+  does the same job. No Game Changers, no new combos, nothing that takes extra turns or wrecks lands.
+- "why" says how the new card still helps the plan at the lower bracket. "problems" are the 2 or 3 things that make the deck too strong
+  for bracket {target}.
+- If you are the second expert: "keep" is true when the cut is needed to get down to bracket {target} and the new card is a sensible, truthful
+  replacement. Being weaker than the cut card is the point, never a reason to refuse. Refuse only wrong claims or a card that does nothing here."""
     if target == 2:
         note += " Making it faster, more consistent or harder to stop IS a real gain. No Game Changers."
     else:
@@ -335,6 +378,9 @@ def ask(b, goal="improve", plan_note="", history="", send=_claude, step=lambda t
     """Read every card, suggest swaps, then have a second read argue against each one. Only swaps
     that pass check() AND the second read are kept."""
     target = target_for(goal, bracket_with(b)[0])
+    must = _too_strong(b, target)
+    if must is not None:
+        b = dict(b, buy=[])  # nothing to buy to make a deck weaker
     owner = bracket_note(b, target)
     if plan_note:
         owner += f"\nTHE OWNER SAYS ABOUT THE PLAN (this overrides your own reading): {plan_note}"
@@ -358,7 +404,7 @@ def ask(b, goal="improve", plan_note="", history="", send=_claude, step=lambda t
             kept = []
             for s in swaps:
                 v = said.get((s["cut"], s["add"])) or {}
-                if v.get("keep") is True and cards.get(s["cut"], {}).get("rating") != "core":
+                if v.get("keep") is True and (must is not None or cards.get(s["cut"], {}).get("rating") != "core"):
                     kept.append(dict(s, why=v.get("why") or s["why"], loss=v.get("loss") or s.get("loss") or ""))
                 else:
                     dropped.append(dict(cut=s["cut"], add=s["add"], why=str(v.get("case_for_cut_card") or "")))
@@ -373,8 +419,37 @@ def ask(b, goal="improve", plan_note="", history="", send=_claude, step=lambda t
         raise AdviceError("Claude's answer wasn't readable - try again") from None
     order = {n: i for i, n in enumerate(reversed(RATINGS))}  # weakest first
     return dict(plan=str(answer.get("plan") or ""), problems=problems, swaps=swaps, thrown_out=len(failed), dropped=dropped,
-                cards=sorted(cards.values(), key=lambda c: (order[c["rating"]], c["name"])), buy=buy, sources=b["sources"], pairs=b["pairs"], target=target,
+                cards=sorted(cards.values(), key=lambda c: (order[c["rating"]], c["name"])), buy=buy, sources=b["sources"], pairs=b["pairs"], target=target, down=must is not None,
                 counts={r: len(v) for r, v in b["counts"].items()})
+
+
+def replacements(b, cut, owner="", send=_claude):
+    """(up to 5 cards you own to put in for this one, best first; the bracket the deck has with them)."""
+    left = brackets.bracket(_facts(b, [n for n in b["commanders"] + b["main"] if n != cut]), b["pairs"])[0]
+    ask_for = (f"\n\nTHE CARD GOING OUT: {cut}\nWithout it the deck is bracket {left}. The new card must not push it above bracket {left}: "
+               f"{'no Game Changers and no' if left == 2 else 'no'} new two-card combos.{owner}")
+    try:
+        picks = _json(send(REPLACE + "\n\n" + as_text(dict(b, buy=[])) + ask_for)).get("picks") or []
+        here, out = set(b["main"]) | set(b["commanders"]), {}
+        for s in picks:
+            add = s.get("add")
+            if add in b["owned"] and s.get("why") and bracket_with(b, [dict(cut=cut, add=add)])[0] <= left:
+                out.setdefault(add, dict(add=add, why=str(s["why"]), loss=str(s.get("loss") or ""), **{"with": _real(s.get("with"), here - {cut})}))
+    except (ValueError, AttributeError, TypeError, KeyError):
+        raise AdviceError("Claude's answer wasn't readable - try again") from None
+    if not out:
+        raise AdviceError("Claude found no card you own that fits here")
+    return list(out.values())[:5], left
+
+
+def find_replacement(udb, store, deck_id, cut):
+    """replacements() for a deck, with everything you told the app about it."""
+    rows = [r for r in store.deck_cards(deck_id) if r["role"] in ("commander", "partner", "main")]
+    state = load_state(udb, deck_id)
+    owner = f"\nTHE OWNER SAYS ABOUT THE PLAN: {state['plan_note']}" if state.get("plan_note") else ""
+    owner += "".join(f"\nTHE OWNER SAYS ABOUT {n['card']}: {n['said']}" for n in state.get("notes", []))
+    stats = player_stats(rows) if udb.meta_get("player_stats") == "yes" else None
+    return replacements(brief(udb, store, deck_id, stats, state.get("edhrec")), cut, owner)
 
 
 # ---------------------------------------------------------------- what the app remembers per deck

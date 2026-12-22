@@ -52,6 +52,8 @@ details { margin-top: 12px; }
 summary { cursor: pointer; padding: 10px 0; color: var(--gold); }
 .more { display: inline-block; padding: 12px 0 4px; color: var(--gold); text-decoration: underline; }
 .have { color: #5fd896; }
+.why summary { background: #ffffff14; border-radius: 10px; padding: 12px; }
+.why p { margin: 6px 0; line-height: 1.45; }
 .strong { color: #ff8a80; }
 .combo { border-top: 1px solid #ffffff1a; margin: 0; padding-bottom: 6px; }
 .combo summary { color: inherit; }

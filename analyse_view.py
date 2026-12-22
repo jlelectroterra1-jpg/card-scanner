@@ -6,6 +6,7 @@ import os
 import threading
 import webbrowser
 
+import advisor
 import analyser
 import strategy
 from currency import display_currency, money
@@ -950,6 +951,7 @@ class AnalyseScreen:
                 self.check_stale()
             elif kind == "goal":
                 udb.save_analysis_profile(self.deck_id, goal=v)
+                advisor.save_state(udb, self.deck_id, down=None)
                 self.coach.load()
                 self.check_stale()
             elif kind == "budget":

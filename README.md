@@ -135,7 +135,9 @@ card names to Recommander (recommander.cards) and Commander Spellbook (commander
 time you press Get swaps. Claude uses the answers as hints, and picks **Worth buying** from them.
 Recommander's score (shown out of 10) appears next to the cards it suggests; it doesn't score cards already in the deck.
 
-**What should the swaps do?** Choose stronger but in the same bracket, or push it up to a higher one; each choice keeps its own
+**Find a replacement.** Click a card in a deck and press Find a replacement: Claude picks one card you own to put in instead. Swap them, ask for another one, or leave it.
+
+**What should the swaps do?** Choose stronger but in the same bracket, push it up to a higher one, or make it weaker and bring it down to a lower one; each choice keeps its own
 list of swaps. The app works out the deck's bracket now and with all the swaps (brackets.py), tells
 Claude the rules and which Game Changers you have free, and throws out any swap that would push the deck past your choice.
 Nothing on a card shows whether a deck is a 1 or a 2, so it says "1-2".

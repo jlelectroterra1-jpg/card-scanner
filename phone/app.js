@@ -65,6 +65,8 @@ const bracketPanel = (d) => {
   return `<section class="panel"><div class="bracket"><b>${b.label}</b><div><h2>${esc(b.group)}</h2>
     ${b.why.map((w) => `<p class="soft">${esc(w)}</p>`).join("")}
     ${b.checked ? "" : `<p class="soft">Two-card combos weren't checked, so it could be higher.</p>`}</div></div>
+    <details class="why"><summary>Why is it a ${b.label}, and how do I change it?</summary>${b.explain.map(([h, said]) =>
+      `<h3>${esc(h)}</h3>${said.map((x) => `<p>${esc(x)}</p>`).join("")}`).join("")}</details>
     ${strong.length ? `<h3>Game Changers in this deck</h3><div class="tokens">${strong.map((c) => picture(`/img/${c.id}`, c.name, esc(c.name))).join("")}</div>` : ""}
     ${d.combos.length ? `<h3>Combos in this deck (${d.combos.length})</h3><p class="soft">Tap one to see how it works.</p>${d.combos.map((c) => `<details class="combo">
       <summary><b>${esc(c.title)}</b><span class="${c.strong ? "strong" : "have"}">${esc(c.grade)}</span><span class="soft">${esc(c.does.join(", "))}</span></summary>

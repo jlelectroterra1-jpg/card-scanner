@@ -16,7 +16,7 @@ from collection import CONDITION_LABELS, finish_label
 from decks import OWNERSHIP_LABELS, DeckStore
 from ui import (design_size, fit_picture, px, SmoothDraw, BG, BUTTON, BUTTON_HI, CARD_BG, EDGE, GOLD, GREEN, MUTED, RED, ROW_SEL, TEXT, YELLOW, Dialog,
                 Painter, open_folder)
-from userdb import FINISHES, UserDBError
+from userdb import FINISHES, UserDB, UserDBError
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 IMG_DIR = os.path.join(HERE, "data", "img")
@@ -147,6 +147,7 @@ class DecksScreen:
         self.decks, self.rows, self.info = [], [], None
         self.brackets, self._checking = {}, False  # deck id -> brackets.of_decks; looking up combos in the background
         self.protected = set()  # cards the analyser must never suggest cutting (this deck)
+        self.replacing = {}  # (deck id, card name) -> dict(picks, at, left, error); {} while Claude is looking
         self.version = 0
         self._key = self._cache = None
         self.images = Images(self.bump)
@@ -186,6 +187,70 @@ class DecksScreen:
             finally:
                 self._checking, self._found = False, True
         threading.Thread(target=run, daemon=True).start()
+
+    def find_replacement(self, name):
+        """Ask Claude what to put in for this one card, in the background."""
+        import advisor
+        key, path = (self.deck_id, name), self.app.userdb.path
+        self.replacing[key] = {}
+
+        def run():
+            db = None
+            try:
+                db = UserDB(path)
+                picks, left = advisor.find_replacement(db, DeckStore(db), *key)
+                found = dict(picks=picks, at=0, left=left)
+            except advisor.NotSignedIn:
+                found = dict(error="Sign in to Claude first: press Get swaps at the top.")
+            except (advisor.AdviceError, UserDBError) as e:
+                found = dict(error=str(e))
+            except Exception as e:  # noqa: BLE001 - never leave it looking forever
+                print(f"Find a replacement: {e!r}")
+                found = dict(error="Something went wrong in the app. Your deck is fine.")
+            finally:
+                if db is not None:
+                    db.close()
+            self.replacing[key] = found
+            self.bump()
+        threading.Thread(target=run, daemon=True).start()
+
+    def _replacement(self, p, x0, x1, y, name, found):
+        """The card Claude picked, with its picture, in place of the panel's other buttons."""
+        s = found["picks"][found["at"]]
+        free = [o for o in self.app.userdb.printings_owned(s["add"]) if o["available"] > 0]
+        card = (self.store.card(free[0]["scryfall_id"]) if free else self.store.default_printing(s["add"])) or {}
+        p.text((x0, y), f"PUT IN INSTEAD ({found['at'] + 1} of {len(found['picks'])})", font="label", fill=MUTED)
+        p.paste(self.images.large(card.get("id"), card.get("image_normal"), card.get("image_small")), x0, y + 20, 112, 156, radius=6)
+        p.hit((x0, y + 20, x0 + 112, y + 176), ("view", card.get("id")))
+        tx, yy = x0 + 124, y + 18
+        p.text((tx, yy), s["add"], font="rowb", fill=GREEN, width=x1 - tx)
+        yy += 21
+        for text, colour, most in ((s["why"], TEXT, 5), ("You lose: " + s["loss"] if s["loss"] else "", MUTED, 2),
+                                   (f"Deck would be bracket {brackets.SHORT[found['left']]}", MUTED, 1)):
+            for line in (_wrap(p, text, "small", x1 - tx) if text else [])[:most]:
+                p.text((tx, yy), line, font="small", fill=colour, width=x1 - tx)
+                yy += 16
+            yy += 2
+        third = (x1 - x0 - 12) / 3
+        for i, (label, action, style) in enumerate((("Swap them", "rep_yes", "primary"), ("Another one", "rep_next", "normal"), ("Never mind", "rep_no", "ghost"))):
+            last = action == "rep_next" and len(found["picks"]) == 1
+            p.button((x0 + i * (third + 6), y + 184, x0 + i * (third + 6) + third, y + 214), label, None if last else action,
+                     style="disabled" if last else style, font="label")
+
+    def swap_in(self, r, add):
+        import advisor
+        import analyser
+        udb = self.app.userdb
+        try:  # the collection may have changed since Claude answered
+            if add not in advisor.brief(udb, self.store, self.deck_id)["owned"]:
+                return self.app.toast(f"Nothing changed: you have no free copy of {add} any more", RED)
+            analyser.apply_swaps(udb, self.store, self.deck_id, [dict(out=r["card_name"], into=add)])
+        except (UserDBError, ValueError) as e:
+            return self.app.toast(f"Nothing changed: {e}", RED)
+        self.replacing.pop((self.deck_id, r["card_name"]), None)
+        self.refresh()
+        self.selected = next((x["id"] for x in self.rows if x["card_name"] == add), None)
+        self.app.toast(f"{r['card_name']} is out, {add} is in. To undo: More, Undo last change", GREEN)
 
     def bracket_lines(self):
         """The front page: ('head', bracket, how many decks) and ('decks', [one or two decks])."""
@@ -659,11 +724,11 @@ class DecksScreen:
             p.text((x0 + 16, y + 2), brackets.GROUPS[b["number"]], font="name", fill=GOLD)
             y += 26
             lines = [part for w in b["why"] for part in _wrap(p, w, "small", x1 - x0 - 90)]
-            for line in lines[:4]:
+            for line in lines[:3]:
                 p.text((x0 + 16, y), line, font="small")
                 y += 17
-            p.text((x0 + 16, y), "Click for the full reason and rules" + ("" if b["checked"] else " (combos not checked yet)"), font="small", fill=MUTED)
-            y += 24
+            p.button((x0 + 16, y + 4, x1 - 16, y + 34), f"Why is it a {brackets.SHORT[b['number']]}, and how do I change it?", "bracket", font="label")
+            y += 44
             p.hit((x0 + 8, top, x1 - 8, y - 4), "bracket")
         warns = info["warnings"]
         p.text((x0 + 16, y), f"WARNINGS ({len(warns)})" if warns else "NO WARNINGS", font="label",
@@ -758,6 +823,9 @@ class DecksScreen:
                      style="selected" if f == (r["finish"] or "nonfoil") else "ghost", font="label")
             bx += w + 4
         y += 34
+        found = self.replacing.get((self.deck_id, r["card_name"])) if r["role"] == "main" else None
+        if found and found.get("picks"):
+            return self._replacement(p, x0 + 16, x1 - 16, y + 4, r["card_name"], found)
         half = (x1 - x0 - 32 - 6) / 2
         p.button((x0 + 16, y, x0 + 16 + half, y + 28), "Change printing", "printing", font="label")
         if r["collection_item_id"]:
@@ -781,6 +849,11 @@ class DecksScreen:
             else:
                 p.button((x0 + 16, y, x1 - 16, y + 28), "Protect from cuts (the analyser will never suggest cutting it)",
                          ("protect", True), font="label")
+            y += 34
+            p.button((x0 + 16, y, x1 - 16, y + 32), "Finding a card you own... this takes about a minute" if found == {} else "Find a replacement",
+                     None if found == {} else "replace", style="disabled" if found == {} else "primary")
+            if found and found.get("error"):
+                p.text((x0 + 16, y + 38), found["error"], font="small", fill=YELLOW, width=x1 - x0 - 32)
         y = y1 - 40
         p.button((x0 + 16, y, x1 - 16, y + 30), "Remove from deck", "remove", style="danger")
 
@@ -944,6 +1017,16 @@ class DecksScreen:
                            else f"{r['card_name']} can be suggested as a cut again", GREEN)
         elif action == "remove":
             return self.confirm_remove(r)
+        elif action == "replace":
+            self.find_replacement(r["card_name"])
+        elif action in ("rep_yes", "rep_next", "rep_no"):
+            found = self.replacing[(self.deck_id, r["card_name"])]
+            if action == "rep_yes":
+                return self.swap_in(r, found["picks"][found["at"]]["add"])
+            if action == "rep_no":
+                del self.replacing[(self.deck_id, r["card_name"])]
+            else:
+                found["at"] = (found["at"] + 1) % len(found["picks"])
         self.refresh()
 
     def explain_combo(self, c):
@@ -964,8 +1047,8 @@ class DecksScreen:
 
     def explain_bracket(self):
         b = self.brackets[self.deck_id]
-        lines = [f"- {w}" for w in b["why"]] + ["" if b["checked"] else "- Two-card combos weren't checked, so it could be higher."]
-        lines += [f"{brackets.GROUPS[b['number']]} means:"] + [f"- {r}" for r in brackets.RULES[b["number"]]]
+        lines = [f"- {s}" if s != h else h.upper() for h, said in b["explain"] for s in [h] + said]
+        lines += [] if b["checked"] else ["- Combos weren't checked yet, so it could be higher."]
 
         def done(v, _t):
             if v == "rules":
@@ -973,7 +1056,7 @@ class DecksScreen:
             elif v == "combos":
                 self.grouping, self.scroll = "combos", 0
                 self.bump()
-        self.app.open_dialog(Dialog(f"Why bracket {brackets.SHORT[b['number']]}?", [x for x in lines if x],
+        self.app.open_dialog(Dialog(f"Why is {self.info['name']} a bracket {brackets.SHORT[b['number']]}?", lines,
                                     buttons=([("See combos", "combos", "normal")] if self.combos() else [])
                                     + [("All rules", "rules", "normal"), ("OK", None, "primary")], on_done=done))
 

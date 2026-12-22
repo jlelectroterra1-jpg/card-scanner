@@ -85,13 +85,28 @@ class CoachPanel:
         """Every saved answer: one per bracket you asked for, or the single one from before that was a choice."""
         return list((self.state.get("results") or {}).values()) or [r for r in [self.state.get("result")] if r]
 
+    def goal(self):
+        """What you chose: the bracket to bring the deck down to, else the usual goal."""
+        return self.state.get("down") or self.s.profile()["goal"]
+
     def target(self):
-        return advisor.target_for(self.s.profile()["goal"], self.bracket()[0])
+        return advisor.target_for(self.goal(), self.bracket()[0])
+
+    def going_down(self):
+        return self.target() < self.bracket()[0]
+
+    def to_do(self, swaps=()):
+        """What still has to come out for the lower bracket you chose, once these swaps are made."""
+        if self.bracket(swaps)[0] <= self.target():
+            return []
+        out = {s["cut"] for s in swaps}
+        names = {r["card_name"] for r in self.rows if r["card_name"] not in out} | {s["add"] for s in swaps}
+        return brackets.steps([self.facts[n] for n in sorted(names) if n in self.facts], self.pairs, self.target())
 
     def result(self):
         """The answer for the bracket you have chosen now."""
         if self.state.get("results"):
-            return self.state["results"].get(str(self.target()))
+            return self.state["results"].get(("down" if self.going_down() else "") + str(self.target()))
         return self.state.get("result") if self.target() == self.bracket()[0] else None  # from before you could choose
 
     def swaps(self):
@@ -142,7 +157,7 @@ class CoachPanel:
         if self.stats_on() is None:
             return self.ask_stats(self.run)
         stats_on, rows = self.stats_on(), self.rows
-        deck_id, path, goal, state = self.deck_id, self.udb.path, self.s.profile()["goal"], self.state
+        deck_id, path, goal, state = self.deck_id, self.udb.path, self.goal(), self.state
         notes = [f"- {n['card']}: {n['said']}" for n in state.get("notes", [])]
         self.started, self.asking, self.signed_out = time.time(), deck_id, False
         self.step = "Getting player stats" if stats_on else "Reading your deck"
@@ -159,7 +174,7 @@ class CoachPanel:
                                       state.get("edhrec"))
                 result = advisor.ask(facts, goal, state.get("plan_note", ""), "\n".join(notes), step=step)
                 results = dict(advisor.load_state(db, deck_id).get("results") or {})
-                advisor.save_state(db, deck_id, results=dict(results, **{str(result["target"]): result}))
+                advisor.save_state(db, deck_id, results=dict(results, **{("down" if result["down"] else "") + str(result["target"]): result}))
                 self._done = (deck_id, None)
             except Exception as e:  # noqa: BLE001
                 self._done = (deck_id, e)
@@ -178,6 +193,9 @@ class CoachPanel:
         deck_id, err = done
         if isinstance(err, advisor.NotSignedIn):
             self.signed_out = True
+        elif err and not isinstance(err, (advisor.AdviceError, UserDBError)):
+            print(f"Get swaps: {err!r}")
+            self.app.toast("Something went wrong in the app, so Claude couldn't look at your deck. Your deck is fine", RED)
         elif err:
             self.app.toast(f"No swaps this time: {err}", RED)
         elif deck_id == self.deck_id:
@@ -198,10 +216,14 @@ class CoachPanel:
                 p.button((x0, y, x1, y + 30), f"Push it up to bracket {n}" if n > now else f"Stronger, but stay bracket {brackets.SHORT[now]}",
                          ("goal", goal), style="selected" if n == want else "ghost", font="label")
                 y += 34
+        for n in range(min(now, 5) - 1, 1, -1):
+            p.button((x0, y, x1, y + 30), f"Weaker: bring it down to bracket {brackets.SHORT[n]}", ("c_down", n),
+                     style="selected" if n == want else "ghost", font="label")
+            y += 34
         text = f"Now bracket {brackets.SHORT[now]}."
         if swaps:
             text += f" With all {len(swaps)} swaps: {'still ' if after == now else ''}{brackets.SHORT[after]}."
-        p.text((x0, y + 2), text, font="small", fill=GREEN if after >= want else YELLOW, width=x1 - x0)
+        p.text((x0, y + 2), text, font="small", fill=GREEN if (after <= want if want < now else after >= want) else YELLOW, width=x1 - x0)
         y += 28
         n = len(self.udb.protected_cards(self.deck_id))
         p.button((x0, y, x1, y + 34), f"Cards I won't cut ({n})", ("c_keep", None))
@@ -244,11 +266,25 @@ class CoachPanel:
         elif self.result() or self.trying:
             self._advice(p, x0, x1, y)
         else:
+            if self.going_down():
+                return self._way_down(p, x0, x1, y)
             p.text((cx, cy - 84), "Better swaps in three steps", font="title", anchor="mm")
             for i, line in enumerate(("1.  Check the card list is right", "2.  Claude works out what every card does in your deck, "
                                       "then double-checks its swaps", "3.  Say yes or no to each swap")):
                 p.text((cx - 220, cy - 40 + i * 30), line, font="name")
             p.text((cx, cy + 74), "Nothing in your deck changes until you say so.", font="body", fill=MUTED, anchor="mm")
+
+    def _way_down(self, p, x0, x1, y):
+        """What to take out for a lower bracket. Worked out from the rules, so it needs no waiting."""
+        p.text((x0, y + 2), f"To make it a bracket {brackets.SHORT[self.target()]}", font="title")
+        y += 46
+        for step in self.to_do():
+            for i, line in enumerate(_wrap(p, step, "name", x1 - x0 - 24)):
+                p.text((x0 + (0 if i == 0 else 16), y), ("- " if i == 0 else "") + line, font="name")
+                y += 26
+            y += 8
+        p.text((x0, y + 8), "Press Get swaps and Claude picks what to put in instead, from cards you own.", font="body", fill=MUTED)
+        p.text((x0, y + 30), "Nothing in your deck changes until you say so.", font="body", fill=MUTED)
 
     def _check_list(self, p, x0, x1, y):
         cards = {}
@@ -283,7 +319,7 @@ class CoachPanel:
             if res.get("sources"):
                 p.text((x1, y + 2), "Player data: " + ", ".join(res["sources"]), font="small", fill=MUTED, anchor="ra")
             y += 26
-            p.text((x0, y), "WHAT'S HOLDING IT BACK", font="label", fill=MUTED)
+            p.text((x0, y), "WHAT MAKES IT TOO STRONG" if res.get("down") else "WHAT'S HOLDING IT BACK", font="label", fill=MUTED)
             y += 18
             for pr in res["problems"]:
                 n = len(pr["cards"])
@@ -311,6 +347,8 @@ class CoachPanel:
                 " - turn on Other players' stats or add an EDHREC page, then press Get new swaps"))]
         else:
             rows = [("swap", s) for s in swaps]
+            if res and res.get("down"):
+                rows += [("head", f"Still to do: {t}") for t in self.to_do(swaps)]
             if res and not swaps:
                 rows.append(("head", "No swaps left here - press Get new swaps when you want more ideas"))
             if self.trying:
@@ -372,7 +410,7 @@ class CoachPanel:
         p.text((tx, y + 9), out, font="rowb", fill=RED, width=half)
         p.text((tx + w + 18, y + 9), into, font="rowb", fill=GREEN, width=right - tx - w - 18)
         yy = y + 31
-        for label, text, lines in (("You gain", s["why"], 3), ("You lose", s.get("loss"), 1),
+        for label, text, lines in (("Why this" if self.going_down() else "You gain", s["why"], 3), ("You lose", s.get("loss"), 1),
                                    ("Works with", ", ".join(s.get("with") or []), 1)):
             if text:
                 p.text((tx, yy), label, font="small", fill=MUTED)
@@ -448,6 +486,9 @@ class CoachPanel:
                 advisor.sign_in()
             except (advisor.AdviceError, OSError) as e:
                 self.app.toast(str(e), RED)
+        elif kind == "c_down":
+            self.save(down=v)
+            self.load()
         elif kind == "c_plan":
             self.fix_plan()
         elif kind == "c_keep":
