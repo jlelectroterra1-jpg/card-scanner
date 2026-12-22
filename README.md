@@ -99,7 +99,7 @@ identity, warnings (count, colour identity, Commander legality, duplicates - nev
 changed automatically), value and most valuable cards. Click a card to change quantity,
 finish, printing, make it commander/partner, link/unlink a collection copy or remove it.
 Add Card searches by name and printing. More: rename, duplicate (the copy only uses free
-copies), import (plain/Moxfield/Archidekt/ManaBox text or CSV, with a preview), export
+copies), import (a copied ManaBox deck link, or plain/Moxfield/Archidekt/ManaBox text or CSV, with a preview), export
 (decklist + CSV), link owned copies, delete (confirmation; Collection cards stay, their
 copies become free).
 

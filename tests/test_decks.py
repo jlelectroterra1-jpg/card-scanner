@@ -371,6 +371,13 @@ Deck
                          ("Thrasios, Triton Hero", "Tymna the Weaver", 14))
         self.assertEqual(self.row(deck, "Arcane Signet")["ownership"], "exact")  # linked on import
 
+    def test_import_type_headings(self):
+        """Lists split by card type: headings aren't cards, and end the commander section."""
+        for a, b, c in (("[COMMANDER]", "[ARTIFACTS]", "[MY RAMP]"), ("Commander (1)", "Artifacts (1)", "// Lands")):
+            parsed = self.st.parse_decklist(f"{a}\n1 Atraxa, Praetors' Voice\n\n{b}\n1 Sol Ring\n\n{c}\n5 Island")
+            self.assertEqual([(r["name"], r["role"], r["quantity"]) for r in parsed],
+                             [("Atraxa, Praetors' Voice", "commander", 1), ("Sol Ring", "main", 1), ("Island", "main", 5)])
+
     def test_import_csv_and_export(self):
         csv_text = "Name,Set code,Collector number,Foil,Quantity,Scryfall ID\nSol Ring,C21,263,normal,1,\n" \
                    f"Island,,,normal,5,{self.card('Island')['id']}\n"

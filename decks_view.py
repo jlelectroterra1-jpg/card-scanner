@@ -9,6 +9,7 @@ import cv2
 import requests
 
 import deckrules
+import manabox_link
 from collection import CONDITION_LABELS, finish_label
 from decks import OWNERSHIP_LABELS, DeckStore
 from ui import (BG, BUTTON, BUTTON_HI, CARD_BG, GOLD, GREEN, MUTED, RED, ROW_ALT, ROW_SEL, TEXT, YELLOW, Dialog,
@@ -143,6 +144,7 @@ class DecksScreen:
         self.version = 0
         self._key = self._cache = None
         self.images = Images(self.bump)
+        self._linked, self.linking = None, False
         self.refresh()
 
     # ---- data ---------------------------------------------------------------------
@@ -197,6 +199,7 @@ class DecksScreen:
     # ---- drawing -----------------------------------------------------------------------
 
     def render(self):
+        self.poll()
         toast = self.app.toast_text()
         pending = self.app.pending_deck_scan()
         key = (self.version, self.view, self.deck_id, self.selected, self.scroll, self.list_scroll, self.open_dd,
@@ -955,16 +958,44 @@ class DecksScreen:
                 text = self.app.clipboard_text()
                 name = "Imported deck"
             if not text or not text.strip():
-                return self.app.toast("That was empty - copy a decklist first", RED)
+                return self.app.toast("That was empty - copy a decklist or ManaBox link first", RED)
+            link = manabox_link.deck_link(text)
+            if link:
+                return self.fetch_link(link, into)
             parsed = self.store.parse_decklist(text)
             if not parsed:
                 return self.app.toast("No cards found in that list", RED)
             self.app.open_dialog(DeckImportPreview(self, parsed, into, name))
-        self.app.open_dialog(Dialog("Import a decklist", ["Plain lists ('1 Sol Ring'), Moxfield / Archidekt / ManaBox "
-                                                          "exports or a ManaBox CSV."], kind="choice",
-                                    options=[("file", "From a file...", "normal"),
-                                             ("clip", "From the clipboard (copy the list first)", "normal")],
+        self.app.open_dialog(Dialog("Import a decklist", ["Copy a ManaBox deck link or a decklist first, or choose a "
+                                                          "file (Moxfield / Archidekt / ManaBox)."], kind="choice",
+                                    options=[("clip", "Paste what I copied (link or list)", "normal"),
+                                             ("file", "From a file...", "normal")],
                                     buttons=[("Cancel", None, "normal")], on_done=source))
+
+    def fetch_link(self, link, into):
+        if self.linking:
+            return
+        self.linking = True
+        self.app.toast("Getting the deck from ManaBox...", YELLOW)
+
+        def work():
+            try:
+                self._linked = (into, manabox_link.fetch(link))
+            except Exception as e:  # noqa: BLE001
+                self._linked = (into, e)
+        threading.Thread(target=work, daemon=True).start()
+
+    def poll(self):
+        """Pick up a fetched deck link on the UI thread (the database belongs to it)."""
+        if self._linked is None or self.app.dialog is not None:
+            return
+        (into, got), self._linked, self.linking = self._linked, None, False
+        if isinstance(got, Exception):
+            return self.app.toast(f"No deck: {got}", RED)
+        name, rows = got
+        if not rows:
+            return self.app.toast("That ManaBox deck is empty", RED)
+        self.app.open_dialog(DeckImportPreview(self, self.store.match_rows(rows), into, name))
 
 
 class CardPicker(Dialog):

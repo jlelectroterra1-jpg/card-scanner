@@ -430,6 +430,9 @@ class DeckStore:
     SECTIONS = {"commander": "commander", "commanders": "commander", "deck": "main", "main": "main",
                 "mainboard": "main", "main deck": "main", "sideboard": "sideboard", "maybeboard": "maybe",
                 "maybe": "maybe", "companion": "companion", "considering": "maybe"}
+    SECTIONS.update(dict.fromkeys(("creature", "creatures", "artifact", "artifacts", "instant", "instants", "sorcery",
+                                   "sorceries", "enchantment", "enchantments", "planeswalker", "planeswalkers",
+                                   "battle", "battles", "land", "lands"), "main"))
 
     def parse_decklist(self, text):
         """Read a decklist: plain ('1 Sol Ring'), Moxfield/Archidekt/ManaBox text
@@ -446,9 +449,11 @@ class DeckStore:
             line = raw.strip()
             if not line or line.startswith("#"):
                 continue
-            head = line.strip("/ :").lower()
-            if head in self.SECTIONS:
-                role = self.SECTIONS[head]
+            head = re.sub(r"\s*\(\d+\)$", "", line.strip("/ :")).lower()  # 'Creatures (25)'
+            boxed = re.fullmatch(r"\[([^\]]*)\]", head)  # '[CREATURES]': no card name looks like this
+            head = boxed.group(1).strip(" :") if boxed else head
+            if boxed or head in self.SECTIONS:
+                role = self.SECTIONS.get(head, "main")
                 continue
             if line.startswith("//"):
                 continue
@@ -487,6 +492,10 @@ class DeckStore:
                 number=r.get("collector number") or r.get("collector_number") or r.get("number"),
                 scryfall_id=r.get("scryfall id") or r.get("scryfall_id"))))
         return self._assign_partner(out)
+
+    def match_rows(self, rows):
+        """Rows read from a deck link, matched like parse_decklist does. Nothing is written."""
+        return self._assign_partner([self._match(r) for r in rows])
 
     def _match(self, r):
         card = None
