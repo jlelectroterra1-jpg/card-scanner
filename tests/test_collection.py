@@ -148,10 +148,22 @@ class BrowseTests(Base):
         self.assertEqual(self.names({"condition": "lightly_played"}), ["Rampant Growth"])
         self.assertEqual(set(self.names({"rarity": "mythic"})), {"Mana Crypt", "Atraxa, Praetors' Voice"})
         self.assertEqual(set(self.names({"colour": "R"})), {"Lightning Bolt", "Goblin Guide"})
+        self.assertEqual(self.names({"colour": "G"}), ["Rampant Growth"])  # not Atraxa, who is also green
         self.assertEqual(set(self.names({"colour": "C"})), {"Sol Ring", "Mana Crypt"})
         self.assertEqual(self.names({"colour": "M"}), ["Atraxa, Praetors' Voice"])
         self.assertEqual(set(self.names({"type": "Creature"})), {"Atraxa, Praetors' Voice", "Goblin Guide"})
         self.assertEqual(self.names({"type": "Artifact", "rarity": "uncommon"}), ["Sol Ring"])
+        everything = self.names({})
+        deck = self.db.create_deck("D")
+        lot = {i["scryfall_id"]: i["id"] for i in self.db.items()}
+        for cid, name, n in (("crypt", "Mana Crypt", 1), ("sol-c21", "Sol Ring", 1)):  # the only Crypt, but one of two Sol Rings
+            self.db.add_deck_card(deck, name, scryfall_id=cid, quantity=n, collection_item_id=lot[cid])
+        self.assertEqual(self.names({"spare": True}), [n for n in everything if n != "Mana Crypt"])
+        with sqlite3.connect(self.cards_path) as c:
+            c.execute("UPDATE cards SET type_line = 'Basic Land — Mountain' WHERE id = 'goblin'")
+            c.execute("UPDATE cards SET type_line = 'Instant // Land' WHERE id = 'sol-c21'")
+        c.close()
+        self.assertEqual(self.names({"no_lands": True}), [n for n in everything if n != "Goblin Guide"])  # a spell with a land on its back stays
 
     def test_sorting(self):
         self.assertEqual(self.names(sort="value")[0], "Mana Crypt")            # 180

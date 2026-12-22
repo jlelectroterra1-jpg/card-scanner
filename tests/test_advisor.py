@@ -175,6 +175,7 @@ class BriefTests(unittest.TestCase):
         self.assertEqual([advisor.target_for(g, n) for g, n in (("casual", 2), ("high", 2), ("improve", 4), ("high", 5))], [2, 4, 4, 5])
         self.assertIn("Cyclonic Rift | {1}{U} | Instant", advisor.as_text(b))
         self.assertIn("GAME CHANGER", advisor.as_text(b))
+        self.assertIn("5 COPIES in the deck", next(x for x in advisor.as_text(b).splitlines() if x.startswith("Island | ")))
 
     def test_bringing_a_deck_down_a_bracket(self):
         db, st, deck = self.make()
@@ -209,6 +210,8 @@ class BriefTests(unittest.TestCase):
         self.assertEqual(([x["add"] for x in picks], left), (["Opt"], 2))  # no Game Changer back in, nothing rejected, off-colour or banned
         with self.assertRaises(advisor.AdviceError):
             advisor.replacements(b, "Cyclonic Rift", send=lambda _t: '{"picks": []}')
+        twice = [said, '{"picks": [oops}']  # a badly written answer is asked for once more
+        self.assertEqual(advisor.replacements(b, "Cyclonic Rift", send=lambda _t: twice.pop())[0], picks)
         app = FakeApp(db)
         app.pending_deck_scan, app.money = lambda: None, str
         sc = DecksScreen(app, 1400, 701, store=st)
@@ -228,6 +231,45 @@ class BriefTests(unittest.TestCase):
         self.assertIn("Cyclonic Rift", names())  # nothing changes until you press Swap them
         press("rep_yes")
         self.assertTrue("Opt" in names() and "Cyclonic Rift" not in names())
+
+    def test_the_web_app_finds_swaps_and_undoes(self):
+        import webapp
+        db, st, deck = self.make()
+        st.commit_import(deck, st.parse_decklist("Deck\n1 Mana Vault"))
+        names = lambda: {r["card_name"] for r in st.deck_cards(deck)}  # noqa: E731
+        self.addCleanup(webapp.JOBS.clear)
+
+        def wait(key):
+            t0 = time.time()
+            while webapp.JOBS[deck, key].get("busy") and time.time() - t0 < 30:
+                time.sleep(0.05)
+            web = webapp.Decks(db.path)
+            try:
+                return web.deck(deck)
+            finally:
+                web.close()
+        picks = [dict(add="Opt", why="w", loss="l", **{"with": []})]
+        with mock.patch.object(advisor, "find_replacement", return_value=(picks, 2)):
+            webapp.act(db.path, "replace", deck, dict(card="Ponder"))
+            job = wait("card:Ponder")["jobs"]["card:Ponder"]
+        self.assertEqual((job["picks"][0]["name"], bool(job["picks"][0]["id"]), job["left"]), ("Opt", True, "1-2"))
+        self.assertIn("Ponder", names())  # finding changes nothing
+        undo = webapp.act(db.path, "swap", deck, dict(swaps=[dict(cut="Ponder", add="Opt")]))["undo"]
+        self.assertTrue("Opt" in names() and "Ponder" not in names() and not webapp.JOBS)
+        for what, said in (("swap", dict(swaps=[dict(cut="Ponder", add="Lightning Bolt")])), ("swap", dict(swaps=[])), ("undo", dict(undo=undo + 1)),
+                           ("replace", dict(card="Talrand, Sky Summoner")), ("weaker", dict(bracket=4)), ("weaker", dict(bracket=True)),
+                           ("swap", dict(swaps=[dict(cut="Counterspell", add="Brainstorm")]))):
+            with self.assertRaises(advisor.AdviceError, msg=(what, said)):
+                webapp.act(db.path, what, deck, said)
+        webapp.act(db.path, "undo", deck, dict(undo=undo))
+        self.assertTrue("Ponder" in names() and "Opt" not in names())
+        said = [json.dumps(dict(swaps=[dict(swap("Mana Vault", "Opt"), keep=True)])),
+                json.dumps(dict(plan="p", problems=[], swaps=[swap("Mana Vault", "Opt")], cards=[dict(name="Mana Vault", does="d", rating="core")]))]
+        with mock.patch.object(advisor.ask, "__defaults__", ("improve", "", "", lambda _t: said.pop(), lambda t: None)):
+            webapp.act(db.path, "weaker", deck, dict(bracket=3))
+            got = wait("down:3")
+        self.assertEqual([(w["number"], w["asked"], [s["add"]["name"] for s in w["swaps"]], w["left"]) for w in got["weaker"]],
+                         [(3, True, ["Opt"], []), (2, False, [], ["Take out Mana Vault."])])
 
     def test_an_unreadable_answer_is_an_error_not_a_crash(self):
         db, st, deck = self.make()

@@ -63,7 +63,8 @@ it again never adds them twice.
 
 **Collection tab.** Collection picker, totals (cards | unique | value), search (name, set
 code or collector number - just start typing), filters (rarity,
-colour, type - colour/type need one **Update Prices** run first), sort (highest value first,
+colour, type - colour/type need one **Update Prices** run first; a colour shows only cards of just that colour, mixed ones are
+under Multicolour), tick boxes **Hide lands** and **Hide cards in decks** (a card stays while one copy is free), sort (highest value first,
 price, name, quantity, set, recently added; or click a column title) and a Statistics panel.
 Click a card for its details: change quantity (+ / -, also keys + and -), finish (only
 the finishes that printing really has - the price follows), condition, purchase price and
@@ -391,8 +392,9 @@ analysis),
 ## Your decks on your phone (phone/, webapp.py)
 Double-click **Start Web App.bat**. Your decks open in the browser; **Open on my phone** shows a code to scan with the
 phone (same Wi-Fi, PC on, window left open). It shows each deck's cards, bracket estimate, mana curve, card types, colours
-and tokens. It opens the databases read-only, so it can't change anything, and answers only this PC and the home network.
-There is no password: anyone on the same Wi-Fi can look, so use it at home.
+and tokens. Tap a card for **Find a replacement**, or use **Make this deck weaker** on the Stats page: Claude looks on the PC, and the
+deck only changes when you press a Swap button (Undo appears straight after). It answers only this PC and the home network.
+There is no password: anyone on the same Wi-Fi can look, swap cards and use your Claude plan, so use it at home.
 
 - A combo that just happens to be in a deck is listed with what it does but does not make it a 4 (the rule is about combos you
   mean to play); a strong one makes it at least a 3. Strong or mild is Commander Spellbook's own grade.

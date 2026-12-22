@@ -84,10 +84,29 @@ summary { cursor: pointer; padding: 10px 0; color: var(--gold); }
 .badge.gc { right: auto; left: 6px; background: var(--gold); color: #1a1400; font-size: 11px; }
 
 dialog { border: 0; background: none; color: var(--text); margin: auto; padding: 0; text-align: center; max-width: 94vw; }
-dialog::backdrop { background: #000c; }
+dialog::backdrop { background: #080a10f2; }
 dialog button { padding: 0; }
-dialog img { max-width: min(92vw, 440px); max-height: 78vh; border-radius: 4.8% / 3.5%; display: block; }
+dialog img { width: min(76vw, 400px, 54vh); margin: auto; border-radius: 4.8% / 3.5%; display: block; }
 dialog p { padding: 12px; }
 dialog img.code { border-radius: 14px; width: 260px; margin: auto; }
+
+/* swaps */
+.go, .plain { display: block; width: 100%; min-height: 48px; border-radius: 12px; margin-top: 10px; font-weight: 600; background: var(--line); }
+.go { background: #5fd896; color: #06210f; }
+:disabled { opacity: .5; cursor: default; }
+.swap { display: grid; grid-template-columns: 26px 150px 1fr; gap: 12px; align-items: center; border-top: 1px solid #ffffff1a; padding: 12px 0; font-size: 14px; cursor: pointer; }
+.swap input { width: 24px; height: 24px; accent-color: #5fd896; }
+.pair { display: flex; align-items: center; gap: 4px; }
+@media (max-width: 480px) { .swap { grid-template-columns: 26px 1fr; } .swap > :last-child { grid-column: 1 / -1; } .pair { max-width: 230px; } }
+.busy { color: var(--gold); animation: pulse 1.6s infinite alternate; }
+@keyframes pulse { to { opacity: .45; } }
+#swap { max-width: min(92vw, 440px); margin: auto; padding-bottom: 8px; }
+#swap p { padding: 4px 8px; }
+#swap .go, #swap .plain { padding: 0 12px; }
+.found img { width: min(54vw, 260px, 32vh); }
+#toast { position: fixed; left: 50%; transform: translateX(-50%); bottom: calc(16px + env(safe-area-inset-bottom)); width: max-content; max-width: 94vw; z-index: 2;
+  background: #2b3347; border-radius: 14px; padding: 6px 6px 6px 16px; display: flex; align-items: center; gap: 4px; box-shadow: 0 6px 24px #000a; }
+#toast[hidden] { display: none; }
+#toast button { min-height: 44px; min-width: 44px; padding: 0 12px; color: var(--gold); font-weight: 600; }
 footer { text-align: center; color: #8f98ab; font-size: 12px; padding: 10px 16px calc(18px + env(safe-area-inset-bottom)); }
-@media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }

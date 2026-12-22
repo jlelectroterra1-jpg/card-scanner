@@ -229,6 +229,12 @@ class CollectionScreen:
             p.dropdown((x, y0, x + w, y1), text, f"dd:{dd}", active=dd in self.filters or self.open_dd == dd)
             anchors[dd] = x
             x += w + 6
+        for key, label in (("no_lands", "Hide lands"), ("spare", "Hide cards in decks")):
+            p.tick_box((x + 6, y0 + 7, x + 28, y0 + 29), key in self.filters, ("tick", key))
+            p.text((x + 35, y0 + 18), label, font="button", anchor="lm")
+            w = 35 + p.f["button"].getlength(label)
+            p.hit((x + 28, y0, x + w, y1), ("tick", key))  # the words work too
+            x += w + 10
         if self.filters or self.search:
             p.button((x, y0, x + 64, y1), "Clear", "clear")
         sort_label = "Sort: " + SORTS[self.sort][0]
@@ -455,6 +461,13 @@ class CollectionScreen:
             return
         if action == "search":
             self.focus = "search"
+        elif isinstance(action, tuple) and action[0] == "tick":
+            key = action[1]
+            if key == "no_lands" and not self.store.has_type:
+                return self.app.toast("Run Update Prices once to filter by card type", YELLOW)
+            if key == "no_lands" and self.filters.get("type") == "Land":
+                del self.filters["type"]
+            self.pick(key, None if key in self.filters else True)
         elif action == "clear":
             self.search, self.filters = "", {}
             self.refresh(False)
@@ -484,6 +497,8 @@ class CollectionScreen:
                 self.filters.pop(dd, None)
             else:
                 self.filters[dd] = value
+                if (dd, value) == ("type", "Land"):
+                    self.filters.pop("no_lands", None)
         self.scroll = 0
         self.refresh(False)
 

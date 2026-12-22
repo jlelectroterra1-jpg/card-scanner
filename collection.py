@@ -50,7 +50,7 @@ class CollectionStore:
 
     def _where(self, f):
         """SQL WHERE clause + args for a filter dict:
-        collection_id, search, set_code, finish, condition, rarity, colour, type."""
+        collection_id, search, set_code, finish, condition, rarity, colour, type, no_lands, spare (at least one copy is in no deck)."""
         where, args = ["ci.quantity > 0"], []
         if f.get("collection_id"):
             where.append("ci.collection_id = ?")
@@ -63,7 +63,7 @@ class CollectionStore:
             if f.get(key):
                 where.append(f"{col} = ?")
                 args.append(f[key].lower() if key == "set_code" else f[key])
-        self._needs_join = bool(f.get("rarity") or f.get("colour") or f.get("type"))
+        self._needs_join = bool(f.get("rarity") or f.get("colour") or f.get("type") or f.get("no_lands"))
         if f.get("rarity") and self.has_cards_db:
             where.append("s.rarity = ?")
             args.append(f["rarity"])
@@ -73,12 +73,16 @@ class CollectionStore:
                 where.append("COALESCE(s.color_identity, '') = ''")
             elif c == "M":
                 where.append("LENGTH(COALESCE(s.color_identity, '')) > 1")
-            else:
-                where.append("INSTR(COALESCE(s.color_identity, ''), ?) > 0")
+            else:  # only this colour: mixed cards are under Multicolour
+                where.append("s.color_identity = ?")
                 args.append(c)
         if f.get("type") and self.has_type:
             where.append("s.type_line LIKE ?")
             args.append(f"%{f['type']}%")
+        if f.get("spare"):
+            where.append("ci.quantity > (SELECT COALESCE(SUM(dc.quantity), 0) FROM deck_cards dc WHERE dc.collection_item_id = ci.id)")
+        if f.get("no_lands") and self.has_type:  # the front side decides: a spell with a land on its back stays
+            where.append("SUBSTR(COALESCE(s.type_line, ''), 1, INSTR(COALESCE(s.type_line, '') || ' // ', ' // ')) NOT LIKE '%Land%'")
         return " AND ".join(where), args
 
     def _from(self, join=True):

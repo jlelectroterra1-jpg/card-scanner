@@ -46,6 +46,10 @@ the list, and never leave out a real one. A new card must win on what it does wi
 popular or powerful in general. Say honestly what the deck loses. Keep lands, ramp, card draw, removal and the
 mana curve healthy after ALL the swaps together. Never cut a card under NEVER CUT or break a complete combo.
 Each "cut" must be under DECK and each "add" under OWNED AND FREE, copied exactly. Use no card twice.
+THE LANDS COUNT TOO. Compare every land in the deck with every land under OWNED AND FREE. A land that makes the same colours or more and
+enters untapped (always, or nearly always in this deck) is a real improvement on one that enters tapped, and so is one that makes the colours this deck is
+short of. Read when each really enters untapped, count the lands that turn it on, and name that in "why". Swap a land only for a
+land, and keep enough basics for the cards that need them. Keep a tapped land whose extra ability matters more to this plan.
 
 4. WORTH BUYING. From NOT OWNED only (if it is there): up to 8 cards that would lift this plan most for their price.
 
@@ -71,7 +75,7 @@ For EACH swap, first argue FOR the card being cut: go through every sentence of 
 and in the commander's text that sets it off or that it feeds. Then check every claim made about the new card against its
 real text, including mana cost, timing, and "you control" / "target" / "nontoken" limits. Then decide.
 Set "keep" to false if the cut card works with the commander or the main plan more than was admitted, if a claim is
-wrong, if the new card is only stronger in general, if it is just a sideways move, or if all swaps together leave
+wrong, if the new card is only stronger in general (a land may win on entering untapped or on its colours alone), if it is just a sideways move, or if all swaps together leave
 too few lands, ramp, card draw or removal. Set it to true only if you would make the swap in your own deck.
 
 Also correct any card reading that is wrong or missed a synergy. Leave out the ones that are right. Then give the plan and
@@ -88,7 +92,7 @@ REPLACE = """You are an expert Magic: The Gathering Commander deck builder. The 
 deck below and asks what to put in its place. Rely only on the card text below, never on memory.
 First work out how the commander's own text makes this deck win and what the leaving card did for it. Then go through EVERY card
 under OWNED AND FREE and pick the replacements that do the most in this deck, best first, up to 5. A pick does not have to do the
-same job: say so if the deck needs something else more. Replace a land only with a land, and keep ramp, card draw, removal and the mana curve
+same job: say so if the deck needs something else more. Replace a land only with a land, best one that enters untapped and makes the right colours, and keep ramp, card draw, removal and the mana curve
 healthy. Check each claim against the card's real text: mana cost, timing, and "you control" / "target" / "nontoken" limits.
 "rank" (1 = most played), "fit" and "EDHREC" are hints, never reasons. Do not argue for keeping the card. Never pad the list.
 Plain English for a player. Answer with ONLY this JSON:
@@ -178,7 +182,10 @@ def brief(udb, store, deck_id, stats=None, edhrec=None):
         if "Land" not in front:
             mv = int(info["cmc"] or 0)
             curve[mv] = curve.get(mv, 0) + r["quantity"]
-    return dict(commanders=commanders, identity=identity, main=sorted(in_deck - set(commanders)), counts=counts,
+    copies = {}
+    for r in rows:
+        copies[r["card_name"]] = copies.get(r["card_name"], 0) + r["quantity"]
+    return dict(commanders=commanders, identity=identity, main=sorted(in_deck - set(commanders)), counts=counts, copies=copies,
                 curve=dict(sorted(curve.items())), size=sum(r["quantity"] for r in rows), unknown=unknown,
                 owned=sorted(owned), buy=buy, prices=cd.prices, rank=cd.popularity, scores=stats["scores"],
                 combos=stats["combos"], edhrec=page, sources=stats["sources"] + (["EDHREC (the page you pasted)"] if page else []), rejected=rejected, info=cd.info,
@@ -261,7 +268,8 @@ def as_text(b, adds=None):
             return f"{n} | NOT FOUND"
         text = (i["oracle_text"] or "").replace("\n", " / ")  # reminder text stays: it explains new mechanics
         pt = f" {i['power']}/{i['toughness']}" if i.get("power") is not None and i.get("toughness") else ""
-        hints = ["GAME CHANGER"] if n in b["changers"] else []
+        hints = [f"{b['copies'][n]} COPIES in the deck"] if b["copies"].get(n, 1) > 1 else []
+        hints += ["GAME CHANGER"] if n in b["changers"] else []
         hints += [f"rank {b['rank'][n]}"] if n in b["rank"] else []
         hints += [f"fit {b['scores'][n]:.2f}"] if n in b["scores"] else []
         hints += [f"EDHREC {seen}"] if (seen := edhrec_paste.label(b["edhrec"], n)) else []
@@ -339,6 +347,14 @@ def _json(said):
     return json.loads(said[said.index("{"):said.rindex("}") + 1])
 
 
+def _answer(send, text):
+    """Claude's answer as data. A badly written one is asked for once more, so minutes of waiting aren't lost."""
+    try:
+        return _json(send(text))
+    except ValueError:
+        return _json(send(text))
+
+
 def target_for(goal, now):
     """The bracket to aim for. goal: a name from TARGET never aims below where the deck already is;
     a number is the lower bracket you want to bring the deck down to."""
@@ -388,15 +404,15 @@ def ask(b, goal="improve", plan_note="", history="", send=_claude, step=lambda t
         owner += f"\nWHAT THE OWNER TOLD YOU ABOUT CARDS (this overrides your own reading):\n{history}"
     try:
         step("Working out what every card does")
-        answer = _json(send(PROMPT + "\n\n" + as_text(b) + owner))
+        answer = _answer(send, PROMPT + "\n\n" + as_text(b) + owner)
         swaps, failed, problems = check(b, answer, target)
         cards = readings(b, answer.get("cards"))
         dropped = []
         if swaps:
             step(f"Double-checking {len(swaps)} swap{'s' if len(swaps) != 1 else ''}")
             first = dict(plan=answer.get("plan"), problems=problems, cards=list(cards.values()), swaps=swaps)
-            second = _json(send(REVIEW + "\n\n" + as_text(b, [s["add"] for s in swaps]) + owner
-                                + "\n\nTHE FIRST PLAYER'S READING AND SWAPS\n" + json.dumps(first, ensure_ascii=False)))
+            second = _answer(send, REVIEW + "\n\n" + as_text(b, [s["add"] for s in swaps]) + owner
+                                + "\n\nTHE FIRST PLAYER'S READING AND SWAPS\n" + json.dumps(first, ensure_ascii=False))
             cards.update(readings(b, second.get("cards")))
             answer["plan"] = second.get("plan") or answer.get("plan")
             problems = check(b, dict(problems=second.get("problems")))[2] or problems
@@ -429,7 +445,7 @@ def replacements(b, cut, owner="", send=_claude):
     ask_for = (f"\n\nTHE CARD GOING OUT: {cut}\nWithout it the deck is bracket {left}. The new card must not push it above bracket {left}: "
                f"{'no Game Changers and no' if left == 2 else 'no'} new two-card combos.{owner}")
     try:
-        picks = _json(send(REPLACE + "\n\n" + as_text(dict(b, buy=[])) + ask_for)).get("picks") or []
+        picks = _answer(send, REPLACE + "\n\n" + as_text(dict(b, buy=[])) + ask_for).get("picks") or []
         here, out = set(b["main"]) | set(b["commanders"]), {}
         for s in picks:
             add = s.get("add")
@@ -450,6 +466,38 @@ def find_replacement(udb, store, deck_id, cut):
     owner += "".join(f"\nTHE OWNER SAYS ABOUT {n['card']}: {n['said']}" for n in state.get("notes", []))
     stats = player_stats(rows) if udb.meta_get("player_stats") == "yes" else None
     return replacements(brief(udb, store, deck_id, stats, state.get("edhrec")), cut, owner)
+
+
+def get_swaps(udb, store, deck_id, goal, step=lambda text: None):
+    """The whole Get swaps job for one deck. The answer is saved per bracket, so the PC app and the web app share it."""
+    rows = [r for r in store.deck_cards(deck_id) if r["role"] in ("commander", "partner", "main")]
+    state, stats_on = load_state(udb, deck_id), udb.meta_get("player_stats") == "yes"
+    step("Getting player stats" if stats_on else "Reading your deck")
+    facts = brief(udb, store, deck_id, player_stats(rows) if stats_on else None, state.get("edhrec"))
+    notes = "\n".join(f"- {n['card']}: {n['said']}" for n in state.get("notes", []))
+    result = ask(facts, goal, state.get("plan_note", ""), notes, step=step)
+    results = dict(load_state(udb, deck_id).get("results") or {})
+    save_state(udb, deck_id, results=dict(results, **{("down" if result["down"] else "") + str(result["target"]): result}))
+    return result
+
+
+def still_possible(udb, deck_id, names, swaps):
+    """The suggested swaps that still make sense for the cards now in the deck and what you said about them."""
+    verdicts, keep = udb.suggestion_feedback(deck_id), udb.protected_cards(deck_id)
+    return [s for s in swaps if s["cut"] in names and s["add"] not in names and s["cut"] not in keep
+            and verdicts.get(s["add"]) != "not_for_deck"]
+
+
+def make_swaps(udb, store, deck_id, swaps):
+    """Put swaps [{cut, add}] you said yes to in the deck, after checking they are still possible. Returns the id to undo."""
+    b = brief(udb, store, deck_id)
+    cuts, adds = [s["cut"] for s in swaps], [s["add"] for s in swaps]
+    for s in swaps:
+        if s["cut"] not in b["main"] or cuts.count(s["cut"]) > 1:
+            raise AdviceError(f"{s['cut']} is not in the deck any more")
+        if s["add"] not in b["owned"] or adds.count(s["add"]) > 1:
+            raise AdviceError(f"you have no free copy of {s['add']} any more")
+    return analyser.apply_swaps(udb, store, deck_id, [dict(out=s["cut"], into=s["add"]) for s in swaps])
 
 
 # ---------------------------------------------------------------- what the app remembers per deck

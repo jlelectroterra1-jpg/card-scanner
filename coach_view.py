@@ -111,10 +111,7 @@ class CoachPanel:
 
     def swaps(self):
         names = {r["card_name"] for r in self.rows}
-        verdicts, keep = self.udb.suggestion_feedback(self.deck_id), self.udb.protected_cards(self.deck_id)
-        return [s for s in (self.result() or {}).get("swaps", [])
-                if s["cut"] in names and s["add"] not in names and s["cut"] not in keep
-                and verdicts.get(s["add"]) != "not_for_deck"]
+        return advisor.still_possible(self.udb, self.deck_id, names, (self.result() or {}).get("swaps", []))
 
     def to_buy(self):
         names, verdicts = {r["card_name"] for r in self.rows}, self.udb.suggestion_feedback(self.deck_id)
@@ -156,11 +153,9 @@ class CoachPanel:
             return self.app.toast("Choose this deck's commander on the Decks tab first", YELLOW)
         if self.stats_on() is None:
             return self.ask_stats(self.run)
-        stats_on, rows = self.stats_on(), self.rows
-        deck_id, path, goal, state = self.deck_id, self.udb.path, self.goal(), self.state
-        notes = [f"- {n['card']}: {n['said']}" for n in state.get("notes", [])]
+        deck_id, path, goal = self.deck_id, self.udb.path, self.goal()
         self.started, self.asking, self.signed_out = time.time(), deck_id, False
-        self.step = "Getting player stats" if stats_on else "Reading your deck"
+        self.step = "Reading your deck"
 
         def step(text):
             self.step = text
@@ -170,11 +165,7 @@ class CoachPanel:
             db = None
             try:
                 db = UserDB(path)
-                facts = advisor.brief(db, DeckStore(db), deck_id, advisor.player_stats(rows) if stats_on else None,
-                                      state.get("edhrec"))
-                result = advisor.ask(facts, goal, state.get("plan_note", ""), "\n".join(notes), step=step)
-                results = dict(advisor.load_state(db, deck_id).get("results") or {})
-                advisor.save_state(db, deck_id, results=dict(results, **{("down" if result["down"] else "") + str(result["target"]): result}))
+                advisor.get_swaps(db, DeckStore(db), deck_id, goal, step)
                 self._done = (deck_id, None)
             except Exception as e:  # noqa: BLE001
                 self._done = (deck_id, e)

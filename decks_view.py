@@ -239,13 +239,9 @@ class DecksScreen:
 
     def swap_in(self, r, add):
         import advisor
-        import analyser
-        udb = self.app.userdb
-        try:  # the collection may have changed since Claude answered
-            if add not in advisor.brief(udb, self.store, self.deck_id)["owned"]:
-                return self.app.toast(f"Nothing changed: you have no free copy of {add} any more", RED)
-            analyser.apply_swaps(udb, self.store, self.deck_id, [dict(out=r["card_name"], into=add)])
-        except (UserDBError, ValueError) as e:
+        try:
+            advisor.make_swaps(self.app.userdb, self.store, self.deck_id, [dict(cut=r["card_name"], add=add)])
+        except (advisor.AdviceError, UserDBError, ValueError) as e:
             return self.app.toast(f"Nothing changed: {e}", RED)
         self.replacing.pop((self.deck_id, r["card_name"]), None)
         self.refresh()

@@ -197,7 +197,7 @@ def remember(names, combos):
 
 
 def of_decks(conn, deck_id=None):
-    """{deck id: dict(number, why, explain, changers, combos, checked, names, leaders)} worked out on this PC. number 0 = no commander.
+    """{deck id: dict(number, why, explain, down, changers, combos, checked, names, leaders)} worked out on this PC. number 0 = no commander.
     combos: the complete ones, strongest first. checked: they have been looked up. conn: the collection database with cards.db attached as scry."""
     decks, known = {}, _known()
     for d, name, role, text, changer in conn.execute(
@@ -214,6 +214,7 @@ def of_decks(conn, deck_id=None):
         number, why = bracket(list(deck["cards"].values()), pairs(found or []))
         out[d] = dict(number=number if deck["leaders"] else 0, why=why, checked=found is not None, leaders=deck["leaders"],
                       explain=explain(list(deck["cards"].values()), pairs(found or [])),
+                      down={n: steps(list(deck["cards"].values()), pairs(found or []), n) for n in range(number - 1, 1, -1)},
                       changers=[n for n, c in deck["cards"].items() if c["changer"]],
                       combos=sorted((dict(c, does=[re.sub(r"\bETB\b", "entering", re.sub(r"\bLTB\b", "leaving", x)) for x in c.get("does", [])])
                                      for c in found or [] if c["status"] == "in_deck"), key=lambda c: (not c["strong"], len(c["cards"]))), names=list(deck["cards"]))

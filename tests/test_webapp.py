@@ -95,6 +95,27 @@ class WebAppTests(unittest.TestCase):
                 self.assertEqual([(t["name"], t["pt"], t["made_by"]) for t in got], [("Beast", "4/4", ["A"])])
             self.assertEqual(ask.call_count, 2)
 
+    def test_buttons_only_work_from_our_own_page(self):
+        import http.client
+        import json
+        import threading
+        server = webapp.Server(("127.0.0.1", 0), webapp.Handler)
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        here, home = f"127.0.0.1:{server.server_port}", "application/json"
+        with mock.patch.object(webapp, "act", return_value=dict(ok=True)) as act:
+            for origin, kind, body, want in ((f"http://{here}", home, "{}", 200), ("http://evil.example", home, "{}", 403), (None, home, "{}", 403),
+                                             (f"http://{here}", "text/plain", "{}", 403), (f"http://{here}", home, "[1]", 404), (f"http://{here}", home, "{", 400)):
+                c = http.client.HTTPConnection(here, timeout=10)
+                with mock.patch.object(webapp.traceback, "print_exc"):
+                    c.request("POST", "/api/swap/7", body, {"Content-Type": kind, **({"Origin": origin} if origin else {})})
+                    got = c.getresponse()
+                    got.read()
+                self.assertEqual(got.status, want, (origin, kind, body))
+                c.close()
+            act.assert_called_once_with(webapp.Handler.user_db, "swap", 7, {})
+
     def test_only_the_home_network_may_look(self):
         for client, host, ok in (("127.0.0.1", "localhost:8770", True), ("192.168.1.20", "192.168.1.10:8770", True),
                                  ("8.8.8.8", "192.168.1.10:8770", False), ("192.168.1.20", "evil.example:8770", False),

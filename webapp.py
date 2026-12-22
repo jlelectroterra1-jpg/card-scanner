@@ -1,8 +1,9 @@
-"""Your decks as a web app for this PC and your phone (same Wi-Fi). It only looks: nothing here can change your data.
+"""Your decks as a web app for this PC and your phone (same Wi-Fi). It can ask Claude for swaps, and it only changes a
+deck when you press the button that makes the swap.
 
     python webapp.py            (or double-click "Start Web App.bat")
 
-Pages are in phone/. The databases are opened read-only for each request.
+Pages are in phone/. Looking (GET) opens the databases read-only; asking and swapping (POST) opens them like the PC app does.
 """
 import ipaddress
 import json
@@ -19,11 +20,13 @@ from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 
 import requests
 
+import advisor
+import analyser
 import brackets
 import deckrules
 from currency import money
 from decks import DeckStore
-from userdb import CARDS_DB_PATH, USER_DB_PATH, UserDB
+from userdb import CARDS_DB_PATH, USER_DB_PATH, UserDB, UserDBError
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 PAGES = os.path.join(HERE, "phone")
@@ -43,6 +46,87 @@ class ReadOnlyDB(UserDB):
         self.conn = sqlite3.connect("file:" + path.replace("\\", "/").replace("%", "%25").replace("#", "%23") + "?mode=ro",
                                     uri=True, check_same_thread=False)
         self.conn.row_factory = sqlite3.Row
+
+
+JOBS = {}  # (deck id, "card:<name>" or "down:<bracket>") -> dict(busy, step) while Claude works, then the answer or an error
+MAX_JOBS = 2
+_jobs_lock = threading.Lock()
+
+
+def start_job(path, deck_id, key, work):
+    """Ask Claude in the background; the page looks at JOBS now and then. Asking for the same thing twice is one job."""
+    with _jobs_lock:
+        if JOBS.get((deck_id, key), {}).get("busy"):
+            return
+        if sum(1 for j in JOBS.values() if j.get("busy")) >= MAX_JOBS:
+            raise advisor.AdviceError("Claude is still busy with your other questions. Try again in a minute.")
+        job = JOBS[deck_id, key] = dict(busy=True, step="Reading your deck")
+
+    def run():
+        db = None
+        try:
+            db = UserDB(path)
+            found = work(db, DeckStore(db), lambda text: job.update(step=text))
+        except advisor.NotSignedIn:
+            found = dict(error="Sign in to Claude on the PC app first: Analyse, then Get swaps.")
+        except (advisor.AdviceError, UserDBError) as e:
+            found = dict(error=str(e))
+        except Exception:  # noqa: BLE001 - never leave the page waiting forever
+            traceback.print_exc()
+            found = dict(error="Something went wrong on the PC. Your deck is fine.")
+        finally:
+            if db is not None:
+                db.close()
+        JOBS[deck_id, key] = found
+    threading.Thread(target=run, daemon=True).start()
+
+
+def act(path, what, deck_id, said):
+    """What a button on the page does. said: its JSON. Returns the answer, or raises AdviceError/UserDBError/ValueError."""
+    db = UserDB(path)
+    try:
+        store = DeckStore(db)
+        if not db.deck(deck_id):
+            raise advisor.AdviceError("That deck is not here any more.")
+        if what == "replace":
+            card = said.get("card")
+            if card not in {r["card_name"] for r in store.deck_cards(deck_id) if r["role"] == "main"}:
+                raise advisor.AdviceError("That card is not in the deck any more.")
+
+            def find(udb, decks, step):
+                step("Finding a card you own")
+                picks, left = advisor.find_replacement(udb, decks, deck_id, card)
+                return dict(picks=picks, left=brackets.SHORT[left])
+            start_job(path, deck_id, f"card:{card}", find)
+        elif what == "weaker":
+            n = said.get("bracket")
+            if type(n) is not int or n not in brackets.of_decks(db.conn, deck_id).get(deck_id, dict(down=()))["down"]:
+                raise advisor.AdviceError("The deck is already in that bracket or lower.")
+            start_job(path, deck_id, f"down:{n}", lambda udb, decks, step: dict(done=bool(advisor.get_swaps(udb, decks, deck_id, n, step))))
+        elif what == "swap":
+            swaps = [dict(cut=str(s["cut"]), add=str(s["add"])) for s in said["swaps"]][:advisor.MAX_SWAPS]
+            if not swaps:
+                raise advisor.AdviceError("Choose at least one swap.")
+            was = advisor.load_state(db, deck_id).get("confirmed") == advisor.list_stamp(coached(store, deck_id))
+            undo = advisor.make_swaps(db, store, deck_id, swaps)
+            if was:  # you had confirmed the list in the PC app, and this is the only change since
+                advisor.save_state(db, deck_id, confirmed=advisor.list_stamp(coached(store, deck_id)))
+            for s in swaps:
+                JOBS.pop((deck_id, f"card:{s['cut']}"), None)
+            return dict(undo=undo)
+        elif what == "undo":
+            if (db.last_applied(deck_id) or {}).get("id") != said.get("undo"):
+                raise advisor.AdviceError("The deck has changed since. Undo it in the PC app instead.")
+            analyser.undo_last(db, store, deck_id)
+        else:
+            return None
+        return dict(ok=True)
+    finally:
+        db.close()
+
+
+def coached(store, deck_id):
+    return [r for r in store.deck_cards(deck_id) if r["role"] in IN_DECK]
 
 
 def front_type(type_line):
@@ -121,6 +205,36 @@ class Decks:
                     changers=[{k: c[k] for k in ("id", "name", "fast", "owned", "free", "decks")}
                               for c in brackets.changer_list(self.db.conn)])
 
+    def shown(self, name):
+        """A card as the page shows it: your own free copy if you have one."""
+        free = next((o["scryfall_id"] for o in self.db.printings_owned(name) if o["available"] > 0), None)
+        return dict(name=name, id=free or (self.store.default_printing(name) or {}).get("id"))
+
+    def jobs(self, deck_id):
+        """What Claude is busy with or found for this deck, with pictures."""
+        out = {}
+        for (d, key), job in list(JOBS.items()):
+            if d == deck_id:
+                out[key] = dict(job, picks=[dict(p, **self.shown(p["add"])) for p in job["picks"]]) if job.get("picks") else dict(job)
+        return out
+
+    def weaker(self, deck_id, found, main):
+        """For each lower bracket: what has to come out, the swaps found for it, and what is left to do after them."""
+        saved, names, out = advisor.load_state(self.db, deck_id).get("results") or {}, {r["name"] for r in main}, []
+        ids = {r["name"]: r["scryfall_id"] for r in main}
+        for n, steps in ((found or {}).get("down") or {}).items():
+            res = saved.get(f"down{n}")
+            swaps = advisor.still_possible(self.db, deck_id, names, res["swaps"]) if res else []
+            after = names - {s["cut"] for s in swaps} | {s["add"] for s in swaps}
+            cards = [dict(name=r["name"], text=r["oracle_text"] or "", changer=bool(r["game_changer"])) for r in self.db.conn.execute(
+                f"SELECT name, oracle_text, game_changer FROM scry.oracle_cards WHERE name IN ({','.join('?' * len(after))}) ORDER BY name", sorted(after))]
+            known = (brackets.known_pairs(names) or []) + [c for c in (res or {}).get("pairs") or [] if isinstance(c, dict)]
+            there = brackets.bracket(cards, known, names)[0] <= n
+            out.append(dict(number=n, label=brackets.SHORT[n], steps=steps, asked=bool(res), left=[] if there else brackets.steps(cards, known, n),
+                            swaps=[dict(cut=dict(id=ids[s["cut"]], name=s["cut"]), add=self.shown(s["add"]), why=s["why"], loss=s.get("loss") or "")
+                                   for s in swaps]))
+        return out
+
     def _cards(self, deck_id):
         rows = self.store.deck_cards(deck_id)
         names = sorted({r["card_name"] for r in rows})
@@ -153,7 +267,7 @@ class Decks:
         return dict(id=deck_id, name=info["name"], count=sum(r["qty"] for r in main),
                     value=self.money(sum(r["value"] for r in main)), art=self.art(leaders[0] if leaders else None),
                     colours=deckrules.colour_identity(*(r["color_identity"] for r in leaders)),
-                    bracket=self.bracket(found),
+                    bracket=self.bracket(found), weaker=self.weaker(deck_id, found, main), jobs=self.jobs(deck_id),
                     combos=self.shown_combos(found, main),
                     leaders=[dict(id=r["scryfall_id"], name=r["name"]) for r in leaders],
                     groups=[dict(name=g, count=sum(c["qty"] for c in groups[g]), cards=groups[g]) for g in order if g in groups],
@@ -221,6 +335,8 @@ def allowed(client, host):
 
 
 class Handler(SimpleHTTPRequestHandler):
+    user_db = USER_DB_PATH
+
     def __init__(self, *a, **k):
         super().__init__(*a, directory=PAGES, **k)
 
@@ -260,12 +376,12 @@ class Handler(SimpleHTTPRequestHandler):
             m = re.fullmatch(r"/(img|api)/([\w-]+)(?:/(\d+))?", path)
             if not m:
                 return super().do_GET()
-            db = Decks()
+            db = Decks(self.user_db)
             try:
                 if m[1] == "img":
                     return self.picture(db, m[2])
                 deck_id = int(m[3] or 0)
-                make = dict(decks=db.list, combos=db.combos, rules=db.rules, deck=lambda: db.deck(deck_id), tokens=lambda: db.tokens(deck_id)).get(m[2])
+                make = dict(decks=db.list, combos=db.combos, rules=db.rules, deck=lambda: db.deck(deck_id), tokens=lambda: db.tokens(deck_id), jobs=lambda: db.jobs(deck_id)).get(m[2])
                 data = make and make()
             finally:
                 db.close()
@@ -274,6 +390,32 @@ class Handler(SimpleHTTPRequestHandler):
             self.send(json.dumps(data).encode())
         except ConnectionError:
             pass  # the phone went away
+        except Exception:  # noqa: BLE001
+            traceback.print_exc()
+            self.send(b'{"error": "Something went wrong on the PC. Its window says what."}', status=500)
+
+    def do_POST(self):
+        """The buttons. Only from our own page: other websites open on this PC send a different Origin."""
+        host, size = self.headers.get("Host"), self.headers.get("Content-Length") or ""
+        if (not allowed(self.client_address[0], host) or self.headers.get("Origin") != f"http://{host}"
+                or self.headers.get("Content-Type") != "application/json" or not size.isdigit() or int(size) > 20000):
+            self.close_connection = True
+            return self.send_error(403)
+        try:
+            said = json.loads(self.rfile.read(int(size)))
+            m = re.fullmatch(r"/api/(\w+)/(\d+)", self.path)
+            data = act(self.user_db, m[1], int(m[2]), said) if m and isinstance(said, dict) else None
+            if data is None:
+                return self.send(b'{"error": "The page asked for something this version does not know. Reload it."}', status=404)
+            self.send(json.dumps(data).encode())
+        except ConnectionError:
+            pass  # the phone went away
+        except (advisor.AdviceError, UserDBError) as e:
+            text = str(e)
+            self.send(json.dumps(dict(error=text[:1].upper() + text[1:])).encode(), status=409)
+        except (ValueError, KeyError, TypeError):
+            traceback.print_exc()
+            self.send(b'{"error": "That did not work, and nothing was changed. Reload the page and try again."}', status=400)
         except Exception:  # noqa: BLE001
             traceback.print_exc()
             self.send(b'{"error": "Something went wrong on the PC. Its window says what."}', status=500)
