@@ -9,10 +9,11 @@ import advisor
 import analyser
 from decks import DeckStore
 from decks_view import _wrap
-from ui import BUTTON, CARD_BG, GREEN, MUTED, RED, TEXT, YELLOW, Dialog
+from ui import BUTTON, CARD_BG, EDGE, GREEN, MUTED, RED, TEXT, YELLOW, Dialog
 from userdb import UserDB, UserDBError
 
-SWAP_H, TRY_H, HEAD_H = 82, 44, 30
+SWAP_H, READ_H, BUY_H, TRY_H, HEAD_H = 132, 82, 100, 44, 30
+RATING = {"core": ("KEY CARD", GREEN), "good": ("GOOD", TEXT), "ok": ("OKAY", MUTED), "weak": ("WEAK", RED)}
 COUNTS = [("Lands", "lands"), ("Ramp", "ramp"), ("Card Draw", "card draw"), ("Removal", "removal"), ("Board Wipe", "board wipes")]
 
 
@@ -25,6 +26,8 @@ class CoachPanel:
         self.asking = None    # the deck it was asked about
         self.signed_out = False
         self.scroll = 0
+        self.view = "swaps"   # swaps | cards (what each card does) | buy
+        self.step = ""        # what Claude is busy with
         self._done = None
 
     @property
@@ -43,6 +46,7 @@ class CoachPanel:
     def load(self):
         """Read this deck's saved advice, hiding swaps that no longer apply."""
         self.accepted, self.scroll, self.signed_out = set(), 0, False
+        self._mine = {}  # card name -> your version of it (for the pictures)
         self.state, self.rows, self.trying = {}, [], []
         if self.deck_id is None:
             return
@@ -58,8 +62,29 @@ class CoachPanel:
                 if s["cut"] in names and s["add"] not in names and s["cut"] not in keep
                 and verdicts.get(s["add"]) != "not_for_deck"]
 
+    def to_buy(self):
+        names, verdicts = {r["card_name"] for r in self.rows}, self.udb.suggestion_feedback(self.deck_id)
+        return [b for b in (self.state.get("result") or {}).get("buy") or []
+                if b["add"] not in names and verdicts.get(b["add"]) != "not_for_deck"]
+
     def confirmed(self):
         return self.state.get("confirmed") == advisor.list_stamp(self.rows)
+
+    def stats_on(self):
+        """Ask the two player-data sites too? None until you've been asked."""
+        return {"yes": True, "no": False}.get(self.udb.meta_get("player_stats"))
+
+    def ask_stats(self, then=lambda: None):
+        def done(v, _t):
+            if v is not None:
+                self.udb.meta_set("player_stats", "yes" if v else "no")
+                self.s.bump()
+                then()
+        self.app.open_dialog(Dialog("Use other players' stats too?", [
+            "Each time you press Get swaps, this sends your commander and the deck's card names (nothing else) to two free "
+            "sites: Recommander (cards that suit your deck) and Commander Spellbook (combos).",
+            "Claude uses the answers as a hint. You need this for the Worth buying list."],
+            buttons=[("Cancel", None, "normal"), ("No, without", False, "normal"), ("Yes, use them", True, "primary")], on_done=done))
 
     def elapsed(self):
         return int(time.time() - self.started) if self.started else None
@@ -74,16 +99,24 @@ class CoachPanel:
             return
         if not any(r["role"] == "commander" for r in self.rows):
             return self.app.toast("Choose this deck's commander on the Decks tab first", YELLOW)
+        if self.stats_on() is None:
+            return self.ask_stats(self.run)
+        stats_on, rows = self.stats_on(), self.rows
         deck_id, path, goal, state = self.deck_id, self.udb.path, self.s.profile()["goal"], self.state
         notes = [f"- {n['card']}: {n['said']}" for n in state.get("notes", [])]
         self.started, self.asking, self.signed_out = time.time(), deck_id, False
+        self.step = "Getting player stats" if stats_on else "Reading your deck"
+
+        def step(text):
+            self.step = text
+            self.s.bump()
 
         def work():
             db = None
             try:
                 db = UserDB(path)
-                facts = advisor.brief(db, DeckStore(db), deck_id)
-                result = advisor.ask(facts, goal, state.get("plan_note", ""), "\n".join(notes))
+                facts = advisor.brief(db, DeckStore(db), deck_id, advisor.player_stats(rows) if stats_on else None)
+                result = advisor.ask(facts, goal, state.get("plan_note", ""), "\n".join(notes), step=step)
                 advisor.save_state(db, deck_id, result=result)
                 self._done = (deck_id, None)
             except Exception as e:  # noqa: BLE001
@@ -118,12 +151,13 @@ class CoachPanel:
         y += 66
         n = len(self.udb.protected_cards(self.deck_id))
         p.button((x0, y, x1, y + 34), f"Cards I won't cut ({n})", ("c_keep", None))
-        p.text((x0, y + 44), "Only uses cards you own that no other deck is using.", font="small", fill=MUTED)
+        p.button((x0, y + 42, x1, y + 76), f"Other players' stats: {'ON' if self.stats_on() else 'OFF'}", ("c_stats", None))
+        p.text((x0, y + 86), "Swaps only use cards you own that no other deck is using.", font="small", fill=MUTED, width=x1 - x0)
         by = self.s.H - 120
         chosen = len(self.accepted)
         if self.started:
             p.d.rounded_rectangle((x0, by, x1, by + 48), radius=10, fill=BUTTON)
-            p.text(((x0 + x1) / 2, by + 24), f"Reading your deck... {self.elapsed()}s", font="button", anchor="mm")
+            p.text(((x0 + x1) / 2, by + 24), f"Working... {self.elapsed() // 60}:{self.elapsed() % 60:02d}", font="button", anchor="mm")
         elif chosen:
             p.button((x0, by, x1, by + 48), f"Put {chosen} swap{'s' if chosen != 1 else ''} in my deck", ("c_apply", None),
                      style="primary", font="name")
@@ -146,8 +180,8 @@ class CoachPanel:
             p.button((cx - 210, cy, cx - 5, cy + 44), "Sign in", ("c_signin", None), style="primary", font="name")
             p.button((cx + 5, cy, cx + 210, cy + 44), "I've signed in", ("c_start", None), font="name")
         elif self.started and self.asking == self.deck_id:
-            p.text((cx, cy - 20), "Claude is reading every card in your deck and your collection", font="name", anchor="mm")
-            p.text((cx, cy + 12), "This can take a few minutes. You can keep using the app.", font="body", fill=MUTED,
+            p.text((cx, cy - 20), self.step + "...", font="name", anchor="mm")
+            p.text((cx, cy + 12), "It reads every card, then double-checks each swap. This takes several minutes. You can keep using the app.", font="body", fill=MUTED,
                    anchor="mm")
         elif self.state.get("checking"):
             self._check_list(p, x0, x1, y)
@@ -155,8 +189,8 @@ class CoachPanel:
             self._advice(p, x0, x1, y)
         else:
             p.text((cx, cy - 84), "Better swaps in three steps", font="title", anchor="mm")
-            for i, line in enumerate(("1.  Check the card list is right", "2.  Claude works out how your deck wins and what holds "
-                                      "it back", "3.  Say yes or no to each swap")):
+            for i, line in enumerate(("1.  Check the card list is right", "2.  Claude works out what every card does in your deck, "
+                                      "then double-checks its swaps", "3.  Say yes or no to each swap")):
                 p.text((cx - 220, cy - 40 + i * 30), line, font="name")
             p.text((cx, cy + 74), "Nothing in your deck changes until you say so.", font="body", fill=MUTED, anchor="mm")
 
@@ -190,6 +224,8 @@ class CoachPanel:
                 y += 20
             c = res.get("counts") or {}
             p.text((x0, y + 2), "   ".join(f"{c.get(k, 0)} {label}" for k, label in COUNTS), font="small", fill=MUTED)
+            if res.get("sources"):
+                p.text((x1, y + 2), "Player data: " + " and ".join(res["sources"]), font="small", fill=MUTED, anchor="ra")
             y += 26
             p.text((x0, y), "WHAT'S HOLDING IT BACK", font="label", fill=MUTED)
             y += 18
@@ -200,46 +236,111 @@ class CoachPanel:
                 p.text((x0 + 340, y), pr.get("detail", ""), font="row", width=x1 - x0 - 340)
                 y += 21
             y += 8
-        rows = [("swap", s) for s in swaps]
-        if res and not swaps:
-            rows.append(("head", "No swaps left here - press Get new swaps when you want more ideas"))
-        if self.trying:
-            rows.append(("head", "TRYING OUT - play a few games, then tell me how they did"))
-            rows += [("try", t) for t in self.trying]
+            read, buy = res.get("cards") or [], self.to_buy()
+            x = x0
+            for key, label in (("swaps", f"Swaps ({len(swaps)})"), ("cards", f"What each card does ({len(read)})")):
+                w = p.f["button"].getlength(label) + 28
+                p.button((x, y, x + w, y + 30), label, ("c_view", key), style="selected" if self.view == key else "normal")
+                x += w + 8
+            label = f"Worth buying ({len(buy)})"  # off to the side: everything else is about cards you own
+            w = p.f["button"].getlength(label) + 28
+            p.button((x1 - w, y, x1, y + 30), label, ("c_view", "buy"), style="selected" if self.view == "buy" else "ghost")
+            y += 38
+        view = self.view if res else "swaps"
+        if view == "cards":
+            rows = [("read", c) for c in read] or [("head", "Press Get new swaps and Claude will explain every card in your deck")]
+        elif view == "buy":
+            rows = [("buy", b) for b in buy] or [("head", "Nothing here yet" + (" - press Get new swaps" if self.stats_on() else
+                                                  " - turn on Other players' stats, then press Get new swaps"))]
+        else:
+            rows = [("swap", s) for s in swaps]
+            if res and not swaps:
+                rows.append(("head", "No swaps left here - press Get new swaps when you want more ideas"))
+            if self.trying:
+                rows.append(("head", "TRYING OUT - play a few games, then tell me how they did"))
+                rows += [("try", t) for t in self.trying]
+            if res and res.get("dropped"):
+                rows.append(("head", f"{len(res['dropped'])} more ideas were thrown out by the double-check"))
         self.scroll = max(0, min(self.scroll, len(rows) - 1))
-        height = dict(swap=SWAP_H, head=HEAD_H, **{"try": TRY_H})
+        height = dict(swap=SWAP_H, read=READ_H, buy=BUY_H, head=HEAD_H, **{"try": TRY_H})
         i = self.scroll
         while i < len(rows) and y + height[rows[i][0]] <= self.s.H - 4:
             kind, row = rows[i]
             if kind == "head":
                 p.text((x0, y + 15), row, font="label", fill=MUTED, anchor="lm")
             else:
-                (self._swap if kind == "swap" else self._try)(p, x0, x1, y, row)
+                dict(swap=self._swap, read=self._read, buy=self._buy, **{"try": self._try})[kind](p, x0, x1, y, row)
             y += height[kind]
             i += 1
         if i < len(rows) or self.scroll:
             p.text((x1, self.s.H - 4), "scroll for more", font="small", fill=MUTED, anchor="rs")
 
-    def _card(self, p, name, x, y):
-        sid, url = self.s.printing(name)
-        p.paste(self.s.images.small(sid, url), x, y, 48, 67, radius=4, card=sid)
-        p.hit((x, y, x + 48, y + 67), ("view", name))
+    def mine(self, name):
+        """(id, picture link) of your own version: the one in the deck, else one you own, else any."""
+        if name not in self._mine:
+            sid = next((r["scryfall_id"] for r in self.rows if r["card_name"] == name and r["scryfall_id"]), None) \
+                or next((o["scryfall_id"] for o in self.udb.printings_owned(name) if o["available"] > 0), None)
+            row = sid and self.udb.conn.execute("SELECT image_small FROM scry.cards WHERE id = ?", (sid,)).fetchone()
+            self._mine[name] = (sid, row[0]) if row else self.s.printing(name)
+        return self._mine[name]
+
+    def _card(self, p, name, x, y, w=48, h=67):
+        sid, url = self.mine(name)
+        p.paste(self.s.images.small(sid, url), x, y, w, h, radius=4, card=sid)
+        p.hit((x, y, x + w, y + h), ("view", name))
 
     def _swap(self, p, x0, x1, y, s):
         on = s["add"] in self.accepted
-        p.d.rounded_rectangle((x0, y, x1, y + SWAP_H - 7), radius=10, fill=CARD_BG, outline=GREEN if on else None)
-        self._card(p, s["cut"], x0 + 8, y + 5)
-        self._card(p, s["add"], x0 + 64, y + 5)
-        tx, right = x0 + 126, x1 - 232
-        w = p.f["rowb"].getlength("Take out  " + s["cut"])
-        p.text((tx, y + 7), "Take out  " + s["cut"], font="rowb", fill=RED, width=(right - tx) / 2)
-        p.text((tx + min(w, (right - tx) / 2) + 18, y + 7), "Put in  " + s["add"], font="rowb", fill=GREEN,
-               width=(right - tx) / 2 - 18)
-        for i, line in enumerate(_wrap(p, s["why"], "small", right - tx)[:3]):
-            p.text((tx, y + 27 + i * 16), line, font="small")
-        p.button((x1 - 222, y + 20, x1 - 118, y + 56), "Yes" if not on else "Chosen", ("c_yes", s["add"]),
+        p.d.rounded_rectangle((x0, y, x1, y + SWAP_H - 7), radius=10, fill=CARD_BG, outline=GREEN if on else EDGE)
+        self._card(p, s["cut"], x0 + 7, y + 7, 79, 111)
+        self._card(p, s["add"], x0 + 93, y + 7, 79, 111)
+        tx, right = x0 + 186, x1 - 130
+        half = (right - tx) / 2
+        w = min(half, p.f["rowb"].getlength("Take out  " + s["cut"]))
+        p.text((tx, y + 9), "Take out  " + s["cut"], font="rowb", fill=RED, width=half)
+        p.text((tx + w + 18, y + 9), "Put in  " + s["add"], font="rowb", fill=GREEN, width=half - 18)
+        yy = y + 31
+        for label, text, lines in (("You gain", s["why"], 3), ("You lose", s.get("loss"), 1),
+                                   ("Works with", ", ".join(s.get("with") or []), 1)):
+            if text:
+                p.text((tx, yy), label, font="small", fill=MUTED)
+                got = _wrap(p, text, "small", right - tx - 74)
+                for i, line in enumerate(got[:lines]):
+                    more = " ..." if i == lines - 1 and len(got) > lines else ""
+                    p.text((tx + 74, yy), line + more, font="small", width=right - tx - 74)
+                    yy += 16
+                yy += 3
+        p.button((x1 - 114, y + 18, x1 - 12, y + 56), "Yes" if not on else "Chosen", ("c_yes", s["add"]),
                  style="primary" if on else "normal")
-        p.button((x1 - 110, y + 20, x1 - 10, y + 56), "No", ("c_no", (s["cut"], s["add"])))
+        p.button((x1 - 114, y + 66, x1 - 12, y + 104), "No", ("c_no", (s["cut"], s["add"])))
+
+    def _read(self, p, x0, x1, y, c):
+        """One card already in the deck: what the AI thinks it does there."""
+        p.d.rounded_rectangle((x0, y, x1, y + READ_H - 7), radius=10, fill=CARD_BG, outline=EDGE)
+        self._card(p, c["name"], x0 + 7, y + 4)
+        tx, right = x0 + 68, x1 - 150
+        label, colour = RATING[c["rating"]]
+        p.text((tx, y + 7), c["name"], font="rowb", width=right - tx - 100)
+        p.text((right, y + 9), label, font="label", fill=colour, anchor="ra")
+        lines = _wrap(p, c["does"], "small", right - tx)
+        for i, line in enumerate(lines[:2]):
+            p.text((tx, y + 27 + i * 16), line, font="small", width=right - tx)
+        if c.get("with"):
+            p.text((tx, y + 28 + min(2, len(lines)) * 16), "Works with " + ", ".join(c["with"]), font="small", fill=MUTED,
+                   width=right - tx)
+        p.button((x1 - 134, y + 20, x1 - 12, y + 54), "That's wrong", ("c_wrong", c["name"]), font="label")
+
+    def _buy(self, p, x0, x1, y, b):
+        p.d.rounded_rectangle((x0, y, x1, y + BUY_H - 7), radius=10, fill=CARD_BG, outline=EDGE)
+        self._card(p, b["add"], x0 + 7, y + 6, 58, 81)
+        tx, right = x0 + 80, x1 - 130
+        p.text((tx, y + 9), b["add"], font="rowb", width=right - tx)
+        p.text((x1 - 14, y + 9), self.s.money(b["price"]) if b.get("price") else "no price", font="price", anchor="ra")
+        for i, line in enumerate(_wrap(p, b["why"], "small", right - tx)[:2]):
+            p.text((tx, y + 31 + i * 16), line, font="small", width=right - tx)
+        extra = [f"Instead of {b['cut']}"] if b.get("cut") else []
+        extra += ["Works with " + ", ".join(b["with"])] if b.get("with") else []
+        p.text((tx, y + 67), "   ".join(extra), font="small", fill=MUTED, width=x1 - 14 - tx)
 
     def _try(self, p, x0, x1, y, t):
         p.d.rounded_rectangle((x0, y, x1, y + TRY_H - 6), radius=8, fill=CARD_BG)
@@ -277,6 +378,12 @@ class CoachPanel:
             self.fix_plan()
         elif kind == "c_keep":
             self.keep_card()
+        elif kind == "c_view":
+            self.view, self.scroll = v, 0
+        elif kind == "c_stats":
+            self.ask_stats()
+        elif kind == "c_wrong":
+            self.correct(v)
         elif kind == "c_yes":
             self.accepted ^= {v}
         elif kind == "c_no":
@@ -295,6 +402,17 @@ class CoachPanel:
         self.trying = advisor.trying(self.udb, self.deck_id)
         if verdict == "not_for_deck":
             self.app.toast(f"{card} won't be suggested for this deck again", GREEN)
+
+    def correct(self, card):
+        """Your own words about a card in the deck; Claude has to follow them from now on."""
+        def done(ok, text):
+            if ok and text.strip():
+                self.save(notes=[n for n in self.state.get("notes", []) if n["card"] != card]
+                          + [dict(card=card, said=f"in the deck; what it really does here: {text.strip()}")])
+                self.app.toast(f"Got it. Claude will use that about {card} next time you press Get new swaps", GREEN)
+        self.app.open_dialog(Dialog(f"What does {card} do in this deck?", ["Say it in your own words."], kind="input",
+                                    placeholder="It gets bigger every time I...",
+                                    buttons=[("Cancel", None, "normal"), ("Save", True, "primary")], on_done=done))
 
     def ask_why(self, title, then):
         self.app.open_dialog(Dialog(title, ["A few words help the next swaps fit you better. You can leave it empty."],

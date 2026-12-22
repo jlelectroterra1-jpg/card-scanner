@@ -31,11 +31,19 @@ class CheckTests(unittest.TestCase):
         self.assertEqual([(s["cut"], s["add"]) for s in good], [("a", "z")])
         self.assertEqual(len(failed), len(bad))
 
-    def test_never_more_than_five_and_problems_only_name_real_cards(self):
+    def test_all_good_swaps_are_kept_and_problems_only_name_real_cards(self):
         good, failed, problems = advisor.check(self.B, dict(swaps=[swap(c, a) for c, a in zip("abcdef", "uvwxyz")],
                                                             problems=[dict(title="t", cards=["a", "a", "made up"])]))
-        self.assertEqual((len(good), len(failed)), (5, 1))
+        self.assertEqual((len(good), len(failed)), (6, 0))
         self.assertEqual(problems, [dict(title="t", cards=["a"])])
+
+    def test_key_cards_unread_cards_and_combo_pieces_are_never_cut(self):
+        b = dict(self.B, commanders=["boss"], info=lambda n: dict(type_line="Creature"),
+                 combos=[dict(name="d + e", cards=["d", "e"], status="in_deck", missing=[])])
+        cards = [dict(name=n, does="x", rating="core" if n == "a" else "ok", **{"with": ["boss", "made up", n]}) for n in "abde"]
+        good, failed, _ = advisor.check(b, dict(cards=cards, swaps=[swap(c, a) for c, a in zip("abcd", "uvwx")]))
+        self.assertEqual([s["cut"] for s in good], ["b"])  # a is a key card, c was never read, d is in a combo
+        self.assertEqual(advisor.readings(b, cards)["b"]["with"], ["boss"])
 
 
 class ClaudeTests(unittest.TestCase):
@@ -92,6 +100,25 @@ class BriefTests(unittest.TestCase):
         self.assertEqual((b["size"], len(b["counts"]["Lands"])), (8, 5))
         self.assertIn("Opt | {U} | Instant | Scry 1", advisor.as_text(b))
 
+    def test_the_second_read_can_throw_out_a_swap_and_correct_a_card(self):
+        db, st, deck = self.make()
+        stats = dict(sources=["Recommander"], scores={"Opt": 0.4, "Murmuring Mystic": 0.9, "Lightning Bolt": 1.0}, combos=[])
+        b = advisor.brief(db, st, deck, stats)
+        self.assertEqual(b["buy"], ["Murmuring Mystic"])  # not owned and in colour
+        self.assertIn("fit 0.40", advisor.as_text(b))
+        read = [dict(name=n, does="d", rating="weak", **{"with": []}) for n in ("Ponder", "Counterspell")]
+        first = json.dumps(dict(plan="P.", cards=read, swaps=[swap("Ponder", "Opt")],
+                                buy=[dict(add="Murmuring Mystic", why="w"), dict(add="Black Lotus", why="w")]))
+        for keep, left in ((True, 1), (False, 0)):
+            second = json.dumps(dict(swaps=[dict(cut="Ponder", add="Opt", keep=keep, why="checked", loss="l")],
+                                     cards=[dict(name="Counterspell", does="makes a drake", rating="good",
+                                                 **{"with": ["Talrand, Sky Summoner"]})]))
+            said = [second, first]
+            res = advisor.ask(b, send=lambda _t: said.pop())
+            self.assertEqual((len(res["swaps"]), len(res["dropped"])), (left, 1 - left))
+            self.assertEqual([x["add"] for x in res["buy"]], ["Murmuring Mystic"])
+            self.assertEqual([(c["name"], c["rating"]) for c in res["cards"]], [("Ponder", "weak"), ("Counterspell", "good")])
+
     def test_an_unreadable_answer_is_an_error_not_a_crash(self):
         db, st, deck = self.make()
         b = advisor.brief(db, st, deck)
@@ -107,10 +134,13 @@ class BriefTests(unittest.TestCase):
         sc = AnalyseScreen(app, 1400, 610, store=st)
         sc.mode, co = "coach", sc.coach
         sc.select_deck(deck)
-        answer = json.dumps(dict(plan="Cast spells. Attack with drakes.", problems=[dict(title="Slow", detail="d", cards=["Ponder"])],
+        db.meta_set("player_stats", "no")
+        answer = json.dumps(dict(plan="Cast spells. Attack with drakes.", cards=[dict(name="Ponder", does="d", rating="weak")],
+                                 buy=[], problems=[dict(title="Slow", detail="d", cards=["Ponder"])],
                                  swaps=[swap("Ponder", "Opt"), swap("Ponder", "Lightning Bolt")]))
-        with mock.patch.object(advisor, "_claude", return_value=answer) as claude, \
-                mock.patch.object(advisor.ask, "__defaults__", ("improve", "", "", lambda t: claude(t))):
+        review = json.dumps(dict(swaps=[dict(swap("Ponder", "Opt"), keep=True)]))
+        with mock.patch.object(advisor, "_claude", side_effect=[answer, review]) as claude, \
+                mock.patch.object(advisor.ask, "__defaults__", ("improve", "", "", lambda t: claude(t), lambda t: None)):
             co.click("c_start", None)
             self.assertTrue(co.state["checking"])  # nothing is asked until the list is confirmed
             claude.assert_not_called()
@@ -121,6 +151,13 @@ class BriefTests(unittest.TestCase):
                 time.sleep(0.05)
                 sc.render()
         self.assertEqual([s["add"] for s in co.swaps()], ["Opt"])  # the off-colour one never shows
+        for view in ("cards", "buy", "swaps"):
+            co.click("c_view", view)
+            sc.render()
+        co.click("c_wrong", "Ponder")
+        app.dialog.text = "sets up my draws"
+        app.dialog.finish(True)
+        self.assertIn("sets up my draws", co.state["notes"][-1]["said"])
         names = lambda: {r["card_name"] for r in st.deck_cards(deck)}  # noqa: E731
         co.click("c_yes", "Opt")
         co.click("c_apply", None)

@@ -117,7 +117,9 @@ that, and **More > Undo last change** restores every deck it touched.
 **Analyse tab -> Get swaps (AI advice).** The simple way in, also on every deck as **Get swaps**.
 Check the card list is right, then Claude reads the real text of every card in the deck and
 every free, legal card you own, says how the deck wins (press **That's not right** to correct
-it), names what holds it back and offers up to 5 swaps. Say **Yes** or **No** to each; a card you
+it), and works out what each card does in this deck and what it works with (**What each card does**;
+press **That's wrong** to teach it). Then it offers swaps, and a second read argues against each one:
+only the ones that survive are shown, with what you gain and lose. This takes about 5 minutes. Say **Yes** or **No** to each; a card you
 turn down is never offered to that deck again. Swaps you make are listed as TRYING OUT until you
 say how they played, and what you say is used next time. `advisor.py` checks every swap in code
 (real card, legal, in colour, a free copy you own, not in the deck, cut card really in the deck)
@@ -126,6 +128,11 @@ before you see it.
 It uses the Claude Code command on this PC (e.g. from the VS Code extension) with your own
 Claude plan, inside that plan's limits. API keys are ignored, so it can't bill an API account.
 Press **Sign in** the first time. Your deck list and free cards are sent to Claude.
+
+**Other players' stats** (you are asked once; the button turns it on or off) sends the commander and
+card names to Recommander (recommander.cards) and Commander Spellbook (commanderspellbook.com) each
+time you press Get swaps. Claude uses the answers as hints, and picks **Worth buying** from them.
+EDHREC is never contacted.
 
 **Analyse tab -> Details (Commander deck analyser).** The built-in analyser, no AI. Pick a deck,
 then choose:

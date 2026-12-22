@@ -19,44 +19,113 @@ import tempfile
 
 import analyser
 
-MAX_SWAPS = 5
-TIMEOUT = 420
+MAX_SWAPS = 20
+MAX_BUY = 8
+TIMEOUT = 900
 MODEL = "opus"
 POWER = {"casual": "casual", "improve": "focused, mid power", "high": "high power"}
+RATINGS = ("core", "good", "ok", "weak")
 PROMPT = """You are an expert Magic: The Gathering Commander deck builder improving one real deck.
+Rely only on the card text below, never on memory. Work in this order.
 
-Work out exactly how the commander's own text makes this deck win, step by step, before anything
-else. Judge every card by what it does for THAT plan, not by a generic template or keyword
-overlap. Look for combos already in the deck and never break one. Rely only on the card text
-below, never on memory.
+1. THE PLAN. Work out exactly how the commander's own text makes this deck win, step by step.
 
-Then suggest swaps. Each "cut" must be a card listed under DECK and each "add" a card listed under
-OWNED AND FREE, copied exactly. Never cut a card listed under NEVER CUT. Do not use a card twice.
-Prefer few, clearly better swaps over filler, and say so honestly when a swap is a close call.
+2. READ EVERY CARD. For every nonland card under DECK, say what it really does in THIS deck. Go through
+each sentence of its text and ask: what in this deck sets this off, how often, and what does it feed?
+Triggers count even when they are not worded like the plan: "whenever you sacrifice a permanent" is set
+off by sacrificing a land, "whenever a creature dies" by a token dying. Name the cards in the deck (or the
+commander) it works with best, and rate it: "core" (the plan needs it), "good" (does real work with the
+plan), "ok" (fine on its own, little synergy), "weak" (rarely does anything here).
 
-Write for a player, in plain English, no jargon you do not explain. Answer with ONLY this JSON:
-{"plan": "how the deck wins, in exactly two sentences",
- "problems": [{"title": "short name", "detail": "one sentence", "cards": ["cards in the deck this is about"]}],
- "swaps": [{"cut": "name", "add": "name", "fixes": "title of the problem it fixes", "why": "one or two short sentences"}]}
-Give the 2 or 3 biggest problems, and up to 8 swaps with the best first."""
+3. SWAPS. Go through the "weak" and "ok" cards and look for a card under OWNED AND FREE that does more for
+this plan. Give every swap that is a real improvement, best first: that may be 2, it may be 15. Never pad
+the list, and never leave out a real one. A new card must win on what it does with the cards here, not on being
+popular or powerful in general. Say honestly what the deck loses. Keep lands, ramp, card draw, removal and the
+mana curve healthy after ALL the swaps together. Never cut a card under NEVER CUT or break a complete combo.
+Each "cut" must be under DECK and each "add" under OWNED AND FREE, copied exactly. Use no card twice.
+
+4. WORTH BUYING. From NOT OWNED only (if it is there): up to 8 cards that would lift this plan most for their price.
+
+Statistics are hints, never reasons. "rank" is how much a card is played across ALL Commander decks (1 = most), so a
+card made for this plan can rank low and still be right. "fit" (0 to 1) is how well players' data says it suits this
+commander and list.
+
+Write for a player, in plain English, no jargon you do not explain. Answer with ONLY this JSON, in this order:
+{"plan": "how the deck wins, in two short sentences, at most 45 words together",
+ "cards": [{"name": "card in the deck", "does": "one short sentence: what it does in this deck", "with": ["1 to 3 cards"],
+            "rating": "core, good, ok or weak"}],
+ "problems": [{"title": "short name", "detail": "one sentence, at most 16 words", "cards": ["cards in the deck this is about"]}],
+ "swaps": [{"cut": "name", "add": "name", "fixes": "title of the problem it fixes", "why": "what you gain, one or two short sentences",
+            "loss": "what the cut card did that you give up, at most 14 words", "with": ["1 to 3 cards in the deck the new card works with"]}],
+ "buy": [{"add": "name", "cut": "card it would replace", "why": "one short sentence", "with": ["1 to 3 cards in the deck"]}]}
+Give the 2 or 3 biggest problems."""
+REVIEW = """You are a second, sceptical Commander expert. Another player read the deck below and proposed swaps. Protect
+the deck from bad advice. Rely only on the card text below, never on memory or on the first player's word.
+
+For EACH swap, first argue FOR the card being cut: go through every sentence of its text and find everything in this deck
+and in the commander's text that sets it off or that it feeds. Then check every claim made about the new card against its
+real text, including mana cost, timing, and "you control" / "target" / "nontoken" limits. Then decide.
+Set "keep" to false if the cut card works with the commander or the main plan more than was admitted, if a claim is
+wrong, if the new card is only stronger in general, if it is just a sideways move, or if all swaps together leave
+too few lands, ramp, card draw or removal. Set it to true only if you would make the swap in your own deck.
+
+Also correct any card reading that is wrong or missed a synergy. Leave out the ones that are right. Then give the plan and
+the 2 or 3 biggest problems again, corrected against the card text: a card you defended is not a problem.
+
+Plain English for a player. Answer with ONLY this JSON:
+{"swaps": [{"cut": "name", "add": "name", "case_for_cut_card": "best reason to keep it, one sentence", "keep": true,
+            "why": "what you gain, checked, at most 40 words", "loss": "what the CUT card did that you give up, at most 14 words"}],
+ "cards": [{"name": "card in the deck", "does": "corrected sentence", "with": ["1 to 3 cards"], "rating": "core, good, ok or weak"}],
+ "plan": "how the deck wins, in two short sentences, at most 45 words together",
+ "problems": [{"title": "short name", "detail": "one sentence, at most 16 words", "cards": ["cards in the deck this is about"]}]}"""
 COUNTED = ("Ramp", "Card Draw", "Removal", "Board Wipe", "Counterspell", "Protection", "Tutor", "Finisher")
 
 
-def brief(udb, store, deck_id):
+def player_stats(rows):
+    """What other players' data says about this deck, from two free services that allow apps: how well
+    cards fit it (Recommander) and its combos (Commander Spellbook). Sends the commander and card names.
+    Either may fail; the advice works without them."""
+    import community
+    from providers import CommanderSpellbookProvider
+    leaders = [r for r in rows if r["role"] in ("commander", "partner")]
+    names, cards = [r["card_name"] for r in leaders], [r["card_name"] for r in rows if r["role"] == "main"]
+    key, out = community.commander_key([r.get("oracle_id") for r in leaders]), dict(scores={}, combos=[], sources=[])
+    try:
+        community.RecommanderClient().fetch(key, names, cards)
+        out["scores"] = {n: e["metric"] for n, found in community.load(key).items() for e in found
+                         if e["source"] == "recommander"}
+        out["sources"].append("Recommander")
+    except Exception as e:  # noqa: BLE001 - a hint, never needed
+        print(f"Recommander: {e}")
+    try:
+        out["combos"] = CommanderSpellbookProvider().combos(names, cards)
+        out["sources"].append("Commander Spellbook")
+    except Exception as e:  # noqa: BLE001
+        print(f"Commander Spellbook: {e}")
+    return out
+
+
+def brief(udb, store, deck_id, stats=None):
     """The deck, its counts, and EVERY free card you own that is legal in it - no scoring, so
-    nothing useful is filtered out before it has been read."""
+    nothing useful is filtered out before it has been read. stats: from player_stats()."""
+    stats = stats or dict(scores={}, combos=[], sources=[])
     cd = analyser.card_data(udb)
     rows = [r for r in store.deck_cards(deck_id) if r["role"] in ("commander", "partner", "main")]
     commanders = [r["card_name"] for r in rows if r["role"] != "main"]
     identity = {c for n in commanders for c in (cd.info(n) or {}).get("color_identity") or ""}
     in_deck = {r["card_name"] for r in rows}
     rejected = {n for n, v in udb.suggestion_feedback(deck_id).items() if v == "not_for_deck"}
-    owned = []
-    for name, own in analyser.ownership_map(udb, deck_id).items():
+
+    def fits(name):
         info = cd.info(name)
-        if (info and own["free"] > 0 and name not in in_deck and name not in rejected
-                and info["legal_commander"] == "legal" and set(info["color_identity"] or "") <= identity):
-            owned.append(name)
+        return (info and name not in in_deck and name not in rejected and info["legal_commander"] == "legal"
+                and set(info["color_identity"] or "") <= identity)
+    have = analyser.ownership_map(udb, deck_id)
+    owned = [n for n, own in have.items() if own["free"] > 0 and fits(n)]
+    # worth buying: what completes a combo here, then what suits the deck best
+    wanted = [c["missing"][0] for c in stats["combos"] if c["status"] == "one_away" and len(c["missing"]) == 1]
+    wanted += sorted(stats["scores"], key=lambda n: -stats["scores"][n])
+    buy = [n for n in dict.fromkeys(wanted) if n not in have and fits(n)][:50]
     counts, curve, unknown = {}, {}, []
     for r in rows:
         info = cd.info(r["card_name"])
@@ -74,43 +143,73 @@ def brief(udb, store, deck_id):
             curve[mv] = curve.get(mv, 0) + r["quantity"]
     return dict(commanders=commanders, identity=identity, main=sorted(in_deck - set(commanders)), counts=counts,
                 curve=dict(sorted(curve.items())), size=sum(r["quantity"] for r in rows), unknown=unknown,
-                owned=sorted(owned), rejected=rejected, info=cd.info,
+                owned=sorted(owned), buy=buy, prices=cd.prices, rank=cd.popularity, scores=stats["scores"],
+                combos=stats["combos"], sources=stats["sources"], rejected=rejected, info=cd.info,
                 never_cut={n for n, f in udb.card_flags(deck_id).items() if "never_cut" in f})
+
+
+def _real(names, allowed):
+    return [n for n in dict.fromkeys(names or []) if n in allowed][:3]
+
+
+def readings(b, cards):
+    """{card in the deck: what the AI says it does there}, with only real cards and known ratings."""
+    here = set(b["main"]) | set(b["commanders"])
+    return {c["name"]: dict(name=c["name"], does=str(c["does"]), rating=c["rating"],
+                            **{"with": [n for n in _real(c.get("with"), here) if n != c["name"]]})
+            for c in cards or [] if c.get("name") in b["main"] and c.get("does") and c.get("rating") in RATINGS}
 
 
 def check(b, answer):
     """(passed swaps, [(swap, why it was thrown out)], problems with only cards really in the deck)."""
     passed, failed, main, owned = [], [], set(b["main"]), set(b["owned"])
+    here = main | set(b.get("commanders") or [])
+    in_combo = {n: c["name"] for c in b.get("combos") or [] if c["status"] == "in_deck" for n in c["cards"]}
+    read = readings(b, answer["cards"]) if answer.get("cards") else None
     for s in answer.get("swaps") or []:
         cut, add = s.get("cut"), s.get("add")
-        why = ("only 5 swaps at a time" if len(passed) >= MAX_SWAPS
+        why = (f"only {MAX_SWAPS} swaps at a time" if len(passed) >= MAX_SWAPS
                else f"{cut} is not in the deck" if cut not in main
                else f"you said never cut {cut}" if cut in b["never_cut"]
+               else f"{cut} is part of a combo: {in_combo[cut]}" if cut in in_combo
+               else f"{cut} was never read" if read is not None and cut not in read and "Land" not in b["info"](cut)["type_line"]
+               else f"{cut} is a key card" if read and read.get(cut, {}).get("rating") == "core"
                else f"{cut} is already being cut" if cut in {p["cut"] for p in passed}
                else f"{add} is already being added" if add in {p["add"] for p in passed}
                else f"you rejected {add} for this deck" if add in b["rejected"]
                else f"{add} is not a legal, in-colour card you own with a free copy" if add not in owned
-               else "" if s.get("fixes") and s.get("why") else "no reason given")
-        failed.append((s, why)) if why else passed.append(s)
+               else "" if s.get("why") else "no reason given")
+        failed.append((s, why)) if why else passed.append(dict(s, **{"with": _real(s.get("with"), here - {cut})}))
     problems = [dict(p, cards=[n for n in dict.fromkeys(p.get("cards") or []) if n in main])
                 for p in (answer.get("problems") or [])[:3]]
     return passed, failed, problems
 
 
-def as_text(b):
-    def line(n):
+def as_text(b, adds=None):
+    """The facts as the AI reads them. adds: only these cards from outside the deck (for the review)."""
+    def line(n, price=False):
         i = b["info"](n)
         if not i:
             return f"{n} | NOT FOUND"
-        text = re.sub(r" \([^)]*\)", "", i["oracle_text"] or "").replace("\n", " / ")  # reminder text only adds length
+        text = (i["oracle_text"] or "").replace("\n", " / ")  # reminder text stays: it explains new mechanics
         pt = f" {i['power']}/{i['toughness']}" if i.get("power") is not None and i.get("toughness") else ""
-        return f"{n} | {i['mana_cost'] or '-'} | {i['type_line']}{pt} | {text}"
+        hints = [f"rank {b['rank'][n]}"] if n in b["rank"] else []
+        hints += [f"fit {b['scores'][n]:.2f}"] if n in b["scores"] else []
+        hints += [f"${b['prices'][n]:.2f}"] if price and b["prices"].get(n) else []
+        return f"{n} | {i['mana_cost'] or '-'} | {i['type_line']}{pt} | {text}" + (f" | {', '.join(hints)}" if hints else "")
     out = ["COMMANDER"] + [line(n) for n in b["commanders"]]
     out += [f"\nCOUNTS ({b['size']} cards)", f"mana curve: {b['curve']}"]
     out += [f"{r}: {len(v)} - {', '.join(dict.fromkeys(v))}" for r, v in b["counts"].items()]
     out += [f"\nNEVER CUT: {', '.join(sorted(b['never_cut'])) or 'none'}", f"NOT FOUND: {', '.join(b['unknown']) or 'none'}"]
+    makes = lambda c: f"{c['name']} = {', '.join(p for p in c['produces'] if p) or 'a combo'}"  # noqa: E731
+    out += ["\nCOMPLETE COMBOS IN THE DECK"] + [makes(c) for c in b["combos"] if c["status"] == "in_deck"]
     out += ["\nDECK"] + [line(n) for n in b["main"]]
-    return "\n".join(out + [f"\nOWNED AND FREE ({len(b['owned'])})"] + [line(n) for n in b["owned"]])
+    if adds is not None:
+        return "\n".join(out + ["\nNEW CARDS PROPOSED"] + [line(n) for n in adds])
+    out += ["\nCOMBOS ONE CARD AWAY"] + [f"{makes(c)} (missing {c['missing'][0]})" for c in b["combos"]
+                                         if c["status"] == "one_away" and set(c["missing"]) <= set(b["owned"]) | set(b["buy"])]
+    out += [f"\nOWNED AND FREE ({len(b['owned'])})"] + [line(n) for n in b["owned"]]
+    return "\n".join(out + [f"\nNOT OWNED ({len(b['buy'])})"] + [line(n, price=True) for n in b["buy"]] if b["buy"] else out)
 
 
 # ---------------------------------------------------------------- asking Claude
@@ -146,10 +245,10 @@ def _claude(text):
     if not exe:
         raise AdviceError("Claude Code isn't on this PC yet - install the Claude Code extension in VS Code")
     try:
-        r = subprocess.run([exe, "-p", "--output-format", "json", "--model", MODEL, "--tools", "", "--setting-sources", "",
+        r = subprocess.run([exe, "-p", "--output-format", "json", "--model", MODEL, "--effort", "high", "--tools", "", "--setting-sources", "",
                             "--strict-mcp-config", "--no-session-persistence", "--system-prompt",
                             "You improve Magic decks and answer only with JSON."],
-                           input=PROMPT + "\n\n" + text, capture_output=True, text=True, encoding="utf-8", errors="replace",
+                           input=text, capture_output=True, text=True, encoding="utf-8", errors="replace",
                            timeout=TIMEOUT, env=_env(), cwd=tempfile.gettempdir(),
                            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
     except subprocess.TimeoutExpired:
@@ -166,20 +265,50 @@ def _claude(text):
     return said
 
 
-def ask(b, goal="improve", plan_note="", history="", send=_claude):
-    """Ask for a plan, problems and swaps, then keep only what passes check()."""
-    text = as_text(b) + f"\n\nTABLE POWER LEVEL: {POWER.get(goal, goal)}"
+def _json(said):
+    return json.loads(said[said.index("{"):said.rindex("}") + 1])
+
+
+def ask(b, goal="improve", plan_note="", history="", send=_claude, step=lambda text: None):
+    """Read every card, suggest swaps, then have a second read argue against each one. Only swaps
+    that pass check() AND the second read are kept."""
+    owner = f"\n\nTABLE POWER LEVEL: {POWER.get(goal, goal)}"
     if plan_note:
-        text += f"\nTHE OWNER SAYS ABOUT THE PLAN (this overrides your own reading): {plan_note}"
+        owner += f"\nTHE OWNER SAYS ABOUT THE PLAN (this overrides your own reading): {plan_note}"
     if history:
-        text += f"\nWHAT THE OWNER THOUGHT OF EARLIER SUGGESTIONS:\n{history}"
-    said = send(text)
+        owner += f"\nWHAT THE OWNER TOLD YOU ABOUT CARDS (this overrides your own reading):\n{history}"
     try:
-        answer = json.loads(said[said.index("{"):said.rindex("}") + 1])
+        step("Working out what every card does")
+        answer = _json(send(PROMPT + "\n\n" + as_text(b) + owner))
         swaps, failed, problems = check(b, answer)
-    except (ValueError, AttributeError, TypeError):
+        cards = readings(b, answer.get("cards"))
+        dropped = []
+        if swaps:
+            step(f"Double-checking {len(swaps)} swap{'s' if len(swaps) != 1 else ''}")
+            first = dict(plan=answer.get("plan"), problems=problems, cards=list(cards.values()), swaps=swaps)
+            second = _json(send(REVIEW + "\n\n" + as_text(b, [s["add"] for s in swaps]) + owner
+                                + "\n\nTHE FIRST PLAYER'S READING AND SWAPS\n" + json.dumps(first, ensure_ascii=False)))
+            cards.update(readings(b, second.get("cards")))
+            answer["plan"] = second.get("plan") or answer.get("plan")
+            problems = check(b, dict(problems=second.get("problems")))[2] or problems
+            said = {(v.get("cut"), v.get("add")): v for v in second.get("swaps") or []}
+            kept = []
+            for s in swaps:
+                v = said.get((s["cut"], s["add"])) or {}
+                if v.get("keep") is True and cards.get(s["cut"], {}).get("rating") != "core":
+                    kept.append(dict(s, why=v.get("why") or s["why"], loss=v.get("loss") or s.get("loss") or ""))
+                else:
+                    dropped.append(dict(cut=s["cut"], add=s["add"], why=str(v.get("case_for_cut_card") or "")))
+            swaps = kept
+        here = set(b["main"]) | set(b["commanders"])
+        buy = [dict(add=x["add"], cut=x.get("cut") if x.get("cut") in b["main"] else None, why=str(x.get("why") or ""),
+                    price=b["prices"].get(x["add"]), **{"with": _real(x.get("with"), here)})
+               for x in answer.get("buy") or [] if x.get("add") in b["buy"]][:MAX_BUY]
+    except (ValueError, AttributeError, TypeError, KeyError):
         raise AdviceError("Claude's answer wasn't readable - try again") from None
-    return dict(plan=str(answer.get("plan") or ""), problems=problems, swaps=swaps, thrown_out=len(failed),
+    order = {n: i for i, n in enumerate(reversed(RATINGS))}  # weakest first
+    return dict(plan=str(answer.get("plan") or ""), problems=problems, swaps=swaps, thrown_out=len(failed), dropped=dropped,
+                cards=sorted(cards.values(), key=lambda c: (order[c["rating"]], c["name"])), buy=buy, sources=b["sources"],
                 counts={r: len(v) for r, v in b["counts"].items()})
 
 
