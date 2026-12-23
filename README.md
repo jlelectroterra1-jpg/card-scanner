@@ -61,7 +61,7 @@ condition + language just increase the quantity - then it asks whether to clear 
 list (a copy is saved to `exports\` first). Cards already added are remembered, so pressing
 it again never adds them twice.
 
-**Collection tab.** Collection picker, totals (cards | unique | value), search (name, set
+**Collection tab.** Picker (All my cards / Cards in decks), totals (cards | unique | value), search (name, set
 code or collector number - just start typing), filters (rarity,
 colour, type - colour/type need one **Update Prices** run first; a colour shows only cards of just that colour, mixed ones are
 under Multicolour), tick boxes **Hide lands** and **Hide cards in decks** (a card stays while one copy is free), sort (highest value first,

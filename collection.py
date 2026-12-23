@@ -50,7 +50,8 @@ class CollectionStore:
 
     def _where(self, f):
         """SQL WHERE clause + args for a filter dict:
-        collection_id, search, set_code, finish, condition, rarity, colour, type, no_lands, spare (at least one copy is in no deck)."""
+        collection_id, search, set_code, finish, condition, rarity, colour, type, no_lands, spare (at least one copy is in no deck),
+        in_decks (at least one copy is in a deck)."""
         where, args = ["ci.quantity > 0"], []
         if f.get("collection_id"):
             where.append("ci.collection_id = ?")
@@ -81,6 +82,8 @@ class CollectionStore:
             args.append(f"%{f['type']}%")
         if f.get("spare"):
             where.append("ci.quantity > (SELECT COALESCE(SUM(dc.quantity), 0) FROM deck_cards dc WHERE dc.collection_item_id = ci.id)")
+        if f.get("in_decks"):
+            where.append("ci.id IN (SELECT collection_item_id FROM deck_cards WHERE collection_item_id IS NOT NULL)")
         if f.get("no_lands") and self.has_type:  # the front side decides: a spell with a land on its back stays
             where.append("SUBSTR(COALESCE(s.type_line, ''), 1, INSTR(COALESCE(s.type_line, '') || ' // ', ' // ')) NOT LIKE '%Land%'")
         return " AND ".join(where), args
@@ -127,8 +130,8 @@ class CollectionStore:
 
     # ---- statistics ---------------------------------------------------------------
 
-    def stats(self, collection_id=None):
-        f = {"collection_id": collection_id}
+    def stats(self, collection_id=None, in_decks=False):
+        f = {"collection_id": collection_id, "in_decks": in_decks}
         where, args = self._where(f)
         s = self.summary(f)
         s["foils"] = self.conn.execute(

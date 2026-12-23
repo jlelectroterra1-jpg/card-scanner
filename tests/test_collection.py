@@ -159,6 +159,8 @@ class BrowseTests(Base):
         for cid, name, n in (("crypt", "Mana Crypt", 1), ("sol-c21", "Sol Ring", 1)):  # the only Crypt, but one of two Sol Rings
             self.db.add_deck_card(deck, name, scryfall_id=cid, quantity=n, collection_item_id=lot[cid])
         self.assertEqual(self.names({"spare": True}), [n for n in everything if n != "Mana Crypt"])
+        self.assertEqual(set(self.names({"in_decks": True})), {"Mana Crypt", "Sol Ring"})
+        self.assertEqual(self.store.stats(in_decks=True)["unique"], 2)
         with sqlite3.connect(self.cards_path) as c:
             c.execute("UPDATE cards SET type_line = 'Basic Land — Mountain' WHERE id = 'goblin'")
             c.execute("UPDATE cards SET type_line = 'Instant // Land' WHERE id = 'sol-c21'")
@@ -474,6 +476,7 @@ class ScreenTests(Base):
 
     def test_main_collection_delete_is_refused_in_the_ui(self):
         app, sc = self.screen()
+        sc.collection_id = self.db.default_collection_id()
         sc.manage()
         self.assertNotIn("delete", [o[0] for o in app.dialog.options])
         sc.delete()

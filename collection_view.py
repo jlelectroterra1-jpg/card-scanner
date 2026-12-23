@@ -39,7 +39,8 @@ class CollectionScreen:
         self.app = app
         self.W, self.H = width, height
         self.store = store or CollectionStore(app.userdb)
-        self.collection_id = app.userdb.default_collection_id()
+        self.collection_id = None  # None = every box together
+        self.in_decks = False  # show only cards that are in a deck
         self.search, self.focus = "", None
         self.filters = {}  # rarity / colour / type
         self.sort = "value"
@@ -73,7 +74,7 @@ class CollectionScreen:
         return max(0, min(i // cols * cols, last))
 
     def query_filter(self):
-        return dict(collection_id=self.collection_id, search=self.search, **self.filters)
+        return dict(collection_id=self.collection_id, in_decks=self.in_decks, search=self.search, **self.filters)
 
     def refresh(self, data_changed=True):
         """Re-run the query. data_changed=False (search/filter/sort changes) keeps the
@@ -184,14 +185,14 @@ class CollectionScreen:
 
     def _collection_name(self):
         if self.collection_id is None:
-            return "All collections"
+            return "All my cards"
         for c in self._collections():
             if c["id"] == self.collection_id:
                 return c["name"]
         return "?"
 
     def _header(self, p):
-        name = self._collection_name()
+        name = "Cards in decks" if self.in_decks else self._collection_name()
         p.dropdown((LIST_X0, 10, 290, 54), name, "dd:collection", active=self.open_dd == "collection")
         s = self.summary_data
         text = f"{s.get('cards', 0):,} cards"
@@ -243,8 +244,8 @@ class CollectionScreen:
             return None
         dd = self.open_dd
         if dd == "collection":
-            items = [(None, "All collections")] + [(c["id"], c["name"]) for c in self._collections()] + [("new", "+ New collection...")]
-            sel, top, width = self.collection_id, 58, 274
+            items = [(False, "All my cards"), (True, "Cards in decks")]
+            sel, top, width = self.in_decks, 58, 274
         elif dd == "rarity":
             items = [(None, "All rarities")] + [(r, r.title()) for r in RARITIES]
             sel, top, width = self.filters.get("rarity"), y1 + 4, 190
@@ -266,6 +267,7 @@ class CollectionScreen:
         rows = self.visible()
         if not rows:
             msg = ("No cards found. Try Clear." if (self.search or self.filters)
+                   else "No cards in decks yet." if self.in_decks
                    else "No cards yet. Scan some, then press Add to Collection.")
             p.icon((x0 + x1) / 2, y + 110, "search", 60, MUTED)
             p.text(((x0 + x1) / 2, y + 180), msg, font="name", fill=MUTED, anchor="mm")
@@ -358,9 +360,9 @@ class CollectionScreen:
 
     def _stats(self, p):
         x0, y0, x1, y1 = self._pane_box(p)
-        key = (self.collection_id, self.data_version)
+        key = (self.collection_id, self.in_decks, self.data_version)
         if self.stats_data is None or self._stats_key != key:
-            self.stats_data = self.store.stats(self.collection_id)
+            self.stats_data = self.store.stats(self.collection_id, self.in_decks)
             self._stats_key = key
         s, left, right = self.stats_data, x0 + 16, x1 - 16
         half = (right - left) / 2
@@ -459,9 +461,9 @@ class CollectionScreen:
         if dd == "colour" and not self.store.has_colour:
             return self.app.toast("Run Update Prices once to filter by colour", YELLOW)
         if dd == "collection":
-            if value == "new":
-                return self.new_collection()
-            self.collection_id = value
+            self.collection_id, self.in_decks = None, value
+            if value:  # the opposite of this view
+                self.filters.pop("spare", None)
         elif dd == "sort":
             return self.set_sort(value)
         else:
@@ -469,13 +471,15 @@ class CollectionScreen:
                 self.filters.pop(dd, None)
             else:
                 self.filters[dd] = value
+                if dd == "spare":
+                    self.in_decks = False
                 if (dd, value) == ("type", "Land"):
                     self.filters.pop("no_lands", None)
         self.scroll = 0
         self.refresh(False)
 
     def stats_by_set(self):
-        s = self.stats_data or self.store.stats(self.collection_id)
+        s = self.stats_data or self.store.stats(self.collection_id, self.in_decks)
         self.app.open_dialog(Dialog("Worth by set", [f"{r['set_name'] or r['set_code'].upper()}: {self.money(r['value'])} ({r['cards']:,} cards)"
                                                      for r in s["by_set"][:14]] or ["Nothing yet"]))
 
@@ -697,7 +701,6 @@ class CollectionScreen:
             if v and t.strip():
                 cid = self._guard(self.app.userdb.create_collection, t.strip())
                 if isinstance(cid, int):
-                    self.collection_id = cid
                     self.app.toast(f"Created {t.strip()}", GREEN)
             self.refresh()
         self.app.open_dialog(Dialog("New collection", "e.g. Trade Binder, Box 1, Expensive Cards", kind="input",
@@ -713,23 +716,33 @@ class CollectionScreen:
             if not is_main:
                 options.append(("delete", f"Delete {name}", "danger"))
         else:
-            options.append(("rename_pick", "Rename a collection...", "normal"))
+            options += [("rename_pick", "Rename a collection...", "normal"), ("delete_pick", "Delete a collection...", "danger")]
         note = (f"{name} is your main collection - it can be renamed but not deleted." if is_main
-                else "Rename or delete the collection picked at the top left (or rename any collection)."
+                else "Your boxes and binders."
                 if cid is None else f"Manage {name}.")
         self.app.open_dialog(Dialog("Collections", note, kind="choice",
                                     options=options, buttons=[("Close", None, "normal")],
                                     on_done=lambda v, _t: {"new": self.new_collection, "rename": self.rename,
                                                            "rename_pick": self.rename_pick,
+                                                           "delete_pick": self.delete_pick,
                                                            "delete": self.delete}.get(v, lambda: None)()))
 
     def rename_pick(self):
-        """Choose which collection to rename (when 'All collections' is showing)."""
+        """Choose which collection to rename (when all cards are showing)."""
         self.app.open_dialog(Dialog(
             "Rename which collection?", kind="choice", buttons=[("Cancel", None, "normal")],
             options=[(c["id"], c["name"] + ("  (main)" if c["is_default"] else ""), "normal")
                      for c in self._collections()],
             on_done=lambda v, _t: v is not None and self.rename(v)))
+
+    def delete_pick(self):
+        others = [c for c in self._collections() if not c["is_default"]]
+        if not others:
+            return self.app.toast("You only have your main collection, and that one stays", YELLOW)
+        self.app.open_dialog(Dialog(
+            "Delete which collection?", kind="choice", buttons=[("Cancel", None, "normal")],
+            options=[(c["id"], c["name"], "normal") for c in others],
+            on_done=lambda v, _t: v is not None and self.delete(v)))
 
     def rename(self, cid=None, text=None, problem=None):
         """Rename a collection - only its name changes (same id, cards, deck links, default flag)."""
@@ -754,12 +767,13 @@ class CollectionScreen:
         self.app.open_dialog(Dialog(f"Rename {name}", msg, kind="input", text=name if text is None else text,
                                     buttons=[("Cancel", None, "normal"), ("Rename", True, "primary")], on_done=done))
 
-    def delete(self):
+    def delete(self, cid=None):
         udb = self.app.userdb
-        cid, name = self.collection_id, self._collection_name()
+        cid = cid if cid is not None else self.collection_id
         col = next((c for c in self._collections() if c["id"] == cid), None)
         if col is None:
             return
+        name = col["name"]
         if col["is_default"]:
             self.app.open_dialog(Dialog(f"{name} is protected", "Your main collection can't be deleted.",
                                         buttons=[("OK", None, "primary")]))
@@ -767,7 +781,7 @@ class CollectionScreen:
         counts = udb.collection_counts(cid)
 
         def finish(result_msg):
-            self.collection_id = udb.default_collection_id()
+            self.collection_id = None
             self.selected = None
             self.app.toast(result_msg, GREEN)
             self.refresh()

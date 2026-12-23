@@ -186,6 +186,22 @@ class RenameScreenTests(unittest.TestCase):
         self.assertEqual(d.text, "trade binder")
         self.assertEqual(self.sc._collection_name(), "Main Collection")
 
+    def test_the_picker_only_offers_all_cards_or_cards_in_decks(self):
+        box = self.db.create_collection("rares")
+        self.sc.open_dd = "collection"
+        picks = [h[4][1] for h in self.sc.render()[1] if isinstance(h[4], tuple) and h[4][0] == "pick:collection"]
+        self.assertEqual(picks, [False, True])
+        self.sc.pick("spare", True)
+        self.sc.pick("collection", True)
+        self.assertEqual((self.sc.in_decks, self.sc.filters), (True, {}))
+        self.sc.pick("spare", True)  # the opposite: back to all cards
+        self.assertFalse(self.sc.in_decks)
+        self.sc.manage()  # a box can still be deleted from More > My collections
+        self.app.dialog.finish("delete_pick")
+        self.app.dialog.finish(box)
+        self.app.dialog.finish(True)
+        self.assertEqual([c["name"] for c in self.db.collections()], ["Main Collection"])
+
     def test_rename_from_all_collections_view(self):
         rares = self.db.create_collection("rares")
         self.sc.collection_id = None  # "All collections"
