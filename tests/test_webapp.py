@@ -140,6 +140,28 @@ class WebAppTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     say("add", bad)
 
+    def test_the_collection_is_searched_and_says_where_a_card_is(self):
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "u.db")
+            db = webapp.UserDB(path)
+            for name, sid, n in (("Alpha", "a", 3), ("Beta", "b", 1), *((f"Card {i}", f"c{i}", 1) for i in range(webapp.SOME))):
+                db.conn.execute("INSERT INTO collection_items(collection_id, scryfall_id, card_name, set_code, collector_number, quantity, market_price) "
+                                "VALUES (1, ?, ?, 'tst', '1', ?, 1)", (sid, name, n))
+            db.conn.execute("INSERT INTO decks(id, name) VALUES (1, 'One')")
+            db.conn.execute("INSERT INTO deck_cards(deck_id, card_name, quantity, collection_item_id) VALUES (1, 'Alpha', 1, 1), (1, 'Beta', 1, 2)")
+            db.conn.commit()
+            db.close()
+            db = webapp.Decks(path)
+            self.addCleanup(db.close)
+            got = db.collection(dict(search="alp"))
+            self.assertEqual([(c["name"], c["qty"], c["free"], c["decks"]) for c in got["cards"]], [("Alpha", 3, 2, ["One"])])
+            self.assertEqual([c["name"] for c in db.collection(dict(show="decks", sort="name"))["cards"]], ["Alpha", "Beta"])
+            self.assertNotIn("Beta", [c["name"] for c in db.collection(dict(show="spare", sort="name"))["cards"]])
+            first, rest = db.collection(dict(sort="name")), db.collection({"sort": "name", "from": str(webapp.SOME)})
+            self.assertEqual((first["count"], len(first["cards"]), len(rest["cards"])), (webapp.SOME + 4, webapp.SOME, 2))
+            self.assertEqual(db.collection({"colour": "x'", "type": "%", "sort": "; DROP", "from": "-1"})["count"], webapp.SOME + 4)
+            db.close()
+
     def test_only_the_home_network_may_look(self):
         for client, host, ok in (("127.0.0.1", "localhost:8770", True), ("192.168.1.20", "192.168.1.10:8770", True),
                                  ("8.8.8.8", "192.168.1.10:8770", False), ("192.168.1.20", "evil.example:8770", False),

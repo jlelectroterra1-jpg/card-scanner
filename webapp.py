@@ -17,6 +17,7 @@ import time
 import traceback
 import webbrowser
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import parse_qs, urlsplit
 
 import requests
 
@@ -25,6 +26,7 @@ import analyser
 import brackets
 import deckrules
 import playtest
+from collection import COLOURS, CollectionStore
 from currency import money
 from decks import DeckStore
 from decks_view import advisor_short, when
@@ -35,6 +37,7 @@ PAGES = os.path.join(HERE, "phone")
 DATA = os.path.join(HERE, "data")
 TOKENS_PATH = os.path.join(DATA, "tokens.json")
 PORT = 8770
+SOME = 60  # cards of the collection sent at a time
 MAX_SAID = 200000  # bytes from the page: enough for 2,000 scanned cards
 HEADERS = {"User-Agent": "HomeCardScanner/0.8", "Accept": "application/json"}
 IN_DECK = ("commander", "partner", "main")
@@ -258,6 +261,22 @@ class Decks:
             out.append(dict(id=d["deck_id"], name=d["name"], count=count, swaps=len(saved[0]["swaps"]) if saved else 0, value=self.money(d["value"]), art=self.art(card),
                             commander=card.get("name") or "", bracket=self.bracket(found.get(d["deck_id"])), colours=deckrules.colour_identity(*(r[0] for r in rows))))
         return out
+
+    def collection(self, ask):
+        """Your cards, searched and sorted like on the PC, SOME at a time; and which decks each one is in."""
+        store = CollectionStore(self.db)
+        f = dict(search=ask.get("search", "")[:100], colour=ask.get("colour") if ask.get("colour") in COLOURS else None,
+                 type=ask.get("type") if ask.get("type") in TYPES else None, spare=ask.get("show") == "spare", in_decks=ask.get("show") == "decks")
+        start = int(ask["from"]) if re.fullmatch(r"[0-9]{1,6}", ask.get("from", "")) else 0
+        ids, total = store.query_ids(f, ask.get("sort"))[start:start + SOME], store.summary(f)
+        decks = {}
+        for item, name, n in self.db.conn.execute(f"""SELECT dc.collection_item_id, d.name, SUM(dc.quantity) FROM deck_cards dc JOIN decks d ON d.id = dc.deck_id
+                WHERE dc.collection_item_id IN ({",".join("?" * len(ids))}) GROUP BY dc.collection_item_id, d.id ORDER BY d.name""", ids):
+            decks.setdefault(item, []).append((name, n))
+        return dict(count=total["cards"], lots=total["lots"], value=self.money(total["value"]), cards=[dict(
+            id=r["scryfall_id"], name=r["card_name"], qty=r["quantity"], set=f"{r['set_code'].upper()} #{r['collector_number']}",
+            finish=r["finish"], price=self.money(r["market_price"]) if r["market_price"] else "", decks=[n for n, _ in decks.get(r["id"], [])],
+            free=max(0, r["quantity"] - sum(n for _, n in decks.get(r["id"], [])))) for r in store.rows(ids)])
 
     def scanned(self, cards):
         """The scanned cards with their name and price, and whether you have them already. Leaves out cards that were added before."""
@@ -516,7 +535,8 @@ class Handler(SimpleHTTPRequestHandler):
                 if m[1] == "img":
                     return self.picture(db, m[2])
                 deck_id = int(m[3] or 0)
-                make = dict(decks=db.list, combos=db.combos, rules=db.rules, deck=lambda: db.deck(deck_id), tokens=lambda: db.tokens(deck_id), test=lambda: db.test(deck_id), jobs=lambda: db.jobs(deck_id)).get(m[2])
+                ask = {k: v[0] for k, v in parse_qs(urlsplit(self.path).query).items()}
+                make = dict(collection=lambda: db.collection(ask), decks=db.list, combos=db.combos, rules=db.rules, deck=lambda: db.deck(deck_id), tokens=lambda: db.tokens(deck_id), test=lambda: db.test(deck_id), jobs=lambda: db.jobs(deck_id)).get(m[2])
                 data = make and make()
             finally:
                 db.close()

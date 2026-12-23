@@ -24,6 +24,17 @@ button { font: inherit; color: inherit; background: none; border: 0; cursor: poi
 .top .pill { margin-left: auto; margin-right: 10px; }
 .hero .refresh { position: absolute; top: max(14px, env(safe-area-inset-top)); left: 68px; background: #0d1018d0; }
 
+/* my cards */
+.find { display: flex; align-items: center; gap: 10px; background: var(--card); border-radius: 14px; padding: 0 14px; }
+.find input { flex: 1; min-width: 0; min-height: 50px; background: none; border: 0; outline: 0; color: inherit; font: inherit; }
+.find:focus-within { outline: 3px solid var(--gold); }
+.colours { display: flex; justify-content: space-between; gap: 4px; max-width: 420px; margin: 14px 0; }
+.colours button { width: 44px; height: 44px; border-radius: 50%; color: #14181c; font-weight: 700; flex: none; padding: 0; }
+.colours [aria-pressed=true] { box-shadow: 0 0 0 3px var(--bg), 0 0 0 6px var(--gold); }
+.choices { display: flex; gap: 8px; max-width: 520px; margin-bottom: 14px; }
+.choices select { flex: 1; min-width: 0; min-height: 46px; background: var(--card); color: inherit; font: inherit; font-size: 16px; border: 0; border-radius: 12px; padding: 0 8px; }
+#mine { margin: 12px 0; }
+
 /* decks */
 .decks { display: grid; grid-template-columns: repeat(auto-fill, minmax(158px, 1fr)); gap: 12px; }
 .art { background: var(--line) center / cover; border-radius: 16px; display: flex; flex-direction: column; justify-content: flex-end;

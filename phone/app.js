@@ -1,4 +1,4 @@
-// Pages: #/ (all decks), #/brackets, #/deck/7 (overview), #/deck/7/swaps, #/deck/7/cards, #/deck/7/test, #/scan. The PC answers /api/...; a deck only changes when you press a button that says Swap.
+// Pages: #/ (all decks), #/cards (your collection), #/brackets, #/deck/7 (overview), #/deck/7/swaps, #/deck/7/cards, #/deck/7/test, #/scan. The PC answers /api/...; a deck only changes when you press a button that says Swap.
 const app = document.getElementById("app"), big = document.getElementById("big");
 const COLOURS = { W: ["White", "#f5ecca"], U: ["Blue", "#64a5f0"], B: ["Black", "#96829b"], R: ["Red", "#f06e5a"], G: ["Green", "#5fc37d"] };
 const TYPES = { Land: ["Lands", "#b89b6c"], Creature: ["Creatures", "#4fb477"], Sorcery: ["Sorceries", "#e8604c"], Instant: ["Instants", "#4d9be6"],
@@ -45,7 +45,7 @@ function donut(parts, middle, under) {
 
 const nav = (links, on) => `<nav class="tabs">${links.map(([href, name, pic]) =>
   `<a href="${href}" ${href === on ? 'aria-current="page"' : ""}>${icon(pic)}${name}</a>`).join("")}</nav>`;
-const pages = (on) => nav([["#/", "Decks", "decks"], ["#/brackets", "Brackets", "star"], ["#/scan", "Scan", "scan"]], on);
+const pages = (on) => nav([["#/", "Decks", "decks"], ["#/cards", "Cards", "cards"], ["#/scan", "Scan", "scan"], ["#/brackets", "Brackets", "star"]], on);
 const tile = (d) => `<a class="art" href="#/deck/${d.id}" style="${art(d.art)}">${badge(d.bracket)}
   ${d.swaps ? `<span class="chip" title="${d.swaps} swaps saved">${icon("saved")}${d.swaps}</span>` : ""}
   <b>${esc(d.name)}</b><span class="line"><span class="gold">${esc(d.value)}</span>${dots(d.colours)}</span></a>`;
@@ -61,6 +61,34 @@ async function brackets() {
     <div class="cards">${r.changers.map((c) => picture(`/img/${c.id}`, c.name, `${esc(c.name.split(" // ")[0])}<br>${mine(c)}`,
       c.fast ? '<span class="badge gc">Fast mana</span>' : "")).join("")}</div>
     <p class="soft gap">From Wizards, ${esc(r.date)}. List updated ${esc(r.updated)}.</p>`;
+}
+
+// ---- your collection: the PC searches, the page gets 60 cards at a time
+let find = { search: "", colour: "", type: "", show: "", sort: "value" }, looked = 0, typing = 0;
+const PIPS = { ...COLOURS, C: ["Colourless", "#b8bfcc"], M: ["More than one colour", "conic-gradient(#f5ecca 20%,#64a5f0 0 40%,#96829b 0 60%,#f06e5a 0 80%,#5fc37d 0)"] };
+const choose = (key, name, options) => `<select data-find="${key}" aria-label="${name}">${options.map(([v, says]) =>
+  `<option value="${v}" ${find[key] === v ? "selected" : ""}>${says}</option>`).join("")}</select>`;
+const cardsPage = () => `<div class="top"><h1>My cards</h1>${refresh}</div>${pages("#/cards")}
+  <label class="find">${icon("search")}<input type="search" data-find="search" value="${esc(find.search)}" placeholder="Find a card" aria-label="Find a card" autocomplete="off" autocorrect="off" enterkeyhint="search"></label>
+  <div class="colours">${Object.entries(PIPS).map(([c, [name, colour]]) => `<button data-colour="${c}" aria-label="${name}" aria-pressed="${find.colour === c}" style="background:${colour}">${c === "M" ? "" : c}</button>`).join("")}</div>
+  <div class="choices">${choose("show", "Show", [["", "All cards"], ["spare", "Free cards"], ["decks", "In a deck"]])}${
+    choose("type", "Type", [["", "All types"], ...Object.entries(TYPES).filter(([t]) => t !== "Other").map(([t, [name]]) => [t, name])])}${
+    choose("sort", "Sort", [["value", "Top value"], ["name", "A to Z"], ["added", "Newest"]])}</div>
+  <p class="count" id="found" role="status"></p><div class="cards" id="mine"></div><button class="plain" id="more" hidden>${icon("down")}Show more</button>`;
+const ownTile = (c) => {
+  const where = c.decks.length ? `In ${c.decks.join(", ")}${c.free ? ` · ${c.free} free` : ""}` : "Free";
+  return picture(`/img/${c.id}`, c.name, `${esc(c.name.split(" // ")[0])}<br><span class="gold">${esc(c.price)}</span><br><span class="${c.free ? "have" : "soft"}">${esc(where)}</span>`,
+    (c.qty > 1 ? `<span class="badge">×${c.qty}</span>` : "") + (c.finish === "nonfoil" ? "" : `<span class="badge gc">${c.finish === "foil" ? "Foil" : "Etched"}</span>`))
+    .replace("data-name=", `data-where="${esc(`${c.set}. ${where}`)}" data-name=`);
+};
+async function look(more) {
+  const now = ++looked, box = document.getElementById("mine"), from = more ? box.children.length : 0;
+  const r = await get(`/api/collection?${new URLSearchParams({ ...find, from })}`);
+  if (now !== looked || !box.isConnected) return;
+  const html = r.cards.map(ownTile).join("");
+  if (more) box.insertAdjacentHTML("beforeend", html); else box.innerHTML = html;
+  document.getElementById("found").innerHTML = r.count ? `<b>${r.count.toLocaleString("en")}</b> card${r.count === 1 ? "" : "s"} <span class="gold">${esc(r.value)}</span>` : "No cards found";
+  document.getElementById("more").hidden = !r.cards.length || box.children.length >= r.lots;
 }
 
 // ---- scanning: the camera only works on a secure page, so the scanner lives on GitHub Pages. It sends its list back in the address,
@@ -364,6 +392,7 @@ async function show(stay) {
   try {
     if (location.hash === "#/brackets") [html, title] = [await brackets(), "Brackets"];
     else if (location.hash === "#/scan") [html, title] = [await scan(), "Scan"];
+    else if (location.hash === "#/cards") [html, title] = [cardsPage(), "My cards"];
     else if (!id) html = await home();
     else {
       const d = await get(`/api/deck/${id}`), cards = tab === "cards", swaps = tab === "swaps", test = tab === "test";
@@ -385,6 +414,7 @@ async function show(stay) {
   app.innerHTML = html;
   if (stay !== true) scrollTo(0, 0);
   if (id) poll();
+  if (location.hash === "#/cards") look().catch(fail);
   if (tab === "test") loadTest().catch(fail);
 }
 
@@ -406,12 +436,19 @@ app.addEventListener("click", async (e) => {
     r.disabled = true;
     return get("/api/address").then(() => location.reload()).catch((err) => { r.disabled = false; fail(err); });
   }
+  const c = e.target.closest("[data-colour]"), more = e.target.closest("#more");
+  if (c) {
+    find.colour = find.colour === c.dataset.colour ? "" : c.dataset.colour;
+    for (const x of app.querySelectorAll("[data-colour]")) x.setAttribute("aria-pressed", x.dataset.colour === find.colour);
+    return look().catch(fail);
+  }
+  if (more) { more.disabled = true; return look(true).catch(fail).finally(() => more.disabled = false); }
   if (s) { s.disabled = true; return pressScan(s).catch((err) => { s.disabled = false; fail(err); }); }
   if (t) { t.disabled = true; return pressTest(t).catch(fail).finally(() => { if (t.isConnected) t.disabled = false; }); }
   if (pic) {
     e.preventDefault();  // a picture inside a swap's label must not tick it
     const mine = deckId() && !pic.dataset.by && !pic.closest(".swap") && cuts.has(pic.dataset.name);
-    enlarge(pic.dataset.big, pic.dataset.by ? `${pic.dataset.name}, made by ${pic.dataset.by}` : pic.dataset.name, false, mine ? pic.dataset.name : "");
+    enlarge(pic.dataset.big, pic.dataset.by ? `${pic.dataset.name}, made by ${pic.dataset.by}` : pic.dataset.where ? `${pic.dataset.name}. ${pic.dataset.where}` : pic.dataset.name, false, mine ? pic.dataset.name : "");
   } else if (b) {
     b.disabled = true;
     try {
@@ -420,6 +457,13 @@ app.addEventListener("click", async (e) => {
     } catch (err) { b.disabled = false; fail(err); }
   }
   else if (e.target.id === "phone") enlarge("/qr.png", `Point your phone's camera at this, on the same Wi-Fi. Or type ${await get("/api/address")}`, true);
+});
+app.addEventListener("input", (e) => {
+  const key = e.target.dataset.find;
+  if (!key) return;
+  find[key] = e.target.value;
+  clearTimeout(typing);
+  typing = setTimeout(() => document.getElementById("mine") && look().catch(fail), key === "search" ? 250 : 0);
 });
 app.addEventListener("input", (e) => { if (e.target.id === "said") drafts[deckId()] = e.target.value; });
 app.addEventListener("submit", async (e) => {
