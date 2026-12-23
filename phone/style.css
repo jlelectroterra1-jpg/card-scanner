@@ -89,6 +89,8 @@ summary { cursor: pointer; padding: 10px 0; color: var(--gold); }
 .why > summary { background: var(--line); color: var(--text); font-weight: 700; border-radius: 12px; padding: 11px 14px; min-height: 48px; display: flex; align-items: center; justify-content: center; gap: 8px; list-style: none; }
 .why > summary::-webkit-details-marker { display: none; }
 .why p { margin: 8px 0; }
+.bin { max-width: 480px; margin: 28px auto 0; }
+.bin .panel { margin-top: 12px; } .bin .plain { margin-top: 24px; }
 .strong { color: var(--red); }
 .combo { border-top: 1px solid #ffffff1a; margin: 0; padding-bottom: 6px; }
 .combo summary { color: inherit; }

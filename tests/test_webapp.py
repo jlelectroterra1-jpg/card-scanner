@@ -194,6 +194,41 @@ class WebAppTests(unittest.TestCase):
                 with self.assertRaises((webapp.advisor.AdviceError, ValueError)):
                     say("look", **bad)
 
+    def test_a_deck_is_deleted_with_or_without_its_cards(self):
+        import userdb
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(userdb, "BACKUP_DIR", os.path.join(d, "b")), mock.patch.dict(webapp.JOBS, clear=True):
+            path = os.path.join(d, "u.db")
+            db = webapp.UserDB(path)
+            db.attach_cards_db()
+            sid = db.conn.execute("SELECT id FROM scry.cards WHERE name = 'Sol Ring' AND lang = 'en' LIMIT 1").fetchone()[0]
+            lot = db.add_card(sid, "Sol Ring", "tst", "1", quantity=3)
+            for n, name in ((1, "One"), (2, "Two")):
+                db.conn.execute("INSERT INTO decks(id, name) VALUES (?, ?)", (n, name))
+                db.conn.execute("INSERT INTO deck_cards(deck_id, card_name, scryfall_id, quantity, collection_item_id) VALUES (?, 'Sol Ring', ?, 1, ?)", (n, sid, lot))
+            db.conn.commit()
+            db.close()
+
+            def left():
+                db = webapp.UserDB(path)
+                try:
+                    return [x["name"] for x in db.decks()], db.copies_owned("Sol Ring")
+                finally:
+                    db.close()
+            say = lambda n, do, name: webapp.act(path, "delete", n, dict(do=do, name=name))  # noqa: E731
+            with self.assertRaises(webapp.advisor.AdviceError):
+                say(1, "cards", "Two")  # an old page: the number belongs to another deck now
+            webapp.JOBS[1, "say"] = dict(busy=True)
+            with self.assertRaises(webapp.advisor.AdviceError):
+                say(1, "apart", "One")
+            webapp.JOBS[1, "say"] = dict(done=True)
+            self.assertIsNone(say(1, "x", "One"))
+            self.assertEqual(left(), (["One", "Two"], 3))
+            say(1, "apart", "One")
+            self.assertEqual((left(), webapp.JOBS), ((["Two"], 3), {}))
+            self.assertEqual(say(2, "cards", "Two"), dict(moved=1))
+            self.assertEqual(left(), ([], 2))
+            self.assertEqual(len(os.listdir(userdb.BACKUP_DIR)), 2)
+
     def test_only_the_home_network_may_look(self):
         for client, host, ok in (("127.0.0.1", "localhost:8770", True), ("192.168.1.20", "192.168.1.10:8770", True),
                                  ("8.8.8.8", "192.168.1.10:8770", False), ("192.168.1.20", "evil.example:8770", False),

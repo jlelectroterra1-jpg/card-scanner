@@ -12,7 +12,7 @@ const ICONS = { decks: "M12 3 3 8l9 5 9-5zM3 12l9 5 9-5M3 16l9 5 9-5", star: "m1
   chart: "M4 20V10M10 20V4M16 20v-7M21 20H3", cards: "M4 5h11v15H4zM8 5V2h12v15h-5", down: "M12 4v16m-6-6 6 6 6-6", warn: "M12 3 2 20h20zM12 10v5M12 17.5v.2",
   combo: "M10 14a4 4 0 0 0 6 .5l3-3a4 4 0 0 0-6-6l-1 1M14 10a4 4 0 0 0-6-.5l-3 3a4 4 0 0 0 6 6l1-1", search: "M10.5 4a6.5 6.5 0 1 0 0 13 6.5 6.5 0 0 0 0-13M15.5 15.5 21 21",
   play: "M7 4v16l13-8z", stop: "M6 6h12v12H6z", hand: "M3 8l8-3 4 12-8 3zM13 5h8v13h-5", land: "M3 20 9 8l4 7 3-4 5 9z",
-  edit: "M4 20l1-5L16 4l4 4L9 19zM14 6l4 4", send: "M12 20V5m-6 6 6-6 6 6",
+  bin: "M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v5M14 11v5", edit: "M4 20l1-5L16 4l4 4L9 19zM14 6l4 4", send: "M12 20V5m-6 6 6-6 6 6",
   scan: "M4 8V4h4M16 4h4v4M20 16v4h-4M8 20H4v-4M8 8h8v8H8z",
   refresh: "M20 11a8 8 0 1 0-2 6M20 4v7h-7",
   undo: "M4 9h10a6 6 0 0 1 0 12H8M4 9l5-5M4 9l5 5" };
@@ -306,6 +306,11 @@ async function makeSwaps(swaps) {
     id === deckId() ? post("undo", { undo }).then(() => show(true)).then(() => toast("Undone. The deck is as it was."), fail) : toast("Open the deck again in the PC app to undo"));
 }
 
+const deletePanel = (d) => `<details class="why bin"><summary class="strong">${icon("bin")}Delete deck</summary><div class="panel">
+  <h2>Delete ${esc(d.name)}?</h2>
+  <button class="go" data-delete="apart" data-name="${esc(d.name)}">Delete deck, keep my cards</button><p class="soft">The cards are free for other decks.</p>
+  ${d.uses ? `<button class="plain strong" data-delete="cards" data-name="${esc(d.name)}">Delete deck and ${d.uses} card${d.uses === 1 ? "" : "s"}</button><p class="soft">They leave your collection too.</p>` : ""}</div></details>`;
+
 const statsTab = (d) => {
   const most = Math.max(1, ...d.curve);
   return `${d.saved.length ? `<a class="plain see" href="#/deck/${d.id}/swaps">${icon("saved")}See ${d.saved[0].swaps.length} saved swaps</a>` : ""}<div class="panels">
@@ -319,7 +324,7 @@ const statsTab = (d) => {
     <section class="panel" id="tokens"><h2>Tokens to bring</h2><p class="soft">Looking them up…</p></section>
     ${d.leaders.length ? `<section class="panel"><h2>Commander</h2><div class="commander">${d.leaders.map((c) =>
       picture(`/img/${c.id}`, c.name)).join("")}</div></section>` : ""}
-  </div>`;
+  </div>${deletePanel(d)}`;
 };
 
 const cardsTab = (d) => d.groups.map((g) => `<h2>${esc((TYPES[g.name] || [g.name])[0])} (${g.count})</h2><div class="cards">${g.cards.map((c) =>
@@ -496,6 +501,17 @@ app.addEventListener("click", async (e) => {
     f.colour = f.colour === c.dataset.colour ? "" : c.dataset.colour;
     for (const x of app.querySelectorAll("[data-colour]")) x.setAttribute("aria-pressed", x.dataset.colour === f.colour);
     return seek();
+  }
+  const bin = e.target.closest("[data-delete]");
+  if (bin) {
+    const { delete: how, name } = bin.dataset, both = app.querySelectorAll("[data-delete]");
+    both.forEach((x) => { x.disabled = true; });
+    try {
+      const { moved } = await post("delete", { do: how, name });
+      location.replace("#/");  // Back must not lead to a deck that is gone
+      toast(how === "apart" ? `Deleted ${name}. Your cards are free.` : `Deleted ${name} and ${moved} card${moved === 1 ? "" : "s"}`);
+    } catch (err) { both.forEach((x) => { x.disabled = false; }); fail(err); }
+    return;
   }
   const make = e.target.closest("[data-build]");
   if (make) {

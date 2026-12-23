@@ -218,6 +218,18 @@ def act(path, what, deck_id, said):
             if (db.last_applied(deck_id) or {}).get("id") != said.get("undo"):
                 raise advisor.AdviceError("The deck has changed since. Undo it in the PC app instead.")
             analyser.undo_last(db, store, deck_id)
+        elif what == "delete" and said.get("do") in ("apart", "cards"):
+            if db.deck(deck_id)["name"] != said.get("name"):  # numbers are used again: an old page must not delete a newer deck
+                raise advisor.AdviceError("This page is old. Press Refresh first.")
+            if any(j.get("busy") for (d, _), j in list(JOBS.items()) if d == deck_id):
+                raise advisor.AdviceError("Claude is still busy with this deck. Try again when it is done.")
+            moved = store.take_apart(deck_id) if said["do"] == "apart" else store.delete_with_cards(deck_id)  # both make a backup first
+            match = playtest.MATCHES.pop(deck_id, None)
+            if match:
+                match.stop()
+            for key in [k for k in list(JOBS) if k[0] == deck_id]:
+                JOBS.pop(key, None)
+            return dict(moved=moved)
         elif what == "test" and said.get("do") in ("solo", "start", "stop"):
             try:
                 if said["do"] == "solo":
@@ -451,6 +463,7 @@ class Decks:
         found = brackets.of_decks(self.db.conn, deck_id).get(deck_id)
         leaders = [r for r in main if r["role"] in ("commander", "partner")]
         return dict(id=deck_id, name=info["name"], count=sum(r["qty"] for r in main),
+                    uses=sum(r["qty"] for r in rows if r["collection_item_id"] and r["role"] != "maybe"),
                     value=self.money(sum(r["value"] for r in main)), art=self.art(leaders[0] if leaders else None),
                     colours=deckrules.colour_identity(*(r["color_identity"] for r in leaders)),
                     bracket=self.bracket(found), weaker=self.weaker(deck_id, found, main), saved=self.saved(deck_id, found, main), say=self.say(deck_id, found, main), jobs=self.jobs(deck_id),
