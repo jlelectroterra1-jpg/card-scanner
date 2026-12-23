@@ -34,6 +34,13 @@ button { font: inherit; color: inherit; background: none; border: 0; cursor: poi
 .choices { display: flex; gap: 8px; max-width: 520px; margin-bottom: 14px; }
 .choices select { flex: 1; min-width: 0; min-height: 46px; background: var(--card); color: inherit; font: inherit; font-size: 16px; border: 0; border-radius: 12px; padding: 0 8px; }
 #mine { margin: 12px 0; }
+.idea { margin-top: 14px; }
+.idea .chip { margin-bottom: 8px; }
+.idea .choices { margin: 14px 0; }
+.idea .choices > * { flex: 1; background: var(--line); border-radius: 12px; min-height: 48px; font-weight: 700; }
+.idea form .find { background: var(--bg); }
+.idea .soft { text-align: center; margin-top: 8px; }
+[aria-busy=true] { opacity: .5; pointer-events: none; }
 
 /* decks */
 .decks { display: grid; grid-template-columns: repeat(auto-fill, minmax(158px, 1fr)); gap: 12px; }

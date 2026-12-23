@@ -1,4 +1,4 @@
-// Pages: #/ (all decks), #/cards (your collection), #/brackets, #/deck/7 (overview), #/deck/7/swaps, #/deck/7/cards, #/deck/7/test, #/scan. The PC answers /api/...; a deck only changes when you press a button that says Swap.
+// Pages: #/ (all decks), #/cards (your collection), #/build (pick a commander), #/build/Name (the deck you could make), #/brackets, #/deck/7 (overview), #/deck/7/swaps, #/deck/7/cards, #/deck/7/test, #/scan. The PC answers /api/...; a deck only changes when you press a button that says Swap.
 const app = document.getElementById("app"), big = document.getElementById("big");
 const COLOURS = { W: ["White", "#f5ecca"], U: ["Blue", "#64a5f0"], B: ["Black", "#96829b"], R: ["Red", "#f06e5a"], G: ["Green", "#5fc37d"] };
 const TYPES = { Land: ["Lands", "#b89b6c"], Creature: ["Creatures", "#4fb477"], Sorcery: ["Sorceries", "#e8604c"], Instant: ["Instants", "#4d9be6"],
@@ -68,9 +68,10 @@ let find = { search: "", colour: "", type: "", show: "", sort: "value" }, looked
 const PIPS = { ...COLOURS, C: ["Colourless", "#b8bfcc"], M: ["More than one colour", "conic-gradient(#f5ecca 20%,#64a5f0 0 40%,#96829b 0 60%,#f06e5a 0 80%,#5fc37d 0)"] };
 const choose = (key, name, options) => `<select data-find="${key}" aria-label="${name}">${options.map(([v, says]) =>
   `<option value="${v}" ${find[key] === v ? "selected" : ""}>${says}</option>`).join("")}</select>`;
+const searchBox = (f, says) => `<label class="find">${icon("search")}<input type="search" data-find="search" value="${esc(f.search)}" placeholder="${says}" aria-label="${says}" autocomplete="off" autocorrect="off" enterkeyhint="search"></label>
+  <div class="colours">${Object.entries(PIPS).map(([c, [name, colour]]) => `<button data-colour="${c}" aria-label="${name}" aria-pressed="${f.colour === c}" style="background:${colour}">${c === "M" ? "" : c}</button>`).join("")}</div>`;
 const cardsPage = () => `<div class="top"><h1>My cards</h1>${refresh}</div>${pages("#/cards")}
-  <label class="find">${icon("search")}<input type="search" data-find="search" value="${esc(find.search)}" placeholder="Find a card" aria-label="Find a card" autocomplete="off" autocorrect="off" enterkeyhint="search"></label>
-  <div class="colours">${Object.entries(PIPS).map(([c, [name, colour]]) => `<button data-colour="${c}" aria-label="${name}" aria-pressed="${find.colour === c}" style="background:${colour}">${c === "M" ? "" : c}</button>`).join("")}</div>
+  ${searchBox(find, "Find a card")}
   <div class="choices">${choose("show", "Show", [["", "All cards"], ["spare", "Free cards"], ["decks", "In a deck"]])}${
     choose("type", "Type", [["", "All types"], ...Object.entries(TYPES).filter(([t]) => t !== "Other").map(([t, [name]]) => [t, name])])}${
     choose("sort", "Sort", [["value", "Top value"], ["name", "A to Z"], ["added", "Newest"]])}</div>
@@ -90,6 +91,51 @@ async function look(more) {
   document.getElementById("found").innerHTML = r.count ? `<b>${r.count.toLocaleString("en")}</b> card${r.count === 1 ? "" : "s"} <span class="gold">${esc(r.value)}</span>` : "No cards found";
   document.getElementById("more").hidden = !r.cards.length || box.children.length >= r.lots;
 }
+
+// ---- what can I build: pick a commander you own, the PC builds from your free cards. Nothing is saved until you press Save.
+const pick = { search: "", colour: "" };
+let leaders = [], idea = { of: "" }, built = null, building = 0;
+const onBuild = () => location.hash.startsWith("#/build");
+const whose = (c) => `<span class="${c.free ? "have" : "soft"}">${c.free ? "Free" : esc(`In ${c.decks.join(", ")}`)}</span>`;
+async function leadersPage() {
+  leaders = await get("/api/commanders");
+  return `<div class="top"><h1>What can I build?</h1>${refresh}</div>${pages("#/")}<p class="soft gap">Pick a commander you own.</p>${searchBox(pick, "Find a commander")}
+    <p class="soft gap" id="found" role="status"></p><div class="cards" id="leaders"></div>`;
+}
+function drawLeaders() {
+  const words = pick.search.toLowerCase().split(/\s+/), c = pick.colour;
+  const some = leaders.filter((x) => words.every((w) => x.name.toLowerCase().includes(w)) && (!c || (c === "M" ? x.colours.length > 1 : c === "C" ? !x.colours : x.colours === c)));
+  document.getElementById("found").textContent = some.length ? `${some.length} commander${some.length === 1 ? "" : "s"}` : "No commanders found";
+  document.getElementById("leaders").innerHTML = some.map((x) => `<a class="pic" href="#/build/${encodeURIComponent(x.name)}"><img loading="lazy" src="/img/${x.id}" alt="">${esc(x.name.split(" // ")[0])}<br>${whose(x)}</a>`).join("");
+}
+const seek = () => onBuild() ? drawLeaders() : look().catch(fail);
+
+const askBuild = (what, more) => get("/api/build/0", { method: "POST", headers: { "Content-Type": "application/json" },
+  body: JSON.stringify({ do: what, commander: idea.of, style: idea.style, seed: idea.seed, weaker: idea.weaker, ...more }) });
+function ideaPage(name) {
+  if (idea.of !== name) [idea, built] = [{ of: name, style: "balanced", seed: 0, weaker: false, name: name.split(/,| \/\/ /)[0] }, null];
+  return `<div id="idea"><div class="top"><h1>${esc(name)}</h1></div><p class="busy">Building from your free cards…</p></div>`;
+}
+async function loadIdea() {
+  const now = ++building, box = document.getElementById("idea");
+  const r = await askBuild("look");
+  if (now !== building || !box.isConnected) return;
+  built = r;
+  box.innerHTML = `<header class="art hero" style="${art(r.art)}"><a class="back" href="#/build" aria-label="All commanders">${icon("back")}</a>${refresh}<h1>${esc(r.name)}</h1>
+    <span class="line"><span class="gold">${esc(r.value)}</span>${dots(r.colours)}</span></header>
+    <section class="panel idea"><p class="count"><b>${r.total} of 100</b><br>your free cards, plus basic lands</p><div class="score"><i class="won" style="width:${r.total}%"></i></div>
+    ${r.style.length ? `<p class="count">${r.style.map((t) => `<span class="chip">${esc(t)}</span>`).join(" ")}</p>` : ""}
+    ${r.few.length ? `<p class="soft">Not many: ${esc(r.few.join(", "))}</p>` : ""}
+    ${r.free ? "" : `<p class="soft">Your ${esc(r.name)} is in ${esc(r.decks.join(", "))}.</p>`}
+    ${r.complete ? "" : idea.weaker ? '<p class="strong">You need more free cards for this one.</p>' : `<button class="go" data-build="weaker">${icon("cards")}Fill up with weaker cards</button>`}
+    <div class="choices two"><select data-style aria-label="How strong">${[["casual", "Casual"], ["balanced", "Balanced"], ["high", "High power"]].map(([v, says]) =>
+      `<option value="${v}" ${idea.style === v ? "selected" : ""}>${says}</option>`).join("")}</select><button data-build="mix">${icon("swap")}Another mix</button></div>
+    ${r.complete ? `<form id="keep"><label class="find">${icon("edit")}<input name="title" maxlength="60" value="${esc(idea.name)}" aria-label="Name of the deck" autocomplete="off" required></label><button class="go">${icon("saved")}Save as a new deck</button></form>
+      <p class="soft">Nothing is saved until you press Save.</p>` : ""}</section>
+    ${r.groups.map((g) => `<h2>${esc(g.name)} (${g.count})</h2><div class="cards">${g.cards.map((c) => picture(`/img/${c.id}`, c.name, `<span class="soft">${esc(c.price)}</span>`,
+      c.qty > 1 ? `<span class="badge">×${c.qty}</span>` : "").replace("data-name=", `data-where="${esc(c.why)}" data-name=`)).join("")}</div>`).join("")}`;
+}
+const again = () => { document.getElementById("idea").setAttribute("aria-busy", "true"); return loadIdea().catch(fail).finally(() => document.getElementById("idea")?.removeAttribute("aria-busy")); };
 
 // ---- scanning: the camera only works on a secure page, so the scanner lives on GitHub Pages. It sends its list back in the address,
 // after the #, which browsers never send to a website. A card is "id.finish.moment"; it stays here until you add it or throw it away.
@@ -149,6 +195,7 @@ async function home() {
   }
   const here = ["localhost", "127.0.0.1"].includes(location.hostname);
   return `<div class="top"><h1>My decks</h1>${here ? `<button class="pill" id="phone">${icon("phone")}On my phone</button>` : ""}${refresh}</div>${pages("#/")}
+    <a class="plain gap" href="#/build">${icon("search")}What can I build?</a>
     ${missing ? `<p class="soft gap">Still checking some decks for combos.</p>` : ""}
     ${decks.length ? "" : '<p class="soft">No decks yet. Make one in the PC app.</p>'}
     ${order.map((n) => decks.filter((d) => d.bracket.number === n)).filter((g) => g.length).map((g) => `<h2 class="group b${g[0].bracket.number}-text">${badge(g[0].bracket)}${esc(g[0].bracket.group)}</h2><div class="decks">${g.map(tile).join("")}</div>`).join("")}`;
@@ -393,6 +440,8 @@ async function show(stay) {
     if (location.hash === "#/brackets") [html, title] = [await brackets(), "Brackets"];
     else if (location.hash === "#/scan") [html, title] = [await scan(), "Scan"];
     else if (location.hash === "#/cards") [html, title] = [cardsPage(), "My cards"];
+    else if (location.hash === "#/build") [html, title] = [await leadersPage(), "What can I build?"];
+    else if (onBuild()) [html, title] = [ideaPage(decodeURIComponent(location.hash.slice(8))), "What can I build?"];
     else if (!id) html = await home();
     else {
       const d = await get(`/api/deck/${id}`), cards = tab === "cards", swaps = tab === "swaps", test = tab === "test";
@@ -415,6 +464,11 @@ async function show(stay) {
   if (stay !== true) scrollTo(0, 0);
   if (id) poll();
   if (location.hash === "#/cards") look().catch(fail);
+  if (document.getElementById("leaders")) drawLeaders();
+  if (document.getElementById("idea")) loadIdea().catch((e) => {
+    const said = document.querySelector("#idea .busy");
+    if (said) said.outerHTML = `<p>${esc(e.message)}</p><p class="gap"><a class="more" href="#/build">Pick another commander</a></p>`;
+  });
   if (tab === "test") loadTest().catch(fail);
 }
 
@@ -438,9 +492,16 @@ app.addEventListener("click", async (e) => {
   }
   const c = e.target.closest("[data-colour]"), more = e.target.closest("#more");
   if (c) {
-    find.colour = find.colour === c.dataset.colour ? "" : c.dataset.colour;
-    for (const x of app.querySelectorAll("[data-colour]")) x.setAttribute("aria-pressed", x.dataset.colour === find.colour);
-    return look().catch(fail);
+    const f = onBuild() ? pick : find;
+    f.colour = f.colour === c.dataset.colour ? "" : c.dataset.colour;
+    for (const x of app.querySelectorAll("[data-colour]")) x.setAttribute("aria-pressed", x.dataset.colour === f.colour);
+    return seek();
+  }
+  const make = e.target.closest("[data-build]");
+  if (make) {
+    make.disabled = true;
+    if (make.dataset.build === "mix") idea.seed = idea.seed % 999 + 1; else idea.weaker = true;
+    return again().then(() => make.disabled = false);
   }
   if (more) { more.disabled = true; return look(true).catch(fail).finally(() => more.disabled = false); }
   if (s) { s.disabled = true; return pressScan(s).catch((err) => { s.disabled = false; fail(err); }); }
@@ -461,9 +522,25 @@ app.addEventListener("click", async (e) => {
 app.addEventListener("input", (e) => {
   const key = e.target.dataset.find;
   if (!key) return;
-  find[key] = e.target.value;
+  (onBuild() ? pick : find)[key] = e.target.value;
   clearTimeout(typing);
-  typing = setTimeout(() => document.getElementById("mine") && look().catch(fail), key === "search" ? 250 : 0);
+  typing = setTimeout(() => document.querySelector("#mine, #leaders") && seek(), key === "search" ? 250 : 0);
+});
+app.addEventListener("input", (e) => {
+  if (e.target.name === "title") idea.name = e.target.value;
+  if ("style" in e.target.dataset) { idea.style = e.target.value; again(); }
+});
+app.addEventListener("submit", async (e) => {
+  if (e.target.id !== "keep") return;
+  e.preventDefault();
+  const b = e.target.querySelector("button"), name = e.target.elements.title.value;
+  b.disabled = true;
+  try {
+    const { deck } = await askBuild("save", { name, stamp: built.stamp });
+    idea = { of: "" };
+    location.hash = `#/deck/${deck}`;
+    toast(`Saved ${name}`);
+  } catch (err) { b.disabled = false; fail(err); }
 });
 app.addEventListener("input", (e) => { if (e.target.id === "said") drafts[deckId()] = e.target.value; });
 app.addEventListener("submit", async (e) => {

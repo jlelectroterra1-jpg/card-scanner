@@ -407,7 +407,7 @@ games with four computer players often ran out of time.
 Double-click **Start Web App.bat**. Your decks open in the browser; **On my phone** shows a code to scan with the
 phone (same Wi-Fi, PC on, window left open). It shows each deck's cards, bracket estimate, mana curve, card types, colours
 and tokens. Tap a card for **Find a replacement**, or open a deck's **Swaps** page: it shows the swaps already found, a box to **tell Claude what you want** (it looks again with your words), and **Make it weaker**. Claude looks on the PC, and the
-deck only changes when you press a Swap button (Undo appears straight after). **Cards** is your whole collection: search it, pick a colour or type, and see which deck a card is in. **Scan** opens the phone scanner below; **Send to my PC**
+deck only changes when you press a Swap button (Undo appears straight after). **Cards** is your whole collection: search it, pick a colour or type, and see which deck a card is in. **What can I build?** builds a deck from your free cards for a commander you own; nothing is saved until you press **Save**. **Scan** opens the phone scanner below; **Send to my PC**
 brings the list back, and nothing goes into your collection until you press **Add**. The same scan is never added twice. It answers only this PC and the home network.
 There is no password: anyone on the same Wi-Fi can look, swap cards and use your Claude plan, so use it at home.
 

@@ -162,6 +162,38 @@ class WebAppTests(unittest.TestCase):
             self.assertEqual(db.collection({"colour": "x'", "type": "%", "sort": "; DROP", "from": "-1"})["count"], webapp.SOME + 4)
             db.close()
 
+    def test_a_deck_is_built_from_free_cards_and_saved_once(self):
+        import userdb
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(userdb, "BACKUP_DIR", d):
+            path = os.path.join(d, "u.db")
+            db = webapp.UserDB(path)
+            db.attach_cards_db()
+            boss = "Adeline, Resplendent Cathar"
+            names = [boss] + [r[0] for r in db.conn.execute("""SELECT name FROM scry.oracle_cards WHERE color_identity IN ('', 'W') AND legal_commander = 'legal'
+                AND name != ? AND type_line NOT LIKE 'Basic%' ORDER BY edhrec_rank IS NULL, edhrec_rank LIMIT 250""", (boss,))]
+            for n in names:
+                r = db.conn.execute("SELECT id, set_code, collector_number FROM scry.cards WHERE name = ? AND lang = 'en' LIMIT 1", (n,)).fetchone()
+                if r:
+                    db.add_card(r[0], n, r[1], r[2])
+            db.close()
+            say = lambda do, **more: webapp.act(path, "build", 0, dict(dict(do=do, commander=boss, style="balanced", seed=0, weaker=False), **more))  # noqa: E731
+            got = say("look")
+            self.assertEqual((got["total"], got["complete"], got["free"], got["colours"]), (100, True, 1, "W"))
+            with self.assertRaises(webapp.advisor.AdviceError):
+                say("save", name="Mine", stamp="another deck")
+            db = webapp.UserDB(path)
+            self.assertEqual(db.decks(), [])  # looking saves nothing
+            db.close()
+            deck = say("save", name="Mine", stamp=got["stamp"])["deck"]
+            with self.assertRaises(webapp.advisor.AdviceError):
+                say("save", name="Mine", stamp=got["stamp"])  # pressed twice: those cards are in the deck now
+            db = webapp.UserDB(path)
+            self.assertEqual([(x["deck_id"], x["name"], x["card_count"]) for x in db.decks()], [(deck, "Mine", 100)])
+            db.close()
+            for bad in (dict(commander="Nobody"), dict(style="x"), dict(seed=-1)):
+                with self.assertRaises((webapp.advisor.AdviceError, ValueError)):
+                    say("look", **bad)
+
     def test_only_the_home_network_may_look(self):
         for client, host, ok in (("127.0.0.1", "localhost:8770", True), ("192.168.1.20", "192.168.1.10:8770", True),
                                  ("8.8.8.8", "192.168.1.10:8770", False), ("192.168.1.20", "evil.example:8770", False),

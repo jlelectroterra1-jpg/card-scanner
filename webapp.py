@@ -5,6 +5,7 @@ deck when you press the button that makes the swap.
 
 Pages are in phone/. Looking (GET) opens the databases read-only; asking and swapping (POST) opens them like the PC app does.
 """
+import hashlib
 import ipaddress
 import json
 import os
@@ -24,6 +25,7 @@ import requests
 import advisor
 import analyser
 import brackets
+import deckbuilder
 import deckrules
 import playtest
 from collection import COLOURS, CollectionStore
@@ -121,6 +123,41 @@ def add_scanned(db, cards):
     return len(new)
 
 
+def build(path, said):
+    """A deck for one of your commanders from your free cards. Saves it as a new deck only for do = "save", and only if it is still the deck you saw."""
+    name, style, seed = said.get("commander"), said.get("style"), said.get("seed")
+    if style not in deckbuilder.STYLE or type(seed) is not int or not 0 <= seed < 10**6:
+        raise ValueError("not a deck to build")
+    db, view = UserDB(path), Decks(path)
+    try:
+        store = DeckStore(db)
+        own = next((c for c in view.commanders() if c["name"] == name), None)
+        if not own:
+            raise advisor.AdviceError("You don't have that commander any more.")
+        try:
+            r = deckbuilder.build(db, store, name, dict(style=style, seed=seed, fill_weaker=said.get("weaker") is True))
+            stamp = hashlib.sha1(json.dumps([[c["name"], c["qty"], c["scryfall_id"]] for c in r["cards"]]).encode()).hexdigest()
+            if said.get("do") == "save":
+                title = str(said.get("name") or "").strip()[:60]
+                if not title:
+                    raise advisor.AdviceError("Give the deck a name first.")
+                if stamp != said.get("stamp"):
+                    raise advisor.AdviceError("Your cards have changed since. Press Another mix, then save.")
+                return dict(deck=deckbuilder.save(db, store, r, title))
+        except deckbuilder.BuildError as e:
+            raise advisor.AdviceError(str(e)) from None
+        groups = {}
+        for c in r["cards"]:
+            groups.setdefault(c["section"], []).append(dict(id=c["scryfall_id"], name=c["name"], qty=c["qty"], price=view.money(c["price"]) if c["price"] else "", why=c["why"][0]))
+        return dict(own, stamp=stamp, total=r["total"], complete=r["complete"], value=view.money(r["value"]), art=view.art(store.card(own["id"])),
+                    style=[t for t in r["plan"]["primary"] + r["plan"]["secondary"][:2] if t] + ([r["plan"]["tribe"]] if r["plan"]["tribe"] else []),
+                    few=[s["stage"].replace("Engine: ", "").replace("Targeted interaction", "Removal").lower() for s in r["shortfalls"][:4]],
+                    groups=[dict(name=n, count=sum(c["qty"] for c in cards), cards=cards) for n, cards in groups.items()])
+    finally:
+        db.close()
+        view.close()
+
+
 def act(path, what, deck_id, said):
     """What a button on the page does. said: its JSON. Returns the answer, or raises AdviceError/UserDBError/ValueError."""
     if what == "scan" and said.get("do") == "look":
@@ -129,6 +166,8 @@ def act(path, what, deck_id, said):
             return dict(cards=db.scanned(scanned(said)))
         finally:
             db.close()
+    if what == "build" and said.get("do") in ("look", "save"):
+        return build(path, said)
     db = UserDB(path)
     try:
         store = DeckStore(db)
@@ -277,6 +316,20 @@ class Decks:
             id=r["scryfall_id"], name=r["card_name"], qty=r["quantity"], set=f"{r['set_code'].upper()} #{r['collector_number']}",
             finish=r["finish"], price=self.money(r["market_price"]) if r["market_price"] else "", decks=[n for n, _ in decks.get(r["id"], [])],
             free=max(0, r["quantity"] - sum(n for _, n in decks.get(r["id"], [])))) for r in store.rows(ids)])
+
+    def commanders(self):
+        """The cards you own that can lead a deck: free ones first, and which decks the others are in."""
+        names, found = set(deckbuilder.owned_commanders(self.db, self.store)), {}
+        for name, card_id, free, colours in self.db.conn.execute("""SELECT a.card_name, a.scryfall_id, a.available, s.color_identity FROM collection_item_availability a
+                LEFT JOIN scry.cards s ON s.id = a.scryfall_id WHERE a.quantity > 0 ORDER BY a.available DESC, a.collection_item_id"""):
+            if name in names:
+                c = found.setdefault(name, dict(name=name, id=card_id, free=0, colours=deckrules.colour_identity(colours), decks=[]))
+                c["free"] += max(0, free)
+        for name, deck in self.db.conn.execute("""SELECT DISTINCT ci.card_name, d.name FROM deck_cards dc JOIN decks d ON d.id = dc.deck_id
+                JOIN collection_items ci ON ci.id = dc.collection_item_id ORDER BY d.name"""):
+            if name in found:
+                found[name]["decks"].append(deck)
+        return sorted(found.values(), key=lambda c: (not c["free"], c["name"].lower()))
 
     def scanned(self, cards):
         """The scanned cards with their name and price, and whether you have them already. Leaves out cards that were added before."""
@@ -536,7 +589,7 @@ class Handler(SimpleHTTPRequestHandler):
                     return self.picture(db, m[2])
                 deck_id = int(m[3] or 0)
                 ask = {k: v[0] for k, v in parse_qs(urlsplit(self.path).query).items()}
-                make = dict(collection=lambda: db.collection(ask), decks=db.list, combos=db.combos, rules=db.rules, deck=lambda: db.deck(deck_id), tokens=lambda: db.tokens(deck_id), test=lambda: db.test(deck_id), jobs=lambda: db.jobs(deck_id)).get(m[2])
+                make = dict(commanders=db.commanders, collection=lambda: db.collection(ask), decks=db.list, combos=db.combos, rules=db.rules, deck=lambda: db.deck(deck_id), tokens=lambda: db.tokens(deck_id), test=lambda: db.test(deck_id), jobs=lambda: db.jobs(deck_id)).get(m[2])
                 data = make and make()
             finally:
                 db.close()

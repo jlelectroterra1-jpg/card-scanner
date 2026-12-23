@@ -24,6 +24,7 @@ import hashlib
 import json
 import os
 import re
+import threading
 import time
 from collections import Counter
 
@@ -132,20 +133,22 @@ class CardData:
 
 
 _CARDDATA = {}
+_carddata_lock = threading.Lock()
 
 
 def card_data(udb, progress=None):
     """Shared CardData per database file, reloaded when cards.db or the classifier changes."""
-    key = udb.path
-    cd = _CARDDATA.get(key)
-    if cd is not None:
-        cd.udb, cd.conn = udb, udb.conn
-        udb.attach_cards_db()
-        if cd._stamp() == cd.stamp:
-            return cd
-    cd = CardData(udb, progress)
-    _CARDDATA[key] = cd
-    return cd
+    with _carddata_lock:  # the web app asks from several threads; each must check with its own connection
+        key = udb.path
+        cd = _CARDDATA.get(key)
+        if cd is not None:
+            cd.udb, cd.conn = udb, udb.conn
+            udb.attach_cards_db()
+            if cd._stamp() == cd.stamp:
+                return cd
+        cd = CardData(udb, progress)
+        _CARDDATA[key] = cd
+        return cd
 
 
 # ---------------------------------------------------------------- fingerprint (cache key)
