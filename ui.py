@@ -222,13 +222,16 @@ class Painter:
         return (x, y, x + width, y + h)
 
 
+CARD_MAX = 185  # tallest card picture in a list: easy to see, but still calm
+
+
 def card_grid(width, height, strip, head=0, gap=10):
-    """Card pictures in rows: (columns, row height, picture width, picture height), sized so two rows fit in `height`
-    under a heading, with `strip` pixels for words under each picture."""
-    ph = max(150, min(250, (height - head) // 2 - strip - gap))
+    """Card pictures in rows: (columns, row height, picture width, picture height), sized so at least two rows fit in
+    `height` under a heading, with `strip` pixels for words under each picture."""
+    ph = max(150, min(CARD_MAX, (height - head) // 2 - strip - gap))
     pw = round(ph * 63 / 88)
     cols = max(1, int((width + gap) // (pw + gap)))
-    pw = min(round(250 * 63 / 88), (width - (cols - 1) * gap) // cols - 6)
+    pw = min(round(CARD_MAX * 63 / 88), (width - (cols - 1) * gap) // cols - 6)
     return cols, ph + strip + gap, min(pw, round(ph * 63 / 88)), ph
 
 

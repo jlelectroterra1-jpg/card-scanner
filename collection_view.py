@@ -93,7 +93,7 @@ class CollectionScreen:
     def visible(self):
         key = (self.version, self.scroll)
         if key != self._rows_key:
-            self._rows = self.store.rows(self.ids[self.scroll:self.scroll + self.visible_cards])
+            self._rows = self.store.rows(self.ids[self.scroll:self.scroll + self.visible_cards + self.grid[0]])  # and one row cut off, to show there is more
             self._rows_key = key
         return self._rows
 
@@ -280,8 +280,8 @@ class CollectionScreen:
             if img is None:
                 p.lines(cx + 8, cy + 10, r["card_name"], "small", width=pw - 16, most=4)
             if r["quantity"] > 1:
-                p.d.rounded_rectangle((cx + pw - 50, cy + ph - 38, cx + pw - 6, cy + ph - 6), radius=10, fill=(14, 16, 25))
-                p.text((cx + pw - 28, cy + ph - 22), f"x{r['quantity']}", font="name", anchor="mm")
+                p.d.rounded_rectangle((cx + pw - 40, cy + ph - 30, cx + pw - 5, cy + ph - 5), radius=8, fill=(14, 16, 25))
+                p.text((cx + pw - 22, cy + ph - 18), f"x{r['quantity']}", font="rowb", anchor="mm")
             price = r["market_price"]
             each = self.money(price) if price is not None else "no price"
             p.text((cx + pw - 2, cy + ph + 15), each, font="rowb", anchor="rm", fill=GOLD if (price or 0) >= HIGH_VALUE else TEXT)

@@ -85,11 +85,11 @@ summary { cursor: pointer; padding: 10px 0; color: var(--gold); }
 .donut li b { margin-left: auto; }
 .tokens { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; font-size: 14px; line-height: 1.3; }
 .commander { display: flex; justify-content: center; gap: 10px; }
-.commander .pic { max-width: 215px; }
+.commander .pic { max-width: 170px; }
 
 /* card pictures */
 .cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(104px, 1fr)); gap: 12px 10px; margin-bottom: 24px; }
-@media (min-width: 800px) { .cards { grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); } }
+@media (min-width: 800px) { .cards { grid-template-columns: repeat(auto-fill, minmax(128px, 1fr)); } }
 .pic { position: relative; align-self: start; padding: 0; width: 100%; text-align: center; font-size: 15px; line-height: 1.35; }
 .pic img { width: 100%; aspect-ratio: 63 / 88; border-radius: 4.8% / 3.5%; background: var(--line); display: block; margin-bottom: 4px;
   object-fit: cover; font-size: 12px; }
@@ -117,7 +117,7 @@ dialog img.code { border-radius: 14px; width: 260px; margin: auto; }
 .swap input { position: absolute; opacity: 0; width: 1px; height: 1px; }
 .swap .why { margin-top: 8px; }
 .pair { display: flex; align-items: center; justify-content: center; gap: 12px; }
-.pair .pic { width: 40%; max-width: 160px; }
+.pair .pic { width: 36%; max-width: 120px; }
 .pair .pic img { margin: 0; }
 .pair .pic:first-child img { box-shadow: 0 0 0 4px var(--red); }
 .pair .pic:last-child img { box-shadow: 0 0 0 4px var(--green); }

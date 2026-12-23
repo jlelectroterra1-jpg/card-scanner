@@ -12,10 +12,10 @@ import analyser
 import strategy
 from currency import display_currency, money
 from decks import DeckStore
-from coach_view import swap_tile
+from coach_view import SWAP_H, swap_tile
 from decks_view import DeckPicker, Images, _wrap, advisor_short, confirm_undo
 from providers import CommanderSpellbookProvider, edhrec_url
-from ui import (BRACKET, over, design_size, SmoothDraw, BG, BUTTON, BUTTON_HI, CARD_BG, GOLD, GREEN, MUTED, RED, TEXT, YELLOW, Dialog, Painter)
+from ui import (BRACKET, CARD_MAX, over, design_size, SmoothDraw, BG, BUTTON, BUTTON_HI, CARD_BG, GOLD, GREEN, MUTED, RED, TEXT, YELLOW, Dialog, Painter)
 from userdb import UserDB, UserDBError
 
 LEFT_W = 340
@@ -480,7 +480,7 @@ class AnalyseScreen:
                 rows[-1][1].append(r[1])
             else:
                 rows.append(("swap", [r[1]]) if r[0] == "swap" else r)
-        heights = {"group": 34, "swap": 300, "used": 62}
+        heights = {"group": 34, "swap": SWAP_H, "used": 62}
         self.scroll = max(0, min(self.scroll, len(rows) - 1))
         y, i = top + 52, self.scroll
         while i < len(rows) and y < self.H - 40:  # the last row may be cut off, which shows there is more below
@@ -1290,7 +1290,7 @@ class InteractionsDialog(Dialog):
         cols, y = 8, y0 + 74
         gap = (x1 - x0 - 36) / cols
         w = gap - 14
-        h = min(w * 88 / 63, (y1 - y) / 2 - 62)
+        h = min(CARD_MAX, w * 88 / 63, (y1 - y) / 2 - 62)
         w = h * 63 / 88
         shown = self.links[:cols * 2]
         for i, link in enumerate(shown):
@@ -1347,7 +1347,7 @@ class FindCutDialog(Dialog):
             p.text((x0 + 24, y + 10), "Your other cards do more here. You can still swap one yourself.", font="body", width=x1 - x0 - 48)
         self.scroll = max(0, min(self.scroll, len(opts) - 3))
         self.open = min(self.open, max(0, len(opts) - 1))
-        w, h = (x1 - x0 - 48 - 24) / 3, 300
+        w, h = (x1 - x0 - 48 - 24) / 3, SWAP_H - 12
         for n, k in enumerate(range(self.scroll, min(len(opts), self.scroll + 3))):
             o = opts[k]
             words = ((o.get("why_out") or o.get("why_cut") or [""])[0])

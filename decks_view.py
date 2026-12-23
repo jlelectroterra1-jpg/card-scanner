@@ -613,8 +613,8 @@ class DecksScreen:
         if card is None:
             p.lines(x + 8, y + 10, r["card_name"], "small", width=w - 16, most=4)
         if r["quantity"] > 1:
-            p.d.rounded_rectangle((x + w - 50, y + h - 38, x + w - 6, y + h - 6), radius=10, fill=(14, 16, 25))
-            p.text((x + w - 28, y + h - 22), f"x{r['quantity']}", font="name", anchor="mm")
+            p.d.rounded_rectangle((x + w - 40, y + h - 30, x + w - 5, y + h - 5), radius=8, fill=(14, 16, 25))
+            p.text((x + w - 22, y + h - 18), f"x{r['quantity']}", font="rowb", anchor="mm")
         marks = [("warn", RED)] if r["card_name"] in problem else []
         marks += [("star", GOLD)] if r["card_name"] in (self.brackets.get(self.deck_id) or {}).get("changers", ()) else []
         marks += [("shield", GREEN)] if r["card_name"] in self.protected else []

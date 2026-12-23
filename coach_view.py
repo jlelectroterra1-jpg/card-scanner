@@ -19,6 +19,7 @@ from ui import BRACKET, BUTTON, BUTTON_HI, CARD_BG, EDGE, GOLD, GREEN, MUTED, RE
 from userdb import UserDB, UserDBError
 
 READ_H, BUY_H, TRY_H, HEAD_H, PER_ROW = 118, 128, 76, 44, 3
+SWAP_H = 252  # a row of swaps
 RATING = {"core": ("Key card", GREEN), "good": ("Good", TEXT), "ok": ("Okay", MUTED), "weak": ("Weak", RED)}
 COUNTS = [("Lands", "lands"), ("Ramp", "ramp"), ("Card Draw", "card draw"), ("Removal", "removal"), ("Board Wipe", "board wipes")]
 
@@ -38,7 +39,7 @@ def swap_tile(p, card, x, y, w, h, cut, add, reason, on, buttons, note=None):
     ph, mid = pw * 88 / 63, x + w / 2
     for name, cx, colour, icon in ((cut, mid - 26 - pw / 2, RED, "no"), (add, mid + 26 + pw / 2, GREEN, "yes")):
         x0, y0 = cx - pw / 2, y + 12
-        p.d.rounded_rectangle((x0 - 3, y0 - 3, x0 + pw + 3, y0 + ph + 3), radius=9, fill=colour)
+        p.d.rounded_rectangle((x0 - 2, y0 - 2, x0 + pw + 2, y0 + ph + 2), radius=8, fill=colour)
         card(p, name, x0, y0, pw, ph)
         p.d.ellipse((x0 - 10, y0 - 10, x0 + 16, y0 + 16), fill=colour)
         p.icon(x0 + 3, y0 + 4, icon, 14, (14, 20, 24))
@@ -307,7 +308,7 @@ class CoachPanel:
         elif self.going_down():
             self._way_down(p, x0, x1, y)
         else:
-            self._leader(p, cx, cy - 290, 190)
+            self._leader(p, cx, cy - 235, 150)
             p.text((cx, cy + 10), "Find better cards you already own", font="title", anchor="mm")
             for i, (icon, line) in enumerate((("list", "Check the list"), ("clock", "Wait 5 minutes"), ("yes", "Say yes or no"))):
                 bx = cx - 330 + i * 230
@@ -391,8 +392,7 @@ class CoachPanel:
                 rows += [("try", t) for t in self.trying]
         self.scroll = max(0, min(self.scroll, len(rows) - 1))
         room = self.s.H - y - 6
-        swap_h = max(248, min(320, room // 2)) if len(swaps) > PER_ROW else 330
-        height = dict(swap=swap_h, read=READ_H, buy=BUY_H, head=HEAD_H, **{"try": TRY_H})
+        height = dict(swap=SWAP_H, read=READ_H, buy=BUY_H, head=HEAD_H, **{"try": TRY_H})
         i, top = self.scroll, y
         while i < len(rows) and y < self.s.H - 40:  # the last row may be cut off, which shows there is more below
             kind, row = rows[i]
@@ -401,7 +401,7 @@ class CoachPanel:
             elif kind == "swap":
                 w = (x1 - x0 - 12 * (PER_ROW - 1)) / PER_ROW
                 for k, s in enumerate(row):
-                    self._swap(p, x0 + k * (w + 12), y, w, swap_h - 12, s)
+                    self._swap(p, x0 + k * (w + 12), y, w, SWAP_H - 12, s)
             else:
                 dict(read=self._read, buy=self._buy, **{"try": self._try})[kind](p, x0, x1, y, row)
             y += height[kind]

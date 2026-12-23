@@ -52,7 +52,7 @@ class BracketsScreen:
         gap = (right - x0 + 10) / cols
         rows, fit = -(-len(self.cards) // cols), max(1, int((self.H - 78) // step))
         self.scroll = max(0, min(self.scroll, rows - fit))
-        for i, c in enumerate(self.cards[self.scroll * cols:(self.scroll + fit) * cols]):
+        for i, c in enumerate(self.cards[self.scroll * cols:(self.scroll + fit + 1) * cols]):
             cx, cy = x0 + i % cols * gap, 74 + i // cols * step
             p.paste(self.images.small(c["id"], c["image_small"]), cx, cy, cw, ch, radius=8, card=c["id"])
             if c["fast"]:
@@ -61,8 +61,6 @@ class BracketsScreen:
             p.text((cx, cy + ch + 4), c["name"].split(" // ")[0], font="rowb", fill=TEXT, width=gap - 8)
             text, colour = mine(c)
             p.text((cx, cy + ch + 24), text, font="small", fill=colour, width=gap - 8)
-        if rows > fit:
-            p.text((right, self.H - 4), "scroll for more", font="small", fill=MUTED, anchor="rs")
         self.zooms = p.zooms
         self._key, self._cache = (self.version, self.scroll, self.H), (p.to_bgr(), p.hits)
         return self._cache
