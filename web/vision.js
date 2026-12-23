@@ -18,50 +18,85 @@ export async function initVision(cvModule, ortModule, modelBytes, dict) {
 
 // ---- finding the card ----------------------------------------------------
 
-// canvas -> straightened card as a CARD_W x CARD_H canvas, or null
-export function findCard(srcCanvas) {
-  const src = cv.imread(srcCanvas);
-  const gray = new cv.Mat(), edges = new cv.Mat(), kernel = cv.Mat.ones(5, 5, cv.CV_8U);
-  const contours = new cv.MatVector(), hierarchy = new cv.Mat();
+// canvas -> up to MAX_TRIES straightened guesses (CARD_W x CARD_H canvases), likeliest first. A playmat's
+// artwork, a sleeve or glare can break the outline, so it looks at several edge strengths and at outlines
+// inside other outlines; recogniseBest() then picks the guess that really is a card. The last guess is the
+// guide box itself (.guess = true): only worth something when the card in it is recognised.
+const MAX_TRIES = 6;
+export function findCards(srcCanvas) {
+  const src = cv.imread(srcCanvas), W = src.cols, H = src.rows;
+  const gray = new cv.Mat(), edges = new cv.Mat(), hierarchy = new cv.Mat();
+  const quads = [];
   try {
     cv.cvtColor(src, gray, cv.COLOR_RGBA2GRAY);
     cv.GaussianBlur(gray, gray, new cv.Size(5, 5), 0);
-    cv.Canny(gray, edges, 40, 120);
-    cv.dilate(edges, edges, kernel);
-    cv.findContours(edges, contours, hierarchy, cv.RETR_EXTERNAL, cv.CHAIN_APPROX_SIMPLE);
-    // Take the biggest outline that is actually card-shaped, so a card held far
-    // away (small in the picture) is still found but a random blob isn't.
-    const minArea = 0.025 * src.cols * src.rows;
-    const outlines = [];
-    for (let i = 0; i < contours.size(); i++) {
-      const c = contours.get(i);
-      const a = cv.contourArea(c);
-      if (a >= minArea) outlines.push({ a, rect: cv.minAreaRect(c) });
-      c.delete();
+    for (const [low, high, thick] of [[40, 120, 5], [80, 200, 3], [20, 60, 3]]) {
+      const kernel = cv.Mat.ones(thick, thick, cv.CV_8U), contours = new cv.MatVector();
+      cv.Canny(gray, edges, low, high);
+      cv.dilate(edges, edges, kernel);
+      cv.findContours(edges, contours, hierarchy, cv.RETR_LIST, cv.CHAIN_APPROX_SIMPLE);
+      for (let i = 0; i < contours.size(); i++) {
+        const c = contours.get(i), box = cv.boundingRect(c);
+        if (box.width * box.height >= 0.025 * W * H) {
+          const hull = new cv.Mat();
+          cv.convexHull(c, hull);
+          const r = cv.minAreaRect(hull), full = r.size.width * r.size.height, area = cv.contourArea(hull);
+          const aspect = Math.min(r.size.width, r.size.height) / Math.max(r.size.width, r.size.height);
+          if (full && aspect >= 0.6 && aspect <= 0.85 && area / full > 0.8) {
+            quads.push({ area, fill: area / full, solid: cv.contourArea(c) / area, pts: corners(hull, area) || boxPoints(r) });
+          }
+          hull.delete();
+        }
+        c.delete();
+      }
+      kernel.delete(); contours.delete();
     }
-    outlines.sort((x, y) => y.a - x.a);
-    const found = outlines.find(({ a, rect: r }) => {
-      const rw = r.size.width, rh = r.size.height;
-      if (rw * rh <= 0) return false;
-      const aspect = Math.min(rw, rh) / Math.max(rw, rh);
-      return aspect >= 0.6 && aspect <= 0.85 && a / (rw * rh) > 0.75;
-    });
-    if (!found) return null;
-    const rect = found.rect;
-    let [tl, tr, br, bl] = orderCorners(boxPoints(rect));
-    if (dist(tl, tr) > dist(tl, bl)) [tl, tr, br, bl] = [tr, br, bl, tl]; // sideways -> portrait
-    const from = cv.matFromArray(4, 1, cv.CV_32FC2, [tl.x, tl.y, tr.x, tr.y, br.x, br.y, bl.x, bl.y]);
-    const to = cv.matFromArray(4, 1, cv.CV_32FC2, [0, 0, CARD_W - 1, 0, CARD_W - 1, CARD_H - 1, 0, CARD_H - 1]);
-    const M = cv.getPerspectiveTransform(from, to);
-    const out = new cv.Mat();
-    cv.warpPerspective(src, out, M, new cv.Size(CARD_W, CARD_H));
-    const canvas = document.createElement("canvas");
-    cv.imshow(canvas, out);
-    [from, to, M, out].forEach(m => m.delete());
-    return canvas;
+    // Big, straight-edged and unbroken first; guesses that are nearly the same count once.
+    quads.sort((a, b) => b.area * b.fill * (1 + b.solid) - a.area * a.fill * (1 + a.solid));
+    const picked = [];
+    for (const q of quads) {
+      const pts = portrait(q.pts);
+      if (picked.length < MAX_TRIES - 1 && !picked.some(o => o.every((p, i) => dist(p, pts[i]) < 0.02 * H))) picked.push(pts);
+    }
+    const cards = picked.map(pts => straighten(src, pts));
+    const h = Math.min(H, (W * CARD_H) / CARD_W) / 1.2, w = (h * CARD_W) / CARD_H, x = (W - w) / 2, y = (H - h) / 2;
+    const box = straighten(src, [{ x, y }, { x: x + w, y }, { x: x + w, y: y + h }, { x, y: y + h }]);
+    box.guess = true;
+    return [...cards, box];
   } finally {
-    [src, gray, edges, kernel, contours, hierarchy].forEach(m => m.delete());
+    [src, gray, edges, hierarchy].forEach(m => m.delete());
   }
+}
+
+// The four corners of an outline as they are (a tilted phone sees a card slightly wedge-shaped), or null.
+function corners(hull, area) {
+  const quad = new cv.Mat();
+  try {
+    for (const eps of [0.02, 0.035, 0.05]) {
+      cv.approxPolyDP(hull, quad, eps * cv.arcLength(hull, true), true);
+      if (quad.rows === 4) {
+        const q = cv.contourArea(quad) / area, d = quad.data32S;
+        return q > 0.93 && q < 1.07 ? [0, 2, 4, 6].map(i => ({ x: d[i], y: d[i + 1] })) : null;
+      }
+    }
+    return null;
+  } finally { quad.delete(); }
+}
+
+function portrait(pts) {
+  const [tl, tr, br, bl] = orderCorners(pts);
+  return dist(tl, tr) > dist(tl, bl) ? [tr, br, bl, tl] : [tl, tr, br, bl]; // sideways -> portrait
+}
+
+function straighten(src, [tl, tr, br, bl]) {
+  const from = cv.matFromArray(4, 1, cv.CV_32FC2, [tl.x, tl.y, tr.x, tr.y, br.x, br.y, bl.x, bl.y]);
+  const to = cv.matFromArray(4, 1, cv.CV_32FC2, [0, 0, CARD_W - 1, 0, CARD_W - 1, CARD_H - 1, 0, CARD_H - 1]);
+  const M = cv.getPerspectiveTransform(from, to), out = new cv.Mat();
+  cv.warpPerspective(src, out, M, new cv.Size(CARD_W, CARD_H));
+  const canvas = document.createElement("canvas");
+  cv.imshow(canvas, out);
+  [from, to, M, out].forEach(m => m.delete());
+  return canvas;
 }
 
 function boxPoints(r) {
@@ -290,5 +325,16 @@ export async function recognisePicture(card) {
     if (r.hits[0] && r.hits[0].score > best.hits[0].score) best = { ...r, card: flipped };
   }
   best.sure = best.gap >= PICTURE_SURE_GAP;
+  return best;
+}
+
+// The guess the picture model likes best. Stops at the first one it is sure of.
+export async function recogniseBest(cards) {
+  let best = null;
+  for (const card of cards) {
+    const r = { ...(await recognisePicture(card)), guess: !!card.guess };
+    if (r.sure) return r;
+    if (!best || r.hits[0].score > best.hits[0].score) best = r;
+  }
   return best;
 }

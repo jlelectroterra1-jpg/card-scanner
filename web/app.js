@@ -1,12 +1,13 @@
 import { initNames, matchName } from "./match.js";
-import { initVision, findCard, readName, rankPrintings, CARD_W, CARD_H,
-  initPicture, recognisePicture, pictureReady } from "./vision.js";
+import { initVision, findCards, readName, rankPrintings, CARD_W, CARD_H,
+  initPicture, recogniseBest, pictureReady } from "./vision.js";
 
 const OPENCV_URL = "https://cdn.jsdelivr.net/npm/@techstark/opencv-js@4.12.0-release.1/dist/opencv.js";
 const ORT_WASM = "https://cdn.jsdelivr.net/npm/onnxruntime-web@1.30.0/dist/";
 const CARD_RATIO = 63 / 88;
 
 // Auto-scan tuning (on a 32x44 grey thumbnail of the guide box).
+const CLOSE_CALL = 0.15;  // picture model less sure than this: the name must agree, or it asks
 const SAMPLE_MS = 150;
 const STILL_LEVEL = 11;   // mean pixel change between samples below this = steady enough (hand-held is fine)
 const STILL_SAMPLES = 2;  // ~0.3 s
@@ -29,6 +30,7 @@ const state = {
   prevThumb: null,
   lastScanThumb: null,
   still: 0,
+  notBefore: 0,
   ready: false,
 };
 
@@ -219,7 +221,7 @@ function sample() {
   if (!state.armed && state.lastScanThumb && fracDiff(t, state.lastScanThumb) > REARM_FRAC) state.armed = true;
   // Keep trying while something is in view; only a successful scan (or a
   // "which card?" question) pauses until the picture changes.
-  if (state.settings.auto && state.armed && state.still >= STILL_SAMPLES && !state.busy && !state.review && modalsClosed()) {
+  if (state.settings.auto && state.armed && state.still >= STILL_SAMPLES && !state.busy && !state.review && Date.now() > state.notBefore && modalsClosed()) {
     scanNow(true);
   }
   $("guide").classList.toggle("looking", state.settings.auto && state.armed && !state.busy);
@@ -235,15 +237,9 @@ async function scanNow(auto = false) {
   const seen = state.prevThumb || thumb();
   setGuide("busy");
   try {
-    const card = findCard(grabGuide());
-    if (!card) {
-      // Nothing card-shaped: stay quiet in auto mode (probably an empty desk).
-      if (!auto) status("No card found — fill the box with the card", "bad");
-      setGuide("");
-      return;
-    }
-    const outcome = await identify(card, auto);
-    if (outcome !== "retry") {
+    const outcome = await identify(findCards(grabGuide()), auto);
+    if (outcome === "retry") state.notBefore = Date.now() + 500; // an empty mat: no need to look non-stop
+    else {
       // Added, or asked the user: don't scan this same card again until the view changes.
       state.armed = false;
       state.lastScanThumb = seen;
@@ -266,32 +262,28 @@ async function scanPhoto(file) {
   if ($("scan").classList.contains("hidden")) showScanner();
   state.busy = true;
   try {
-    const card = findCard(c);
-    if (!card) {
-      status("Couldn't find a card in that photo — try again closer, on a plain background", "bad");
-      beep(false);
-      return;
-    }
-    await identify(card, false);
+    await identify(findCards(c), false);
   } finally {
     state.busy = false;
   }
 }
 
-async function identify(card, auto) {
-  status("Reading…");
+async function identify(cards, auto) {
+  if (!auto) status("Reading…");
   // Picture first: recognises the artwork even when the name is too small to read.
   let pic = null;
   if (pictureReady()) {
-    pic = await recognisePicture(card);
-    if (pic.sure) {
+    pic = await recogniseBest(cards);
+    if (pic.sure && pic.gap >= CLOSE_CALL) {
       state.unsure = 0;
       state.lastHow = "picture";
       await addByName(pic.hits[0].name, pic.card, pic.hits[0].id);
       return "added";
     }
   }
-  const res = await readName(card, matchName);
+  const res = await readName(pic ? pic.card : cards[0], matchName);
+  const top = res.candidates[0]?.[1] || 0;
+  if (auto && top < 60 && pic && !pic.sure && pic.hits[0].score < 0.6) { status(""); setGuide(""); return "retry"; } // most likely just the mat
   if (pic && pic.hits.length) {
     const picNames = pic.hits.map(h => h.name);
     if (res.candidates[0] && res.candidates[0][0] === picNames[0] && res.candidates[0][1] >= 60) {
@@ -314,7 +306,7 @@ async function identify(card, auto) {
   if (res.confident) {
     state.unsure = 0;
     state.lastHow = "name";
-    await addByName(res.candidates[0][0], res.card);
+    await addByName(res.candidates[0][0], res.card, pic?.hits.find(h => h.name === res.candidates[0][0])?.id);
     return "added";
   }
   // In auto mode a shaky or half-in-view frame often reads badly; try a few more
