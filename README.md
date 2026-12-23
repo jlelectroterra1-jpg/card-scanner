@@ -118,7 +118,7 @@ that, and **More > Undo last change** restores every deck it touched.
 
 **Analyse tab -> Get swaps (AI advice).** The simple way in, also on every deck as **Get swaps**.
 Check the card list is right, then Claude reads the real text of every card in the deck and
-every free, legal card you own, says how the deck wins (press **That's not right** to correct
+every free, legal card you own, says how the deck wins (type what you want in the bar under the swaps to correct
 it), and works out what each card does in this deck and what it works with (**What each card does**;
 press **That's wrong** to teach it). Then it offers swaps, and a second read argues against each one:
 only the ones that survive are shown, with what you gain and lose. This takes about 5 minutes. Say **Yes** or **No** to each; a card you

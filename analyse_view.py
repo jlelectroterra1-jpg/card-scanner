@@ -877,6 +877,8 @@ class AnalyseScreen:
     def key(self, key):
         if key == 27 and self.open_dd:
             self.open_dd = None
+        elif self.mode == "coach" and self.coach.typing is not None and key < 0x10000:
+            self.coach.key(key)
         elif key in (0x210000, 0x260000):
             self.wheel(1)
         elif key in (0x220000, 0x280000):

@@ -329,6 +329,29 @@ class BriefTests(unittest.TestCase):
         for view in ("cards", "buy", "swaps"):
             co.click("c_view", view)
             sc.render()
+        # the type bar under the swaps: click it, type, send
+        hit = next(h for h in sc.render()[1] if h[4] == ("c_type", None))
+        sc.click(hit[0] + 60, hit[1] + 20, sc.render()[1])
+        for ch in "more lifelinkk":
+            self.assertTrue(sc.key(ord(ch)))
+        sc.key(8)
+        with mock.patch.object(co, "run") as run:
+            sc.key(13)
+            run.assert_called_once()
+        self.assertEqual((co.typing, advisor.load_state(db, deck)["plan_note"]), (None, "more lifelink"))
+        asked = []
+        with mock.patch.object(advisor.ask, "__defaults__", ("improve", "", "", lambda t: asked.append(t) or (review if len(asked) > 1 else answer), lambda t: None)):
+            advisor.get_swaps(db, st, deck, "improve")
+        self.assertEqual(len(asked), 2)
+        for text in asked:  # both reads get your words, and the answer they are about
+            self.assertIn("more lifelink\n(Your last answer", text)
+            self.assertIn("Ponder out, Opt in", text)
+        co.load()
+        sc.render()
+        co.click("c_type", None)
+        co.typing = ""
+        co.click("c_say", None)
+        self.assertEqual(co.state["plan_note"], "")
         page = ("Opt", "Ponder", "Preordain", "Brainstorm", "Counterspell", "Negate", "Mana Leak", "Rapid Hybridization",
                 "Pongify", "Murmuring Mystic", "Archmage Emeritus")
         app.clipboard_text = lambda: "Talrand, Sky Summoner\n" + "".join(f"{n}\n50% of 9 decks\n+{i}% synergy\n" for i, n in enumerate(page))

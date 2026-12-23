@@ -15,7 +15,7 @@ import edhrec_paste
 from decks import DeckStore
 from decks_view import advisor_short, when
 from providers import edhrec_url
-from ui import BRACKET, BUTTON, BUTTON_HI, CARD_BG, EDGE, GOLD, GREEN, MUTED, RED, TEXT, YELLOW, Dialog, over
+from ui import BG, BRACKET, BUTTON, BUTTON_HI, CARD_BG, EDGE, GOLD, GREEN, INPUT_BG, MUTED, RED, TEXT, YELLOW, Dialog, _wrap, over
 from userdb import UserDB, UserDBError
 
 READ_H, BUY_H, TRY_H, HEAD_H, PER_ROW = 118, 128, 76, 44, 3
@@ -63,6 +63,7 @@ class CoachPanel:
         self.asking = None    # the deck it was asked about
         self.signed_out = False
         self.scroll = 0
+        self.typing = None    # what you are typing to Claude, while the type bar is open
         self.view = "swaps"   # swaps | cards (what each card does) | buy
         self.step = ""        # what Claude is busy with
         self._done = None
@@ -83,7 +84,7 @@ class CoachPanel:
     # ---- state -------------------------------------------------------------------------
     def load(self):
         """Read this deck's saved advice, hiding swaps that no longer apply."""
-        self.accepted, self.scroll, self.signed_out = set(), 0, False
+        self.accepted, self.scroll, self.signed_out, self.typing = set(), 0, False, None
         self.fits = {}   # card you don't play here -> Recommander's score, 0 to 1
         self._mine = {}  # card name -> your version of it (for the pictures)
         self.state, self.rows, self.trying, self.facts, self.pairs, self.saved = {}, [], [], {}, [], []
@@ -391,10 +392,12 @@ class CoachPanel:
                 rows.append(("head", "Trying out. How did they play?"))
                 rows += [("try", t) for t in self.trying]
         self.scroll = max(0, min(self.scroll, len(rows) - 1))
-        room = self.s.H - y - 6
+        lines = _wrap(self.typing if self.typing is not None else self.state.get("plan_note", ""), p.f["body"], x1 - x0 - 210)[-4:]
+        bottom = self.s.H - (34 + 24 * len(lines) if res else 0)  # the type bar grows with what you type
+        room = bottom - y - 6
         height = dict(swap=SWAP_H, read=READ_H, buy=BUY_H, head=HEAD_H, **{"try": TRY_H})
         i, top = self.scroll, y
-        while i < len(rows) and y < self.s.H - 40:  # the last row may be cut off, which shows there is more below
+        while i < len(rows) and y < bottom - 40:  # the last row may be cut off, which shows there is more below
             kind, row = rows[i]
             if kind == "head":
                 p.text((x0, y + 24), row, font="name", fill=YELLOW, anchor="lm", width=x1 - x0)
@@ -406,10 +409,26 @@ class CoachPanel:
                 dict(read=self._read, buy=self._buy, **{"try": self._try})[kind](p, x0, x1, y, row)
             y += height[kind]
             i += 1
-        if self.scroll or y > self.s.H:  # a thin bar at the edge shows where you are
+        if self.scroll or y > bottom:  # a thin bar at the edge shows where you are
             h = max(30, room * room / max(room, sum(height[k] for k, _ in rows)))
             at = top + (room - h) * self.scroll / max(1, len(rows) - 1)
             p.d.rounded_rectangle((x1 + 5, at, x1 + 11, at + h), radius=3, fill=BUTTON_HI)
+        if res:
+            self._type_bar(p, x0, x1, bottom, lines)
+
+    def _type_bar(self, p, x0, x1, y, lines):
+        """Tell Claude what the deck should be, in your own words. It is kept for this deck."""
+        on, h = self.typing is not None, self.s.H
+        p.zooms[:] = [(a, b, c, min(d, y), card) for a, b, c, d, card in p.zooms if b < y]  # nothing pops up from behind the bar
+        p.d.rounded_rectangle((x0 - 4, y, self.s.W, h), radius=0, fill=BG)
+        p.d.rounded_rectangle((x0, y + 6, x1 - 130, h - 6), radius=10, fill=INPUT_BG, outline=GREEN if on else BUTTON_HI, width=2)
+        p.icon(x0 + 24, y + 28, "edit", 20, GREEN)
+        if lines == [""]:
+            p.text((x0 + 46, y + 17), "|" if on else "Not right? Tell Claude what you want", font="body", fill=TEXT if on else MUTED)
+        for i, line in enumerate(lines if lines != [""] else []):
+            p.text((x0 + 46, y + 17 + i * 24), line + ("|" if on and i == len(lines) - 1 else ""), font="body")
+        p.hit((x0 - 4, y, self.s.W, h), ("c_type", None))
+        p.button((x1 - 120, h - 50, x1, h - 6), "Send", ("c_say", None), style="primary" if on else "normal", icon="send")
 
     def mine(self, name):
         """(id, picture link) of your own version: the one in the deck, else one you own, else any."""
@@ -485,8 +504,41 @@ class CoachPanel:
     def wheel(self, delta):
         self.scroll = max(0, self.scroll + (-1 if delta > 0 else 1))
 
+    def key(self, key):
+        """Typing in the bar under the swaps."""
+        if key == 13:
+            self.say()
+        elif key == 27:
+            self.typing = None
+        elif key == 8:
+            self.typing = self.typing[:-1]
+        elif 32 <= key < 127 and len(self.typing) < 500:
+            self.typing += chr(key)
+
+    def say(self):
+        """Keep what you typed for this deck and look for swaps again with it."""
+        said = (self.typing if self.typing is not None else self.state.get("plan_note", "")).strip()
+        if not said:
+            if self.state.get("plan_note"):
+                self.app.toast("Removed. Claude will work out the plan by itself", GREEN)
+                self.save(plan_note="")
+                self.typing = None
+            else:
+                self.typing = ""
+            return
+        self.save(plan_note=said)
+        self.typing = None
+        if self.started:
+            return self.app.toast("Saved. Claude is busy with another deck. Press Look again after that", YELLOW)
+        self.click("c_start", None)
+
     def click(self, kind, v):
-        if kind == "c_start":
+        if kind == "c_type":
+            if self.typing is None:
+                self.typing = self.state.get("plan_note", "")
+        elif kind == "c_say":
+            self.say()
+        elif kind == "c_start":
             self.signed_out = False
             if self.confirmed():
                 self.run()
@@ -519,8 +571,6 @@ class CoachPanel:
             self.app.open_dialog(SwapDialog(self, v))
         elif kind == "c_wins":
             self.how_it_wins()
-        elif kind == "c_plan":
-            self.fix_plan()
         elif kind == "c_keep":
             self.keep_card()
         elif kind == "c_view":
@@ -551,7 +601,7 @@ class CoachPanel:
         lines += ["Player stats from " + " and ".join(res["sources"])] if res.get("sources") else []
         lines += [f"The second check threw out {len(res['dropped'])} more ideas."] if res.get("dropped") else []
         self.app.open_dialog(Dialog("How this deck wins", lines, buttons=[("That's not right", "fix", "normal"), ("OK", None, "primary")],
-                                    on_done=lambda v, _t: v and self.fix_plan()))
+                                    on_done=lambda v, _t: v and (self.click("c_type", None), self.s.bump())))
 
     def judge(self, card, verdict, said):
         self.udb.set_suggestion_feedback(self.deck_id, card, verdict)
@@ -670,16 +720,6 @@ class CoachPanel:
                                              ("I don't like playing it", f"I don't like playing {add}", "normal"),
                                              ("other", "Something else...", "normal")],
                                     buttons=[("Cancel", None, "normal")], on_done=done))
-
-    def fix_plan(self):
-        def done(ok, text):
-            if ok and text.strip():
-                self.save(plan_note=text.strip())
-                self.click("c_start", None)
-        self.app.open_dialog(Dialog("How does this deck win?", ["Say it in your own words. Claude will use your version and "
-                                                                "look for swaps again."], kind="input",
-                                    text=self.state.get("plan_note", ""), placeholder="My deck wins by...",
-                                    buttons=[("Cancel", None, "normal"), ("Use this", True, "primary")], on_done=done))
 
     def keep_card(self):
         keep = sorted(self.udb.protected_cards(self.deck_id))

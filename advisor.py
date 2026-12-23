@@ -400,7 +400,11 @@ def ask(b, goal="improve", plan_note="", history="", send=_claude, step=lambda t
         b = dict(b, buy=[])  # nothing to buy to make a deck weaker
     owner = bracket_note(b, target)
     if plan_note:
-        owner += f"\nTHE OWNER SAYS ABOUT THE PLAN (this overrides your own reading): {plan_note}"
+        owner += f"""
+THE OWNER SAYS WHAT THIS DECK MUST BE (this overrides your own reading, and the second expert must follow it too): {plan_note}
+Build toward that and nothing else. Rate every card by how well it does what the owner asks: a card that serves another plan is "weak" or "ok"
+here, however good it is, and swapping it for one that does what the owner asks IS a real gain, never a sideways move. Do not add cards for a
+plan the owner does not want. "plan" describes the deck the owner asked for."""
     if history:
         owner += f"\nWHAT THE OWNER TOLD YOU ABOUT CARDS (this overrides your own reading):\n{history}"
     try:
@@ -476,7 +480,11 @@ def get_swaps(udb, store, deck_id, goal, step=lambda text: None):
     step("Getting player stats" if stats_on else "Reading your deck")
     facts = brief(udb, store, deck_id, player_stats(rows) if stats_on else None, state.get("edhrec"))
     notes = "\n".join(f"- {n['card']}: {n['said']}" for n in state.get("notes", []))
-    result = ask(facts, goal, state.get("plan_note", ""), notes, step=step)
+    said, last = state.get("plan_note", ""), max((state.get("results") or {}).values(), key=lambda r: r.get("when") or "", default=None)
+    if said and last:  # so "you are missing the point" means something
+        said += (f"\n(Your last answer, which the owner has seen. Plan: {last.get('plan')} Swaps: "
+                 + "; ".join(f"{s['cut']} out, {s['add']} in" for s in last.get("swaps") or []) + ")")
+    result = ask(facts, goal, said, notes, step=step)
     result.update(when=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), stamps=[list_stamp(rows)])
     results = dict(load_state(udb, deck_id).get("results") or {})
     save_state(udb, deck_id, results=dict(results, **{("down" if result["down"] else "") + str(result["target"]): result}))
