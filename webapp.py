@@ -50,7 +50,7 @@ class ReadOnlyDB(UserDB):
         self.conn.row_factory = sqlite3.Row
 
 
-JOBS = {}  # (deck id, "card:<name>" or "down:<bracket>") -> dict(busy, step) while Claude works, then the answer or an error
+JOBS = {}  # (deck id, "card:<name>", "down:<bracket>" or "say") -> dict(busy, step) while Claude works, then the answer or an error
 MAX_JOBS = 2
 _jobs_lock = threading.Lock()
 
@@ -105,6 +105,20 @@ def act(path, what, deck_id, said):
             if type(n) is not int or n not in brackets.of_decks(db.conn, deck_id).get(deck_id, dict(down=()))["down"]:
                 raise advisor.AdviceError("The deck is already in that bracket or lower.")
             start_job(path, deck_id, f"down:{n}", lambda udb, decks, step: dict(done=bool(advisor.get_swaps(udb, decks, deck_id, n, step))))
+        elif what == "say":
+            text = str(said["text"]).strip()[:500]
+            if not text:
+                advisor.save_state(db, deck_id, plan_note="")
+                return dict(ok=True)
+            rows = coached(store, deck_id)
+            if not any(r["role"] == "commander" for r in rows):
+                raise advisor.AdviceError("Choose this deck's commander in the PC app first.")
+            goal = said_about(db, deck_id, (brackets.of_decks(db.conn, deck_id).get(deck_id) or {}).get("number") or 2, rows)
+            key = f"down:{goal}" if isinstance(goal, int) else "say"
+            if JOBS.get((deck_id, key), {}).get("busy"):
+                raise advisor.AdviceError("Claude is already looking. Send this when it is done.")
+            advisor.save_state(db, deck_id, plan_note=text)
+            start_job(path, deck_id, key, lambda udb, decks, step: dict(done=True, found=len(advisor.get_swaps(udb, decks, deck_id, goal, step)["swaps"])))
         elif what == "swap":
             swaps = [dict(cut=str(s["cut"]), add=str(s["add"])) for s in said["swaps"]][:advisor.MAX_SWAPS]
             if not swaps:
@@ -134,6 +148,12 @@ def act(path, what, deck_id, said):
         return dict(ok=True)
     finally:
         db.close()
+
+
+def said_about(db, deck_id, now, rows):
+    """The goal your words are for: the newest swaps you got, else what you chose in the PC app."""
+    saved = advisor.saved_swaps(db, deck_id, now, rows)
+    return saved[0]["goal"] if saved else (db.analysis_profile(deck_id) or {}).get("goal") or "improve"
 
 
 def coached(store, deck_id):
@@ -258,6 +278,14 @@ class Decks:
                      plan=s["result"].get("plan") or "", swaps=self.shown_swaps(s["swaps"], ids))
                 for s in advisor.saved_swaps(self.db, deck_id, now, main) if s["swaps"] and not s["key"].startswith("down")]
 
+    def say(self, deck_id, found, main):
+        """The type bar: what you told Claude about this deck, and which swaps it will look for."""
+        now = (found or {}).get("number") or 2
+        goal = said_about(self.db, deck_id, now, main)
+        n = advisor.target_for(goal, now)
+        return dict(note=advisor.load_state(self.db, deck_id).get("plan_note") or "",
+                    label=f"Down to {brackets.SHORT[n]}" if n < now else f"Go up to {n}" if n > now else "Stronger, same bracket")
+
     def _cards(self, deck_id):
         rows = self.store.deck_cards(deck_id)
         names = sorted({r["card_name"] for r in rows})
@@ -290,7 +318,7 @@ class Decks:
         return dict(id=deck_id, name=info["name"], count=sum(r["qty"] for r in main),
                     value=self.money(sum(r["value"] for r in main)), art=self.art(leaders[0] if leaders else None),
                     colours=deckrules.colour_identity(*(r["color_identity"] for r in leaders)),
-                    bracket=self.bracket(found), weaker=self.weaker(deck_id, found, main), saved=self.saved(deck_id, found, main), jobs=self.jobs(deck_id),
+                    bracket=self.bracket(found), weaker=self.weaker(deck_id, found, main), saved=self.saved(deck_id, found, main), say=self.say(deck_id, found, main), jobs=self.jobs(deck_id),
                     combos=self.shown_combos(found, main),
                     leaders=[dict(id=r["scryfall_id"], name=r["name"]) for r in leaders],
                     groups=[dict(name=g, count=sum(c["qty"] for c in groups[g]), cards=groups[g]) for g in order if g in groups],

@@ -104,6 +104,12 @@ dialog p { padding: 12px; }
 dialog img.code { border-radius: 14px; width: 260px; margin: auto; }
 
 /* swaps */
+.say { margin-bottom: 18px; }
+.say label { display: flex; align-items: center; gap: 8px; font-weight: 700; margin-bottom: 10px; }
+.say textarea { width: 100%; font: inherit; font-size: 17px; color: var(--text); background: var(--bg); border: 2px solid var(--line); border-radius: 12px; padding: 12px; resize: vertical; field-sizing: content; }
+.say textarea:focus { outline: 0; border-color: var(--green); }
+.say div { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.say .go { width: auto; padding: 0 26px; }
 .go, .plain { display: flex; align-items: center; justify-content: center; gap: 8px; width: 100%; min-height: 52px; border-radius: 12px; margin-top: 10px; font-weight: 700; background: var(--line); }
 .go { background: var(--green); color: #0a1e10; font-size: 19px; }
 .see { border: 2px solid var(--green); background: var(--hi); margin: 0 0 14px; }

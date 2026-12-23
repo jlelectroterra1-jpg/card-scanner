@@ -270,6 +270,15 @@ class BriefTests(unittest.TestCase):
             self.addCleanup(web.close)
             self.assertEqual([(s["key"], s["fresh"], [x["add"]["name"] for x in s["swaps"]]) for s in web.deck(deck)["saved"]], [("4", True, ["Opt"])])
             self.assertEqual([d["swaps"] for d in web.list()], [1])
+        with mock.patch.object(advisor, "get_swaps", return_value=dict(swaps=[1, 2])) as asked:  # the type bar
+            webapp.act(db.path, "say", deck, dict(text=" more lifelink "))
+            got = wait("say")
+            self.assertEqual((got["say"]["note"], got["jobs"]["say"]["found"], advisor.target_for(asked.call_args[0][3], 4)), ("more lifelink", 2, 4))
+            webapp.JOBS[deck, "say"] = dict(busy=True)
+            with self.assertRaises(advisor.AdviceError):
+                webapp.act(db.path, "say", deck, dict(text="something else"))
+            webapp.act(db.path, "say", deck, dict(text=""))
+            self.assertEqual((asked.call_count, advisor.load_state(db, deck)["plan_note"]), (1, ""))
         said = [json.dumps(dict(swaps=[dict(swap("Mana Vault", "Opt"), keep=True)])),
                 json.dumps(dict(plan="p", problems=[], swaps=[swap("Mana Vault", "Opt")], cards=[dict(name="Mana Vault", does="d", rating="core")]))]
         with mock.patch.object(advisor.ask, "__defaults__", ("improve", "", "", lambda _t: said.pop(), lambda t: None)):

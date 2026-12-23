@@ -12,6 +12,7 @@ const ICONS = { decks: "M12 3 3 8l9 5 9-5zM3 12l9 5 9-5M3 16l9 5 9-5", star: "m1
   chart: "M4 20V10M10 20V4M16 20v-7M21 20H3", cards: "M4 5h11v15H4zM8 5V2h12v15h-5", down: "M12 4v16m-6-6 6 6 6-6", warn: "M12 3 2 20h20zM12 10v5M12 17.5v.2",
   combo: "M10 14a4 4 0 0 0 6 .5l3-3a4 4 0 0 0-6-6l-1 1M14 10a4 4 0 0 0-6-.5l-3 3a4 4 0 0 0 6 6l1-1", search: "M10.5 4a6.5 6.5 0 1 0 0 13 6.5 6.5 0 0 0 0-13M15.5 15.5 21 21",
   play: "M7 4v16l13-8z", stop: "M6 6h12v12H6z", hand: "M3 8l8-3 4 12-8 3zM13 5h8v13h-5", land: "M3 20 9 8l4 7 3-4 5 9z",
+  edit: "M4 20l1-5L16 4l4 4L9 19zM14 6l4 4", send: "M12 20V5m-6 6 6-6 6 6",
   undo: "M4 9h10a6 6 0 0 1 0 12H8M4 9l5-5M4 9l5 5" };
 const icon = (name) => `<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="${ICONS[name]}"/></svg>`;
 const badge = (b) => b.number ? `<i class="level b${b.number}">${b.label}</i>` : "";
@@ -100,9 +101,15 @@ const swapTile = (n, s) => `<article class="swap"><label><input type="checkbox" 
   <p>${esc(s.why)}</p>${s.loss ? `<p><b class="strong">You lose:</b> ${esc(s.loss)}</p>` : ""}</details></article>`;
 const count = (n) => n ? `Make ${n} swap${n === 1 ? "" : "s"}` : "Press Yes on the ones you like";
 const swapList = (n, swaps) => `<div class="swaps">${swaps.map((s) => swapTile(n, s)).join("")}</div><button class="go sticky" data-make="${n}" disabled>${count(0)}</button>`;
-const swapsTab = (d) => `${d.saved.map((s, i) => `<h2 class="group">${icon(i || s.label.startsWith("Go") ? "star" : "saved")}${esc(s.label)}</h2>
+const drafts = {};  // what you are typing, per deck: the page redraws when Claude is done
+const sayBar = (d) => { const job = d.jobs.say || {};
+  return `<form class="panel say" id="say"><label for="said">${icon("edit")}Tell Claude what you want</label>
+    ${job.busy ? `<p class="busy" data-step="say">${esc(job.step)}…</p><p class="soft">About 5 minutes. You can look around.</p>`
+      : `<textarea id="said" rows="2" maxlength="500" placeholder="More lifelink, less mill…">${esc(drafts[d.id] ?? d.say.note)}</textarea>
+    ${job.error ? `<p class="strong">${esc(job.error)}</p>` : ""}<div><span class="soft">${esc(d.say.label)}</span><button class="go">${icon("send")}Send</button></div>`}</form>`; };
+const swapsTab = (d) => `${sayBar(d)}${d.saved.map((s, i) => `<h2 class="group">${icon(i || s.label.startsWith("Go") ? "star" : "saved")}${esc(s.label)}</h2>
     <p class="gap"><span class="chip ${s.fresh ? "" : "old"}">${icon(s.fresh ? "saved" : "warn")}${s.fresh ? `Saved ${esc(s.when)}` : "Deck changed since"}</span></p>
-    ${swapList(s.key, s.swaps)}`).join("") || `<p class="empty">${icon("swap")}<b>No swaps saved yet</b><span class="soft">Press Get swaps in the PC app. They show up here.</span></p>`}
+    ${swapList(s.key, s.swaps)}`).join("") || `<p class="empty">${icon("swap")}<b>No swaps saved yet</b><span class="soft">Type what you want in the box above, then press Send.</span></p>`}
   ${d.weaker.length ? `<h2 class="group">${icon("down")}Make it weaker</h2>` : ""}
   ${d.weaker.map((w) => {
     const job = d.jobs[`down:${w.number}`] || {}, ask = (text, style) => `<button class="${style}" data-weaker="${w.number}">${icon("swap")}${text}</button>`;
@@ -135,7 +142,8 @@ async function poll() {
     for (const key in was) {
       if (!was[key].busy || jobs[key]?.busy) continue;
       const name = key.slice(5);
-      if (key.startsWith("down:")) show(true);
+      if (key === "say") { await show(true); if (jobs.say?.done) toast(jobs.say.found ? `${jobs.say.found} swap${jobs.say.found === 1 ? "" : "s"} ready` : "Nothing better found"); }
+      else if (key.startsWith("down:")) show(true);
       else if (big.open && card === name) replacement();
       else toast(jobs[key]?.picks ? `Found a replacement for ${name}` : `No replacement for ${name}`, "Show", () => openCard(name));
     }
@@ -353,6 +361,20 @@ app.addEventListener("click", async (e) => {
     } catch (err) { b.disabled = false; fail(err); }
   }
   else if (e.target.id === "phone") enlarge("/qr.png", `Point your phone's camera at this, on the same Wi-Fi. Or type ${await get("/api/address")}`, true);
+});
+app.addEventListener("input", (e) => { if (e.target.id === "said") drafts[deckId()] = e.target.value; });
+app.addEventListener("submit", async (e) => {
+  if (e.target.id !== "say") return;
+  e.preventDefault();
+  const id = deckId(), b = e.target.querySelector("button"), text = e.target.said.value.trim();
+  b.disabled = true;
+  try {
+    await post("say", { text });
+    delete drafts[id];
+    if (id !== deckId()) return;
+    await show(true);
+    if (!text) toast("Cleared. Claude will work out the plan by itself.");
+  } catch (err) { b.disabled = false; fail(err); }
 });
 app.addEventListener("change", (e) => {
   const n = e.target.dataset.of, on = n && app.querySelectorAll(`[data-of="${n}"]:checked`).length, b = n && app.querySelector(`[data-make="${n}"]`);
