@@ -116,6 +116,30 @@ class WebAppTests(unittest.TestCase):
                 c.close()
             act.assert_called_once_with(webapp.Handler.user_db, "swap", 7, {})
 
+    @unittest.skipUnless(os.path.exists(webapp.CARDS_DB_PATH), "no cards.db")
+    def test_scanned_cards_are_added_once(self):
+        import userdb
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(userdb, "BACKUP_DIR", d):
+            path = os.path.join(d, "u.db")
+            db = webapp.UserDB(path)
+            db.attach_cards_db()
+            a, b = [r[0] for r in db.conn.execute("SELECT id FROM scry.cards WHERE lang = 'en' AND finishes = 'nonfoil,foil' AND usd_foil > 0 LIMIT 2")]
+            db.close()
+            say = lambda do, *cards: webapp.act(path, "scan", 0, dict(do=do, cards=list(cards)))  # noqa: E731
+            nobody = "00000000-0000-0000-0000-000000000000.n.zz"
+            first = [f"{a}.n.k1", f"{a}.n.k2", f"{b}.f.k3", nobody]
+            self.assertEqual([c["have"] for c in say("look", *first)["cards"]], ["new", "new", "new", ""])
+            self.assertEqual(say("add", *first), dict(added=3))
+            self.assertEqual(say("add", *first), dict(added=0))  # pressed twice, or sent again from the phone
+            again = say("look", *first, f"{a}.n.k4", f"{a}.n.k5", f"{a}.n.k6")["cards"]
+            self.assertEqual([(c["key"], c["have"]) for c in again], [("zz", ""), ("k4", "spare"), ("k5", "spare"), ("k6", "deck")])
+            db = webapp.UserDB(path)
+            self.assertEqual(sorted((i["scryfall_id"], i["finish"], i["quantity"]) for i in db.items()), sorted([(a, "nonfoil", 2), (b, "foil", 1)]))
+            db.close()
+            for bad in ("x.n.k1", f"{a}.q.k1", f"{a}.n.<b>"):
+                with self.assertRaises(ValueError):
+                    say("add", bad)
+
     def test_only_the_home_network_may_look(self):
         for client, host, ok in (("127.0.0.1", "localhost:8770", True), ("192.168.1.20", "192.168.1.10:8770", True),
                                  ("8.8.8.8", "192.168.1.10:8770", False), ("192.168.1.20", "evil.example:8770", False),

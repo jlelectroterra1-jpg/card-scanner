@@ -35,6 +35,7 @@ PAGES = os.path.join(HERE, "phone")
 DATA = os.path.join(HERE, "data")
 TOKENS_PATH = os.path.join(DATA, "tokens.json")
 PORT = 8770
+MAX_SAID = 200000  # bytes from the page: enough for 2,000 scanned cards
 HEADERS = {"User-Agent": "HomeCardScanner/0.8", "Accept": "application/json"}
 IN_DECK = ("commander", "partner", "main")
 TYPES = ("Land", "Creature", "Planeswalker", "Battle", "Instant", "Sorcery", "Artifact", "Enchantment")
@@ -83,11 +84,53 @@ def start_job(path, deck_id, key, work):
     threading.Thread(target=run, daemon=True).start()
 
 
+FINISH = dict(n="nonfoil", f="foil", e="etched")
+
+
+def scanned(said):
+    """The cards the phone scanner sent: [dict(key, id, finish)]. Its key is the moment it was scanned, so one card never counts twice."""
+    out = {}
+    for text in said["cards"][:2000]:
+        m = re.fullmatch(r"([0-9a-f-]{36})\.([nfe])\.([0-9a-z]{1,12})", text)
+        if not m:
+            raise ValueError("not a scanned card")
+        out[m[3]] = dict(key=m[3], id=m[1], finish=FINISH[m[2]])
+    return list(out.values())
+
+
+def add_scanned(db, cards):
+    """Put scanned cards in the main collection. Cards that were added before are left out."""
+    into = db.default_collection_id()
+    with db.transaction() as c:
+        before = json.loads(db.meta_get("phone_added") or "[]")
+        new = []
+        for s in cards:
+            card = db.conn.execute("SELECT * FROM scry.cards WHERE id = ?", (s["id"],)).fetchone()
+            if s["key"] in before or not card:
+                continue
+            price = card[dict(nonfoil="usd", foil="usd_foil", etched="usd_etched")[s["finish"]]]
+            db.add_card(card["id"], card["name"], card["set_code"], card["collector_number"], finish=s["finish"], collection_id=into,
+                        language=card["lang"] or "en", oracle_id=card["oracle_id"], market_price=float(price) if price else None, _conn=c)
+            new.append(s["key"])
+        if new:
+            db.meta_set("phone_added", json.dumps((before + new)[-5000:]), _conn=c)
+            db.log_import("scanner", into, len(new), "phone", _conn=c)
+    return len(new)
+
+
 def act(path, what, deck_id, said):
     """What a button on the page does. said: its JSON. Returns the answer, or raises AdviceError/UserDBError/ValueError."""
+    if what == "scan" and said.get("do") == "look":
+        db = Decks(path)
+        try:
+            return dict(cards=db.scanned(scanned(said)))
+        finally:
+            db.close()
     db = UserDB(path)
     try:
         store = DeckStore(db)
+        if what == "scan" and said.get("do") == "add":
+            return dict(added=add_scanned(db, scanned(said)))
         if not db.deck(deck_id):
             raise advisor.AdviceError("That deck is not here any more.")
         if what == "replace":
@@ -214,6 +257,26 @@ class Decks:
             saved = advisor.saved_swaps(self.db, d["deck_id"], number, coached(self.store, d["deck_id"])) if advisor.load_state(self.db, d["deck_id"]) else []
             out.append(dict(id=d["deck_id"], name=d["name"], count=count, swaps=len(saved[0]["swaps"]) if saved else 0, value=self.money(d["value"]), art=self.art(card),
                             commander=card.get("name") or "", bracket=self.bracket(found.get(d["deck_id"])), colours=deckrules.colour_identity(*(r[0] for r in rows))))
+        return out
+
+    def scanned(self, cards):
+        """The scanned cards with their name and price, and whether you have them already. Leaves out cards that were added before."""
+        before, seen, out = set(json.loads(self.db.meta_get("phone_added") or "[]")), {}, []
+        for s in cards:
+            if s["key"] in before:
+                continue
+            card = self.store.card(s["id"])
+            if not card:
+                out.append(dict(s, name="", have=""))
+                continue
+            name = card["name"]
+            if name not in seen:
+                seen[name] = self.db.holdings(name)
+            spare = seen[name]["spare"]
+            seen[name]["spare"] = max(0, spare - 1)  # two scans of a card you have one spare of: the second is an extra
+            usd = card.get(dict(nonfoil="usd", foil="usd_foil", etched="usd_etched")[s["finish"]])
+            out.append(dict(s, name=name, set=f"{card['set_code'].upper()} #{card['collector_number']}", price=self.money(float(usd)) if usd else "",
+                            have="spare" if spare else "deck" if seen[name]["owned"] else "new"))
         return out
 
     def bracket(self, b):
@@ -470,9 +533,9 @@ class Handler(SimpleHTTPRequestHandler):
         """The buttons. Only from our own page: other websites open on this PC send a different Origin."""
         host, size = self.headers.get("Host"), self.headers.get("Content-Length") or ""
         if (not allowed(self.client_address[0], host) or self.headers.get("Origin") != f"http://{host}"
-                or self.headers.get("Content-Type") != "application/json" or not size.isdigit() or int(size) > 20000):
+                or self.headers.get("Content-Type") != "application/json" or not size.isdigit() or int(size) > MAX_SAID):
             self.close_connection = True
-            if size.isdigit() and int(size) <= 20000:
+            if size.isdigit() and int(size) <= MAX_SAID:
                 self.rfile.read(int(size))  # hanging up on unread words makes Windows drop our answer
             return self.send_error(403)
         try:

@@ -32,6 +32,22 @@ const state = {
   ready: false,
 };
 
+// The web app on your PC opens this page with #pc=<its address> (and &done=<moment>: it has the cards up to then).
+// What comes after the # stays on the phone. Only an address on your own network is accepted.
+{
+  const said = new URLSearchParams(location.hash.slice(1)), pc = said.get("pc") || "", done = parseInt(said.get("done"), 36);
+  if (/^http:\/\/(localhost|127\.0\.0\.1|10(\.\d+){3}|192\.168(\.\d+){2}|172\.(1[6-9]|2\d|3[01])(\.\d+){2})(:\d+)?$/.test(pc)) store.set("pc", pc);
+  if (done) {
+    state.entries = state.entries.filter(e => e.t > done);
+    store.set("entries", state.entries);
+  }
+  if (location.hash) history.replaceState(null, "", location.pathname + location.search);
+}
+function sendToPC() {
+  const cards = state.entries.map(e => `${e.id}.${e.finish[0]}.${e.t.toString(36)}`);
+  location.href = `${store.get("pc")}/#/scan/${cards.join(",")}`; // the list stays here until the PC says it has them
+}
+
 // ---------------------------------------------------------------- loading
 
 const loadSteps = { opencv: 0, ort: 0, model: 0, names: 0, picture: 0 };
@@ -434,6 +450,9 @@ function renderAll() {
   $("total").textContent = $("list-total").textContent = money(total);
   const e = state.entries[state.entries.length - 1];
   $("last").classList.toggle("hidden", !e);
+  $("send-btn").classList.toggle("hidden", !e || !store.get("pc"));
+  $("send-btn").textContent = `Send ${state.entries.length} to my PC`;
+  if (video.videoWidth) layoutGuide(); // the button makes the picture a little smaller
   if (!e) return;
   $("last-img").src = e.img_small;
   $("last-name").textContent = e.name;
@@ -579,6 +598,7 @@ $("prev-print").onclick = () => cyclePrinting(-1);
 $("next-print").onclick = () => cyclePrinting(1);
 $("foil-btn").onclick = cycleFinish;
 $("undo-btn").onclick = removeLast;
+$("send-btn").onclick = sendToPC;
 $("review-skip").onclick = () => { closeReview(); status("Skipped"); };
 let searchTimer;
 $("review-search").oninput = e => {

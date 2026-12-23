@@ -407,7 +407,8 @@ games with four computer players often ran out of time.
 Double-click **Start Web App.bat**. Your decks open in the browser; **On my phone** shows a code to scan with the
 phone (same Wi-Fi, PC on, window left open). It shows each deck's cards, bracket estimate, mana curve, card types, colours
 and tokens. Tap a card for **Find a replacement**, or open a deck's **Swaps** page: it shows the swaps already found, a box to **tell Claude what you want** (it looks again with your words), and **Make it weaker**. Claude looks on the PC, and the
-deck only changes when you press a Swap button (Undo appears straight after). It answers only this PC and the home network.
+deck only changes when you press a Swap button (Undo appears straight after). **Scan** opens the phone scanner below; **Send to my PC**
+brings the list back, and nothing goes into your collection until you press **Add**. The same scan is never added twice. It answers only this PC and the home network.
 There is no password: anyone on the same Wi-Fi can look, swap cards and use your Claude plan, so use it at home.
 
 - A combo that just happens to be in a deck is listed with what it does but does not make it a 4 (the rule is about combos you
@@ -421,7 +422,8 @@ There is no password: anyone on the same Wi-Fi can look, swap cards and use your
 ## Phone scanner (web/)
 The `web/` folder is the same scanner as a web page for iPhone/Android: the camera,
 card finding (OpenCV.js) and name reading (the PP-OCRv5 English model via onnxruntime-web)
-all run on the phone; card data and prices come straight from Scryfall.
+all run on the phone; card data and prices come straight from Scryfall. Opened from the web app's Scan page, it can send the list to your PC
+(the camera needs a secure page, which the web app on your own Wi-Fi is not, so the two hand over through the address).
 It's deployed to GitHub Pages automatically on every push (see `.github/workflows/pages.yml`).
 
 To try it locally: `python -m http.server 8765 --directory web` and open http://localhost:8765.

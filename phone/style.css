@@ -151,6 +151,11 @@ dialog img.code { border-radius: 14px; width: 260px; margin: auto; }
   background: #2b3347; border-radius: 14px; padding: 6px 6px 6px 16px; display: flex; align-items: center; gap: 4px; box-shadow: 0 6px 24px #000a; }
 #toast[hidden] { display: none; }
 #toast button { min-height: 44px; min-width: 44px; padding: 0 12px; color: var(--gold); font-weight: 600; }
+/* scan */
+.scanned { display: flex; flex-direction: column; align-items: center; gap: 6px; }
+.scanned .plain { margin-top: auto; min-height: 44px; font-size: 15px; }
+.steps { text-align: left; font-size: 19px; line-height: 1.9; }
+.empty .go { max-width: 420px; margin-bottom: 14px; }
 /* test */
 .deal { display: flex; justify-content: space-between; font-size: 19px; margin-bottom: 10px; }
 .hand { grid-template-columns: repeat(auto-fill, minmax(min(29%, 150px), 1fr)); margin-bottom: 6px; }

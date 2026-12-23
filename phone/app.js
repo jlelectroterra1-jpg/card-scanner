@@ -1,4 +1,4 @@
-// Pages: #/ (all decks), #/brackets, #/deck/7 (overview), #/deck/7/swaps, #/deck/7/cards, #/deck/7/test. The PC answers /api/...; a deck only changes when you press a button that says Swap.
+// Pages: #/ (all decks), #/brackets, #/deck/7 (overview), #/deck/7/swaps, #/deck/7/cards, #/deck/7/test, #/scan. The PC answers /api/...; a deck only changes when you press a button that says Swap.
 const app = document.getElementById("app"), big = document.getElementById("big");
 const COLOURS = { W: ["White", "#f5ecca"], U: ["Blue", "#64a5f0"], B: ["Black", "#96829b"], R: ["Red", "#f06e5a"], G: ["Green", "#5fc37d"] };
 const TYPES = { Land: ["Lands", "#b89b6c"], Creature: ["Creatures", "#4fb477"], Sorcery: ["Sorceries", "#e8604c"], Instant: ["Instants", "#4d9be6"],
@@ -13,6 +13,7 @@ const ICONS = { decks: "M12 3 3 8l9 5 9-5zM3 12l9 5 9-5M3 16l9 5 9-5", star: "m1
   combo: "M10 14a4 4 0 0 0 6 .5l3-3a4 4 0 0 0-6-6l-1 1M14 10a4 4 0 0 0-6-.5l-3 3a4 4 0 0 0 6 6l1-1", search: "M10.5 4a6.5 6.5 0 1 0 0 13 6.5 6.5 0 0 0 0-13M15.5 15.5 21 21",
   play: "M7 4v16l13-8z", stop: "M6 6h12v12H6z", hand: "M3 8l8-3 4 12-8 3zM13 5h8v13h-5", land: "M3 20 9 8l4 7 3-4 5 9z",
   edit: "M4 20l1-5L16 4l4 4L9 19zM14 6l4 4", send: "M12 20V5m-6 6 6-6 6 6",
+  scan: "M4 8V4h4M16 4h4v4M20 16v4h-4M8 20H4v-4M8 8h8v8H8z",
   undo: "M4 9h10a6 6 0 0 1 0 12H8M4 9l5-5M4 9l5 5" };
 const icon = (name) => `<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="${ICONS[name]}"/></svg>`;
 const badge = (b) => b.number ? `<i class="level b${b.number}">${b.label}</i>` : "";
@@ -42,7 +43,7 @@ function donut(parts, middle, under) {
 
 const nav = (links, on) => `<nav class="tabs">${links.map(([href, name, pic]) =>
   `<a href="${href}" ${href === on ? 'aria-current="page"' : ""}>${icon(pic)}${name}</a>`).join("")}</nav>`;
-const pages = (on) => nav([["#/", "Decks", "decks"], ["#/brackets", "Brackets", "star"]], on);
+const pages = (on) => nav([["#/", "Decks", "decks"], ["#/brackets", "Brackets", "star"], ["#/scan", "Scan", "scan"]], on);
 const tile = (d) => `<a class="art" href="#/deck/${d.id}" style="${art(d.art)}">${badge(d.bracket)}
   ${d.swaps ? `<span class="chip" title="${d.swaps} swaps saved">${icon("saved")}${d.swaps}</span>` : ""}
   <b>${esc(d.name)}</b><span class="line"><span class="gold">${esc(d.value)}</span>${dots(d.colours)}</span></a>`;
@@ -58,6 +59,54 @@ async function brackets() {
     <div class="cards">${r.changers.map((c) => picture(`/img/${c.id}`, c.name, `${esc(c.name.split(" // ")[0])}<br>${mine(c)}`,
       c.fast ? '<span class="badge gc">Fast mana</span>' : "")).join("")}</div>
     <p class="soft gap">From Wizards, ${esc(r.date)}. List updated ${esc(r.updated)}.</p>`;
+}
+
+// ---- scanning: the camera only works on a secure page, so the scanner lives on GitHub Pages. It sends its list back in the address,
+// after the #, which browsers never send to a website. A card is "id.finish.moment"; it stays here until you add it or throw it away.
+const SCANNER = "https://jlelectroterra1-jpg.github.io/card-scanner/";
+const kept = (name, value) => { if (value !== undefined) localStorage.setItem(name, JSON.stringify(value)); return JSON.parse(localStorage.getItem(name) || "[]"); };
+const askScan = (what, cards) => get("/api/scan/0", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ do: what, cards }) });
+const moment = (c) => c.split(".")[2];
+
+function takeScans() {
+  const sent = (location.hash.match(/^#\/scan\/(.+)/) || [])[1];
+  if (!sent) return;
+  const cards = sent.split(",").filter((c) => /^[0-9a-f-]{36}\.[nfe]\.[0-9a-z]{1,12}$/.test(c)), have = new Set(kept("scans").map(moment));
+  kept("scans", [...kept("scans"), ...cards.filter((c) => !have.has(moment(c)))]);
+  if (cards.length) kept("lastscan", moment(cards[cards.length - 1]));
+  history.replaceState(null, "", "#/scan");
+}
+
+const HAVE = { new: ["New", "chip"], spare: ["You have it", "chip old"], deck: ["Only in a deck", "chip"] };
+async function scan() {
+  const cards = kept("scans").length ? (await askScan("look", kept("scans"))).cards : [], known = cards.filter((c) => c.name), spare = known.filter((c) => c.have === "spare").length;
+  const code = (c) => `${c.id}.${c.finish[0]}.${c.key}`, n = known.length, last = localStorage.getItem("lastscan");
+  kept("scans", cards.map(code));
+  const open = `${SCANNER}#pc=${location.origin}${last ? `&done=${JSON.parse(last)}` : ""}`;
+  return `<div class="top"><h1>Scan</h1></div>${pages("#/scan")}
+    ${cards.length ? `<h2 class="group">${n} card${n === 1 ? "" : "s"} to add</h2>
+      ${spare ? `<p class="gap"><button class="pill" data-scan="spare">${icon("no")}Take out the ${spare} I have</button></p>` : ""}
+      <div class="cards">${cards.map((c) => `<div class="scanned">${c.name ? picture(`/img/${c.id}`, c.name, `${esc(c.name.split(" // ")[0])}<br><span class="soft">${esc(c.set)}</span> ${esc(c.price)}`,
+        c.finish === "nonfoil" ? "" : `<span class="badge gc">${c.finish === "foil" ? "Foil" : "Etched"}</span>`) : '<p class="soft">This PC does not know this card yet. Run Update Prices.</p>'}
+        ${c.name ? `<span class="${HAVE[c.have][1]}">${HAVE[c.have][0]}</span>` : ""}<button class="plain" data-scan="out" data-card="${esc(code(c))}">${icon("no")}Take out</button></div>`).join("")}</div>
+      <button class="go sticky" data-scan="add" ${n ? "" : "disabled"}>${icon("yes")}Add ${n} to my collection</button>
+      <a class="plain" href="${esc(open)}">${icon("scan")}Scan more</a>`
+    : `<div class="empty">${icon("scan")}<b>Scan cards with your phone</b><ol class="rules steps"><li>Press Open camera</li><li>Hold each card in the box</li><li>Press Send to my PC</li></ol>
+      <a class="go" href="${esc(open)}">${icon("scan")}Open camera</a>${["localhost", "127.0.0.1"].includes(location.hostname)
+        ? `<button class="pill" id="phone">${icon("phone")}On my phone</button>` : ""}</div>`}`;
+}
+
+async function pressScan(b) {
+  const mine = kept("scans"), what = b.dataset.scan;
+  if (what === "add") {
+    const { added } = await askScan("add", mine);
+    kept("scans", []);
+    await show(true);
+    return toast(`${added} card${added === 1 ? "" : "s"} added to your collection`);
+  }
+  const drop = what === "out" ? [b.dataset.card] : (await askScan("look", mine)).cards.filter((c) => c.have === "spare").map((c) => `${c.id}.${c.finish[0]}.${c.key}`);
+  kept("scans", mine.filter((c) => !drop.includes(c)));
+  await show(true);
 }
 
 let asked = false;  // two-card combos are looked up once per visit, for new or changed decks
@@ -309,8 +358,10 @@ async function show(stay) {
   const now = ++shown, [, id, tab] = location.hash.match(/^#\/deck\/(\d+)(?:\/(\w+))?/) || [];
   if (big.open && stay !== true) big.close();
   let html, title = "My decks";
+  takeScans();
   try {
     if (location.hash === "#/brackets") [html, title] = [await brackets(), "Brackets"];
+    else if (location.hash === "#/scan") [html, title] = [await scan(), "Scan"];
     else if (!id) html = await home();
     else {
       const d = await get(`/api/deck/${id}`), cards = tab === "cards", swaps = tab === "swaps", test = tab === "test";
@@ -347,7 +398,8 @@ function enlarge(src, text, code, cut = "") {
 }
 app.addEventListener("click", async (e) => {
   const pic = e.target.closest("[data-big]");
-  const b = e.target.closest("[data-weaker], [data-make]"), t = e.target.closest("[data-test]");
+  const b = e.target.closest("[data-weaker], [data-make]"), t = e.target.closest("[data-test]"), s = e.target.closest("[data-scan]");
+  if (s) { s.disabled = true; return pressScan(s).catch((err) => { s.disabled = false; fail(err); }); }
   if (t) { t.disabled = true; return pressTest(t).catch(fail).finally(() => { if (t.isConnected) t.disabled = false; }); }
   if (pic) {
     e.preventDefault();  // a picture inside a swap's label must not tick it
