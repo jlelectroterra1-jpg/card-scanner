@@ -22,7 +22,7 @@ self.addEventListener("fetch", e => {
       return res;
     }));
   } else if (sameOrigin) {
-    e.respondWith(fetch(e.request).then(res => {
+    e.respondWith(fetch(e.request, { cache: "no-cache" }).then(res => { // ask for the newest, not the phone's 10-minute copy
       if (res.ok) caches.open(CACHE).then(c => c.put(e.request, res.clone()));
       return res;
     }).catch(() => caches.match(e.request)));

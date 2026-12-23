@@ -591,6 +591,7 @@ $("next-print").onclick = () => cyclePrinting(1);
 $("foil-btn").onclick = cycleFinish;
 $("undo-btn").onclick = removeLast;
 $("send-btn").onclick = sendToPC;
+for (const b of document.querySelectorAll(".refresh")) b.onclick = () => location.reload(); // the list is saved on the phone
 $("review-skip").onclick = () => { closeReview(); status("Skipped"); };
 let searchTimer;
 $("review-search").oninput = e => {

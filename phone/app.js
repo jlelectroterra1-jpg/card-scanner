@@ -14,8 +14,10 @@ const ICONS = { decks: "M12 3 3 8l9 5 9-5zM3 12l9 5 9-5M3 16l9 5 9-5", star: "m1
   play: "M7 4v16l13-8z", stop: "M6 6h12v12H6z", hand: "M3 8l8-3 4 12-8 3zM13 5h8v13h-5", land: "M3 20 9 8l4 7 3-4 5 9z",
   edit: "M4 20l1-5L16 4l4 4L9 19zM14 6l4 4", send: "M12 20V5m-6 6 6-6 6 6",
   scan: "M4 8V4h4M16 4h4v4M20 16v4h-4M8 20H4v-4M8 8h8v8H8z",
+  refresh: "M20 11a8 8 0 1 0-2 6M20 4v7h-7",
   undo: "M4 9h10a6 6 0 0 1 0 12H8M4 9l5-5M4 9l5 5" };
 const icon = (name) => `<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="${ICONS[name]}"/></svg>`;
+const refresh = `<button class="refresh" data-refresh aria-label="Refresh">${icon("refresh")}</button>`;
 const badge = (b) => b.number ? `<i class="level b${b.number}">${b.label}</i>` : "";
 
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
@@ -52,7 +54,7 @@ async function brackets() {
   const r = await get("/api/rules");
   const mine = (c) => c.free ? '<span class="have">You have one free</span>'
     : `<span class="soft">${c.decks.length ? `In ${esc(c.decks.join(", "))}` : c.owned ? "You own it" : "Not owned"}</span>`;
-  return `<div class="top"><h1>Brackets</h1></div>${pages("#/brackets")}
+  return `<div class="top"><h1>Brackets</h1>${refresh}</div>${pages("#/brackets")}
     <div class="panels">${r.brackets.map((b) => `<section class="panel bracket"><b class="b${Math.max(2, b.number)}">${b.number}</b><div><h2>${esc(b.name)}</h2>
       <ul class="rules">${b.rules.map((x) => `<li>${esc(x)}</li>`).join("")}</ul></div></section>`).join("")}</div>
     <h2 class="group">Game Changers <span class="soft">${r.changers.length}</span></h2><p class="soft gap">Extra-strong cards. Green = you have one free.</p>
@@ -83,7 +85,7 @@ async function scan() {
   const code = (c) => `${c.id}.${c.finish[0]}.${c.key}`, n = known.length, last = localStorage.getItem("lastscan");
   kept("scans", cards.map(code));
   const open = `${SCANNER}#pc=${location.origin}${last ? `&done=${JSON.parse(last)}` : ""}`;
-  return `<div class="top"><h1>Scan</h1></div>${pages("#/scan")}
+  return `<div class="top"><h1>Scan</h1>${refresh}</div>${pages("#/scan")}
     ${cards.length ? `<h2 class="group">${n} card${n === 1 ? "" : "s"} to add</h2>
       ${spare ? `<p class="gap"><button class="pill" data-scan="spare">${icon("no")}Take out the ${spare} I have</button></p>` : ""}
       <div class="cards">${cards.map((c) => `<div class="scanned">${c.name ? picture(`/img/${c.id}`, c.name, `${esc(c.name.split(" // ")[0])}<br><span class="soft">${esc(c.set)}</span> ${esc(c.price)}`,
@@ -118,7 +120,7 @@ async function home() {
     get("/api/combos").then((c) => c.allowed && /^(#\/)?$/.test(location.hash) && show(true)).catch(() => {});
   }
   const here = ["localhost", "127.0.0.1"].includes(location.hostname);
-  return `<div class="top"><h1>My decks</h1>${here ? `<button class="pill" id="phone">${icon("phone")}On my phone</button>` : ""}</div>${pages("#/")}
+  return `<div class="top"><h1>My decks</h1>${here ? `<button class="pill" id="phone">${icon("phone")}On my phone</button>` : ""}${refresh}</div>${pages("#/")}
     ${missing ? `<p class="soft gap">Still checking some decks for combos.</p>` : ""}
     ${decks.length ? "" : '<p class="soft">No decks yet. Make one in the PC app.</p>'}
     ${order.map((n) => decks.filter((d) => d.bracket.number === n)).filter((g) => g.length).map((g) => `<h2 class="group b${g[0].bracket.number}-text">${badge(g[0].bracket)}${esc(g[0].bracket.group)}</h2><div class="decks">${g.map(tile).join("")}</div>`).join("")}`;
@@ -369,14 +371,14 @@ async function show(stay) {
       jobs = d.jobs;
       cuts = new Set(d.groups.filter((g) => !["Commander", "Companion", "Sideboard", "Maybe"].includes(g.name)).flatMap((g) => g.cards.map((c) => c.name)));
       title = d.name;
-      html = `<header class="art hero" style="${art(d.art)}"><a class="back" href="#/" aria-label="All decks">${icon("back")}</a>${badge(d.bracket)}<h1>${esc(d.name)}</h1>
+      html = `<header class="art hero" style="${art(d.art)}"><a class="back" href="#/" aria-label="All decks">${icon("back")}</a>${refresh}${badge(d.bracket)}<h1>${esc(d.name)}</h1>
         <span class="line"><span>${d.count} cards <b class="gold">${esc(d.value)}</b></span>${dots(d.colours)}</span></header>
         ${nav([[`#/deck/${id}`, "Deck", "chart"], [`#/deck/${id}/swaps`, "Swaps", "swap"], [`#/deck/${id}/cards`, "Cards", "cards"], [`#/deck/${id}/test`, "Test", "play"]],
           `#/deck/${id}${cards ? "/cards" : swaps ? "/swaps" : test ? "/test" : ""}`)}${cards ? cardsTab(d) : swaps ? swapsTab(d) : test ? '<div id="test"><p class="busy">Shuffling…</p></div>' : statsTab(d)}`;
       if (!cards && !swaps && !test) get(`/api/tokens/${id}`).catch(() => ({ tokens: null })).then((x) => now === shown && fillTokens(x));
     }
   } catch (e) {
-    html = `<div class="top"><h1>Hmm</h1></div><p>${esc(e.message)}</p><p><button class="pill" onclick="show()">Try again</button></p>`;
+    html = `<div class="top"><h1>Hmm</h1>${refresh}</div><p>${esc(e.message)}</p><p><button class="pill" onclick="show()">Try again</button></p>`;
   }
   if (now !== shown) return;
   document.title = title;
@@ -399,6 +401,11 @@ function enlarge(src, text, code, cut = "") {
 app.addEventListener("click", async (e) => {
   const pic = e.target.closest("[data-big]");
   const b = e.target.closest("[data-weaker], [data-make]"), t = e.target.closest("[data-test]"), s = e.target.closest("[data-scan]");
+  const r = e.target.closest("[data-refresh]");
+  if (r) {  // only when the PC answers: a home-screen app has no way back from a browser error page
+    r.disabled = true;
+    return get("/api/address").then(() => location.reload()).catch((err) => { r.disabled = false; fail(err); });
+  }
   if (s) { s.disabled = true; return pressScan(s).catch((err) => { s.disabled = false; fail(err); }); }
   if (t) { t.disabled = true; return pressTest(t).catch(fail).finally(() => { if (t.isConnected) t.disabled = false; }); }
   if (pic) {

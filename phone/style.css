@@ -19,6 +19,10 @@ button { font: inherit; color: inherit; background: none; border: 0; cursor: poi
 .chip.old { background: #3c2c1a; color: var(--b3); }
 .top { display: flex; align-items: center; justify-content: space-between; padding: max(22px, env(safe-area-inset-top)) 0 14px; }
 .pill { background: var(--card); border-radius: 22px; padding: 10px 16px; min-height: 44px; font-size: 15px; font-weight: 700; display: inline-flex; align-items: center; gap: 8px; }
+.refresh { background: var(--card); width: 44px; height: 44px; border-radius: 50%; display: grid; place-items: center; flex: none; font-size: 18px; }
+.refresh:disabled { opacity: .5; }
+.top .pill { margin-left: auto; margin-right: 10px; }
+.hero .refresh { position: absolute; top: max(14px, env(safe-area-inset-top)); left: 68px; background: #0d1018d0; }
 
 /* decks */
 .decks { display: grid; grid-template-columns: repeat(auto-fill, minmax(158px, 1fr)); gap: 12px; }
