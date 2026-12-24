@@ -1,4 +1,4 @@
-// Pages: #/ (all decks), #/cards (your collection), #/build (pick a commander), #/build/Name (the deck you could make), #/brackets, #/deck/7 (overview), #/deck/7/swaps, #/deck/7/cards, #/deck/7/test, #/scan. The PC answers /api/...; a deck only changes when you press a button that says Swap.
+// Pages: #/ (all decks), #/cards (your collection), #/build (pick a commander), #/build/Name (the deck you could make), #/brackets, #/deck/7 (overview), #/deck/7/swaps, #/deck/7/cards, #/deck/7/test, #/scan, #/phone (on the PC: let a phone in), #/join (on a phone that is not in yet). The PC answers /api/...; a deck only changes when you press a button that says Swap.
 const app = document.getElementById("app"), big = document.getElementById("big");
 const COLOURS = { W: ["White", "#f5ecca"], U: ["Blue", "#64a5f0"], B: ["Black", "#96829b"], R: ["Red", "#f06e5a"], G: ["Green", "#5fc37d"] };
 const TYPES = { Land: ["Lands", "#b89b6c"], Creature: ["Creatures", "#4fb477"], Sorcery: ["Sorceries", "#e8604c"], Instant: ["Instants", "#4d9be6"],
@@ -15,6 +15,7 @@ const ICONS = { decks: "M12 3 3 8l9 5 9-5zM3 12l9 5 9-5M3 16l9 5 9-5", star: "m1
   bin: "M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v5M14 11v5", edit: "M4 20l1-5L16 4l4 4L9 19zM14 6l4 4", send: "M12 20V5m-6 6 6-6 6 6",
   scan: "M4 8V4h4M16 4h4v4M20 16v4h-4M8 20H4v-4M8 8h8v8H8z",
   refresh: "M20 11a8 8 0 1 0-2 6M20 4v7h-7",
+  build: "M14 4a5 5 0 0 0-1 6l-9 8 2 2 8-9a5 5 0 0 0 6-6l-3 3-3-1-1-3z", lock: "M5 11h14v10H5zM8 11V7a4 4 0 0 1 8 0v4", home: "M3 11 12 4l9 7M6 9v11h12V9",
   undo: "M4 9h10a6 6 0 0 1 0 12H8M4 9l5-5M4 9l5 5" };
 const icon = (name) => `<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="${ICONS[name]}"/></svg>`;
 const refresh = `<button class="refresh" data-refresh aria-label="Refresh">${icon("refresh")}</button>`;
@@ -22,8 +23,9 @@ const badge = (b) => b.number ? `<i class="level b${b.number}">${b.label}</i>` :
 
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 const get = async (url, options) => {
-  const r = await fetch(url, options).catch(() => { throw Error("Can't reach your PC. Is the web app open there? Is this phone on the same Wi-Fi?"); });
+  const r = await fetch(url, options).catch(() => { throw Error("Can't reach your PC. Is it on, with the web app open?"); });
   const data = await r.json();
+  if (r.status === 401) location.hash = "#/join";
   if (!r.ok) throw Error(data.error);
   return data;
 };
@@ -45,8 +47,13 @@ function donut(parts, middle, under) {
 
 const nav = (links, on) => `<nav class="tabs">${links.map(([href, name, pic]) =>
   `<a href="${href}" ${href === on ? 'aria-current="page"' : ""}>${icon(pic)}${name}</a>`).join("")}</nav>`;
-const pages = (on) => nav([["#/", "Decks", "decks"], ["#/cards", "Cards", "cards"], ["#/scan", "Scan", "scan"], ["#/brackets", "Brackets", "star"]], on);
-const tile = (d) => `<a class="art" href="#/deck/${d.id}" style="${art(d.art)}">${badge(d.bracket)}
+const PAGES = [["#/", "Decks", "decks"], ["#/cards", "Cards", "cards"], ["#/scan", "Scan", "scan"], ["#/build", "Build", "build"]];
+function drawBar() {
+  const at = location.hash, on = PAGES.slice(1).find(([href]) => at.startsWith(href)) || PAGES[0], bar = document.getElementById("bar");
+  bar.hidden = at.startsWith("#/join");
+  bar.innerHTML = PAGES.map((p) => `<a href="${p[0]}" ${p === on ? 'aria-current="page"' : ""}>${icon(p[2])}${p[1]}</a>`).join("");
+}
+const tile = (d) => `<a class="art" href="#/deck/${d.id}" style="${art(d.art)}">
   ${d.swaps ? `<span class="chip" title="${d.swaps} swaps saved">${icon("saved")}${d.swaps}</span>` : ""}
   <b>${esc(d.name)}</b><span class="line"><span class="gold">${esc(d.value)}</span>${dots(d.colours)}</span></a>`;
 
@@ -54,7 +61,7 @@ async function brackets() {
   const r = await get("/api/rules");
   const mine = (c) => c.free ? '<span class="have">You have one free</span>'
     : `<span class="soft">${c.decks.length ? `In ${esc(c.decks.join(", "))}` : c.owned ? "You own it" : "Not owned"}</span>`;
-  return `<div class="top"><h1>Brackets</h1>${refresh}</div>${pages("#/brackets")}
+  return `<div class="top"><a class="refresh" href="#/" aria-label="All decks">${icon("back")}</a><h1>Brackets</h1>${refresh}</div>
     <div class="panels">${r.brackets.map((b) => `<section class="panel bracket"><b class="b${Math.max(2, b.number)}">${b.number}</b><div><h2>${esc(b.name)}</h2>
       <ul class="rules">${b.rules.map((x) => `<li>${esc(x)}</li>`).join("")}</ul></div></section>`).join("")}</div>
     <h2 class="group">Game Changers <span class="soft">${r.changers.length}</span></h2><p class="soft gap">Extra-strong cards. Green = you have one free.</p>
@@ -70,7 +77,7 @@ const choose = (key, name, options) => `<select data-find="${key}" aria-label="$
   `<option value="${v}" ${find[key] === v ? "selected" : ""}>${says}</option>`).join("")}</select>`;
 const searchBox = (f, says) => `<label class="find">${icon("search")}<input type="search" data-find="search" value="${esc(f.search)}" placeholder="${says}" aria-label="${says}" autocomplete="off" autocorrect="off" enterkeyhint="search"></label>
   <div class="colours">${Object.entries(PIPS).map(([c, [name, colour]]) => `<button data-colour="${c}" aria-label="${name}" aria-pressed="${f.colour === c}" style="background:${colour}">${c === "M" ? "" : c}</button>`).join("")}</div>`;
-const cardsPage = () => `<div class="top"><h1>My cards</h1>${refresh}</div>${pages("#/cards")}
+const cardsPage = () => `<div class="top"><h1>My cards</h1>${refresh}</div>
   ${searchBox(find, "Find a card")}
   <div class="choices">${choose("show", "Show", [["", "All cards"], ["spare", "Free cards"], ["decks", "In a deck"]])}${
     choose("type", "Type", [["", "All types"], ...Object.entries(TYPES).filter(([t]) => t !== "Other").map(([t, [name]]) => [t, name])])}${
@@ -99,7 +106,7 @@ const onBuild = () => location.hash.startsWith("#/build");
 const whose = (c) => `<span class="${c.free ? "have" : "soft"}">${c.free ? "Free" : esc(`In ${c.decks.join(", ")}`)}</span>`;
 async function leadersPage() {
   leaders = await get("/api/commanders");
-  return `<div class="top"><h1>What can I build?</h1>${refresh}</div>${pages("#/")}<p class="soft gap">Pick a commander you own.</p>${searchBox(pick, "Find a commander")}
+  return `<div class="top"><h1>What can I build?</h1>${refresh}</div><p class="soft gap">Pick a commander you own.</p>${searchBox(pick, "Find a commander")}
     <p class="soft gap" id="found" role="status"></p><div class="cards" id="leaders"></div>`;
 }
 function drawLeaders() {
@@ -159,7 +166,7 @@ async function scan() {
   const code = (c) => `${c.id}.${c.finish[0]}.${c.key}`, n = known.length, last = localStorage.getItem("lastscan");
   kept("scans", cards.map(code));
   const open = `${SCANNER}#pc=${location.origin}${last ? `&done=${JSON.parse(last)}` : ""}`;
-  return `<div class="top"><h1>Scan</h1>${refresh}</div>${pages("#/scan")}
+  return `<div class="top"><h1>Scan</h1>${refresh}</div>
     ${cards.length ? `<h2 class="group">${n} card${n === 1 ? "" : "s"} to add</h2>
       ${spare ? `<p class="gap"><button class="pill" data-scan="spare">${icon("no")}Take out the ${spare} I have</button></p>` : ""}
       <div class="cards">${cards.map((c) => `<div class="scanned">${c.name ? picture(`/img/${c.id}`, c.name, `${esc(c.name.split(" // ")[0])}<br><span class="soft">${esc(c.set)}</span> ${esc(c.price)}`,
@@ -169,7 +176,7 @@ async function scan() {
       <a class="plain" href="${esc(open)}">${icon("scan")}Scan more</a>`
     : `<div class="empty">${icon("scan")}<b>Scan cards with your phone</b><ol class="rules steps"><li>Press Open camera</li><li>Hold each card in the box</li><li>Press Send to my PC</li></ol>
       <a class="go" href="${esc(open)}">${icon("scan")}Open camera</a>${["localhost", "127.0.0.1"].includes(location.hostname)
-        ? `<button class="pill" id="phone">${icon("phone")}On my phone</button>` : ""}</div>`}`;
+        ? `<a class="pill" href="#/phone">${icon("phone")}On my phone</a>` : ""}</div>`}`;
 }
 
 async function pressScan(b) {
@@ -194,12 +201,43 @@ async function home() {
     get("/api/combos").then((c) => c.allowed && /^(#\/)?$/.test(location.hash) && show(true)).catch(() => {});
   }
   const here = ["localhost", "127.0.0.1"].includes(location.hostname);
-  return `<div class="top"><h1>My decks</h1>${here ? `<button class="pill" id="phone">${icon("phone")}On my phone</button>` : ""}${refresh}</div>${pages("#/")}
-    <a class="plain gap" href="#/build">${icon("search")}What can I build?</a>
+  return `<div class="top"><h1>My decks</h1>${here ? `<a class="pill" href="#/phone">${icon("phone")}On my phone</a>` : ""}${refresh}</div>
     ${missing ? `<p class="soft gap">Still checking some decks for combos.</p>` : ""}
-    ${decks.length ? "" : '<p class="soft">No decks yet. Make one in the PC app.</p>'}
-    ${order.map((n) => decks.filter((d) => d.bracket.number === n)).filter((g) => g.length).map((g) => `<h2 class="group b${g[0].bracket.number}-text">${badge(g[0].bracket)}${esc(g[0].bracket.group)}</h2><div class="decks">${g.map(tile).join("")}</div>`).join("")}`;
+    ${decks.length ? "" : `<div class="empty">${icon("decks")}<b>No decks yet</b><a class="go" href="#/build">${icon("build")}Build one</a></div>`}
+    ${order.map((n) => decks.filter((d) => d.bracket.number === n)).filter((g) => g.length).map((g) => `<h2 class="group b${g[0].bracket.number}-text">${badge(g[0].bracket)}${esc(g[0].bracket.group)}</h2><div class="decks">${g.map(tile).join("")}</div>`).join("")}
+    ${decks.length ? `<a class="plain quiet" href="#/brackets">${icon("why")}What do the brackets mean?</a>` : ""}`;
 }
+
+// ---- letting a phone in: the PC shows a number, the phone types it (or scans the square, which holds it)
+const askPhones = (body) => get("/api/phones/0", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+async function phonePage() {
+  if (!["localhost", "127.0.0.1"].includes(location.hostname)) throw Error("Open this page on your PC.");
+  const p = await askPhones({ do: "code" });
+  return `<div class="top"><a class="refresh" href="#/" aria-label="All decks">${icon("back")}</a><h1>On my phone</h1></div>
+    <div class="panels"><section class="panel join"><h2>Connect a phone</h2><p>Scan this with your phone's camera</p>
+      <img class="code" src="/qr.png?${p.code}" alt="Square code for your phone's camera"><p class="soft">Asked for a number? Type this:</p>
+      <p class="number">${p.code.slice(0, 3)} ${p.code.slice(3)}</p><p class="soft">Works once, for 10 minutes</p>
+      <button class="plain" data-phone="new">${icon("refresh")}New number</button></section>
+    <section class="panel"><h2>Where it works</h2>${p.away ? `<p class="have">${icon("yes")} Anywhere</p><p class="soft">Tailscale must be on, on your phone.</p>`
+      : `<p>${icon("home")} At home, on your Wi-Fi</p><p class="soft">To use it anywhere: double-click <b>Use Anywhere.bat</b> on this PC.</p>`}<p class="soft address">${esc(p.address)}</p></section>
+    <section class="panel"><h2>Connected phones</h2>${p.phones.map((x) => `<div class="own">${icon("phone")}<span><b>${esc(x.name)}</b><br><span class="soft">Last used ${esc(x.seen)}</span></span>
+      <button class="pill strong" data-phone="${esc(x.id)}">Remove</button></div>`).join("") || '<p class="soft">None yet.</p>'}</section></div>`;
+}
+const joinPage = () => `<form class="empty join" id="join">${icon("lock")}<h1>Connect this phone</h1>
+  <ol class="rules steps"><li>Open the web app on your PC</li><li>Press On my phone</li><li>Type the number here</li></ol>
+  <input name="code" inputmode="numeric" autocomplete="one-time-code" maxlength="7" placeholder="000 000" aria-label="The number on your PC" value="${esc((location.hash.match(/^#\/join\/(\d{6})$/) || [])[1])}" required>
+  <button class="go">${icon("yes")}Connect</button><p class="strong" role="alert"></p></form>`;
+app.addEventListener("submit", async (e) => {
+  if (e.target.id !== "join") return;
+  e.preventDefault();
+  const b = e.target.querySelector("button");
+  b.disabled = true;
+  try {
+    await get("/api/join/0", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ code: e.target.elements.code.value.replace(/\D/g, "") }) });
+    location.replace(kept("scans").length ? "#/scan" : "#/");
+    toast("This phone is connected");
+  } catch (err) { b.disabled = false; e.target.querySelector("[role=alert]").textContent = err.message; }
+});
 
 const bracketPanel = (d) => {
   const b = d.bracket, strong = d.groups.filter((g) => !["Sideboard", "Maybe", "Companion"].includes(g.name)).flatMap((g) => g.cards).filter((c) => c.changer);
@@ -255,7 +293,7 @@ function toast(text, button, then) {
   t.hidden = false;
   t.onclick = (e) => { const b = e.target.closest("button"); if (!b) return; t.hidden = true; if (b.textContent === button) then(); };
 }
-const fail = (e) => (big.open ? document.getElementById("swap").insertAdjacentHTML("afterbegin", `<p class="strong">${esc(e.message)}</p>`) : toast(e.message));
+const fail = (e) => location.hash.startsWith("#/join") ? 0 : (big.open ? document.getElementById("swap").insertAdjacentHTML("afterbegin", `<p class="strong">${esc(e.message)}</p>`) : toast(e.message));
 
 async function poll() {
   clearTimeout(timer);
@@ -436,13 +474,20 @@ async function pressTest(b) {
 }
 
 let shown = 0;
+const loading = `<div class="top"><i class="ghost line1"></i></div><div class="decks" role="status" aria-label="Loading">${'<i class="ghost art"></i>'.repeat(6)}</div>`;
+let place = 0;  // how far down the decks page was
+addEventListener("scroll", () => { if (/^(#\/)?$/.test(location.hash) && app.querySelector(".decks a")) place = scrollY; }, { passive: true });
 async function show(stay) {
   const now = ++shown, [, id, tab] = location.hash.match(/^#\/deck\/(\d+)(?:\/(\w+))?/) || [];
   if (big.open && stay !== true) big.close();
   let html, title = "My decks";
   takeScans();
+  drawBar();
+  const page = location.hash.split("/").slice(0, 3).join("/"), wait = stay !== true && setTimeout(() => now === shown && (app.innerHTML = loading), 250);  // quick answers show no loading page
   try {
-    if (location.hash === "#/brackets") [html, title] = [await brackets(), "Brackets"];
+    if (location.hash.startsWith("#/join")) [html, title] = [joinPage(), "Connect this phone"];
+    else if (location.hash === "#/phone") [html, title] = [await phonePage(), "On my phone"];
+    else if (location.hash === "#/brackets") [html, title] = [await brackets(), "Brackets"];
     else if (location.hash === "#/scan") [html, title] = [await scan(), "Scan"];
     else if (location.hash === "#/cards") [html, title] = [cardsPage(), "My cards"];
     else if (location.hash === "#/build") [html, title] = [await leadersPage(), "What can I build?"];
@@ -454,19 +499,20 @@ async function show(stay) {
       jobs = d.jobs;
       cuts = new Set(d.groups.filter((g) => !["Commander", "Companion", "Sideboard", "Maybe"].includes(g.name)).flatMap((g) => g.cards.map((c) => c.name)));
       title = d.name;
-      html = `<header class="art hero" style="${art(d.art)}"><a class="back" href="#/" aria-label="All decks">${icon("back")}</a>${refresh}${badge(d.bracket)}<h1>${esc(d.name)}</h1>
+      html = `<header class="art hero ${tab ? "low" : ""}" style="${art(d.art)}"><a class="back" href="#/" aria-label="All decks">${icon("back")}</a>${refresh}${badge(d.bracket)}<h1>${esc(d.name)}</h1>
         <span class="line"><span>${d.count} cards <b class="gold">${esc(d.value)}</b></span>${dots(d.colours)}</span></header>
         ${nav([[`#/deck/${id}`, "Deck", "chart"], [`#/deck/${id}/swaps`, "Swaps", "swap"], [`#/deck/${id}/cards`, "Cards", "cards"], [`#/deck/${id}/test`, "Test", "play"]],
           `#/deck/${id}${cards ? "/cards" : swaps ? "/swaps" : test ? "/test" : ""}`)}${cards ? cardsTab(d) : swaps ? swapsTab(d) : test ? '<div id="test"><p class="busy">Shuffling…</p></div>' : statsTab(d)}`;
       if (!cards && !swaps && !test) get(`/api/tokens/${id}`).catch(() => ({ tokens: null })).then((x) => now === shown && fillTokens(x));
     }
   } catch (e) {
-    html = `<div class="top"><h1>Hmm</h1>${refresh}</div><p>${esc(e.message)}</p><p><button class="pill" onclick="show()">Try again</button></p>`;
+    html = `<div class="top"><h1>Hmm</h1>${refresh}</div><p>${esc(e.message)}</p><p><button class="pill" data-again>Try again</button></p>`;
   }
+  clearTimeout(wait);
   if (now !== shown) return;
   document.title = title;
   app.innerHTML = html;
-  if (stay !== true) scrollTo(0, 0);
+  if (stay !== true) scrollTo(0, page === "#/" || !page ? place : 0);  // back to the deck you were looking at
   if (id) poll();
   if (location.hash === "#/cards") look().catch(fail);
   if (document.getElementById("leaders")) drawLeaders();
@@ -502,6 +548,12 @@ app.addEventListener("click", async (e) => {
     for (const x of app.querySelectorAll("[data-colour]")) x.setAttribute("aria-pressed", x.dataset.colour === f.colour);
     return seek();
   }
+  if (e.target.closest("[data-again]")) return show();
+  const p = e.target.closest("[data-phone]");
+  if (p) {
+    p.disabled = true;
+    return (p.dataset.phone === "new" ? Promise.resolve() : askPhones({ do: "remove", id: p.dataset.phone })).then(() => show(true)).catch((err) => { p.disabled = false; fail(err); });
+  }
   const bin = e.target.closest("[data-delete]");
   if (bin) {
     const { delete: how, name } = bin.dataset, both = app.querySelectorAll("[data-delete]");
@@ -533,7 +585,6 @@ app.addEventListener("click", async (e) => {
       else await makeSwaps([...app.querySelectorAll(`[data-of="${b.dataset.make}"]:checked`)].map((x) => ({ cut: x.dataset.cut, add: x.dataset.add })));
     } catch (err) { b.disabled = false; fail(err); }
   }
-  else if (e.target.id === "phone") enlarge("/qr.png", `Point your phone's camera at this, on the same Wi-Fi. Or type ${await get("/api/address")}`, true);
 });
 app.addEventListener("input", (e) => {
   const key = e.target.dataset.find;

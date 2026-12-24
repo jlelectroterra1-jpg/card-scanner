@@ -229,6 +229,77 @@ class WebAppTests(unittest.TestCase):
             self.assertEqual(left(), ([], 2))
             self.assertEqual(len(os.listdir(userdb.BACKUP_DIR)), 2)
 
+    def test_a_phone_gets_in_only_with_the_number_on_the_pc(self):
+        import http.client
+        import json
+        import threading
+        import phones
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(webapp, "PHONES_PATH", os.path.join(d, "p.json")), \
+                mock.patch.object(webapp.Handler, "user_db", os.path.join(d, "u.db")), mock.patch.object(phones, "away", lambda port: ""):
+            webapp.UserDB(webapp.Handler.user_db).close()
+            server = webapp.Server(("127.0.0.1", 0), webapp.Handler)
+            threading.Thread(target=server.serve_forever, daemon=True).start()
+            self.addCleanup(server.server_close)
+            self.addCleanup(server.shutdown)
+            pc, away, home = f"127.0.0.1:{server.server_port}", "pc.my-net.ts.net", "192.168.1.10:8770"
+
+            def ask(host, path, said=None, origin=None, **headers):
+                c = http.client.HTTPConnection("127.0.0.1", server.server_port, timeout=20)
+                headers = {k.replace("_", "-"): v for k, v in headers.items()}
+                if said is not None:
+                    headers.update({"Content-Type": "application/json", "Origin": origin or ("https://" if host == away else "http://") + host})
+                c.request("GET" if said is None else "POST", path, None if said is None else json.dumps(said), dict(headers, Host=host))
+                r = c.getresponse()
+                body = r.read()
+                c.close()
+                return r.status, body, r.headers
+
+            self.assertEqual(ask(pc, "/api/decks")[0], 200)
+            for host, extra in ((away, {}), (home, {}), (pc, dict(X_Forwarded_For="100.80.1.1")), (home, dict(Cookie="phone=nope"))):
+                self.assertEqual(ask(host, "/")[0], 200)  # the empty page, so it can ask for the number
+                for path in ("/api/decks", "/api/address", "/img/x", "/qr.png"):
+                    self.assertEqual(ask(host, path, **extra)[0], 401, (host, path))
+                for path in ("/api/scan/0", "/api/delete/1", "/api/phones/0"):
+                    self.assertEqual(ask(host, path, dict(do="code"), **extra)[0], 401, (host, path))
+            self.assertEqual(ask(away, "/", Tailscale_Funnel_Request="?1")[0], 403)  # the open internet
+            self.assertEqual(ask(away, "/api/join/0", dict(code="1"), origin="https://evil.example")[0], 403)
+
+            code = lambda: json.loads(ask(pc, "/api/phones/0", dict(do="code"))[1])["code"]  # noqa: E731
+            self.assertEqual(ask(away, "/api/join/0", dict(code=""))[0], 409)  # no number is on show
+            right = code()
+            for _ in range(phones.TRIES):
+                self.assertEqual(ask(away, "/api/join/0", dict(code="wrong"))[0], 409)
+            self.assertEqual(ask(away, "/api/join/0", dict(code=right))[0], 409)  # too many guesses: the number is gone
+            with mock.patch.object(phones, "CODE_SECONDS", -1):
+                self.assertEqual(ask(away, "/api/join/0", dict(code=code()))[0], 409)
+            right = code()
+            status, _, headers = ask(away, "/api/join/0", dict(code=right), User_Agent="Mozilla (iPhone; x)")
+            self.assertEqual(status, 200)
+            cookie = headers["Set-Cookie"]
+            for word in ("HttpOnly", "SameSite=Strict", "Secure"):
+                self.assertIn(word, cookie)
+            self.assertEqual(ask(away, "/api/join/0", dict(code=right))[0], 409)  # works once
+            key = cookie.split(";")[0]
+            self.assertEqual(ask(away, "/api/decks", Cookie=key)[0], 200)
+            self.assertNotEqual(ask(away, "/api/phones/0", dict(do="code"), Cookie=key)[0], 200)  # a phone can't let others in
+            with open(webapp.PHONES_PATH) as f:
+                self.assertNotIn(key.split("=")[1], f.read())
+            mine = phones.load(webapp.PHONES_PATH)
+            self.assertEqual([p["name"] for p in mine], ["iPhone"])
+            self.assertEqual(json.loads(ask(pc, "/api/phones/0", dict(do="remove", id=mine[0]["id"]))[1])["phones"], [])
+            self.assertEqual(ask(away, "/api/decks", Cookie=key)[0], 401)
+
+    def test_the_anywhere_address_comes_from_tailscale(self):
+        import json
+        import phones
+        says = json.dumps({"Web": {"pc.my-net.ts.net:443": {"Handlers": {"/": {"Proxy": "http://127.0.0.1:8770"}}}}})
+        for out, port, want in ((says, 8770, "https://pc.my-net.ts.net"), (says, 8771, ""), ("{}", 8770, ""), ("oops", 8770, "")):
+            with mock.patch.object(phones, "tailscale", return_value="ts"), mock.patch.object(phones.subprocess, "run", return_value=mock.Mock(stdout=out)), \
+                    mock.patch.dict(phones._away, at=0):
+                self.assertEqual(phones.away(port), want)
+        for client, host, ok in (("127.0.0.1", "pc.my-net.ts.net", True), ("192.168.1.20", "pc.my-net.ts.net", False), ("127.0.0.1", "ts.net.evil.example", False)):
+            self.assertEqual(webapp.allowed(client, host), ok, host)
+
     def test_only_the_home_network_may_look(self):
         for client, host, ok in (("127.0.0.1", "localhost:8770", True), ("192.168.1.20", "192.168.1.10:8770", True),
                                  ("8.8.8.8", "192.168.1.10:8770", False), ("192.168.1.20", "evil.example:8770", False),

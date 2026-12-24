@@ -27,6 +27,7 @@ import analyser
 import brackets
 import deckbuilder
 import deckrules
+import phones
 import playtest
 from collection import COLOURS, CollectionStore
 from currency import money
@@ -38,6 +39,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 PAGES = os.path.join(HERE, "phone")
 DATA = os.path.join(HERE, "data")
 TOKENS_PATH = os.path.join(DATA, "tokens.json")
+PHONES_PATH = os.path.join(DATA, "phones.json")
 PORT = 8770
 SOME = 60  # cards of the collection sent at a time
 MAX_SAID = 200000  # bytes from the page: enough for 2,000 scanned cards
@@ -545,10 +547,22 @@ def deck_tokens(cards):
     return sorted(out.values(), key=lambda t: (-len(t["made_by"]), t["name"]))
 
 
+GUARD = {"X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer", "X-Frame-Options": "DENY",
+         "Content-Security-Policy": "default-src 'self'; img-src 'self' https://*.scryfall.io; style-src 'self' 'unsafe-inline'; "
+                                    "base-uri 'none'; form-action 'self'; frame-ancestors 'none'"}
+
+
+def is_away(host):
+    return bool(re.fullmatch(r"[a-z0-9-]+\.[a-z0-9-]+\.ts\.net", host or ""))
+
+
 def allowed(client, host):
-    """Only this PC and the home network, and only by address (so a website can't reach in through a made-up name)."""
+    """Only this PC, the home network (only by address, so a website can't reach in through a made-up name) and your own
+    Tailscale, which hands its visitors over from this PC itself. This is not the lock: Handler.who() is."""
     name = re.sub(r":\d+$", "", host or "").strip("[]")
     try:
+        if is_away(host):
+            return ipaddress.ip_address(client).is_loopback
         return ipaddress.ip_address(client).is_private and (name == "localhost" or ipaddress.ip_address(name).is_private)
     except ValueError:
         return False
@@ -556,6 +570,8 @@ def allowed(client, host):
 
 class Handler(SimpleHTTPRequestHandler):
     user_db = USER_DB_PATH
+    timeout = 60  # a visitor that stops talking does not keep a line open
+    server_version, sys_version = "Cards", ""
 
     def __init__(self, *a, **k):
         super().__init__(*a, directory=PAGES, **k)
@@ -564,7 +580,8 @@ class Handler(SimpleHTTPRequestHandler):
         pass
 
     def end_headers(self):
-        self.send_header("X-Content-Type-Options", "nosniff")
+        for k, v in GUARD.items():
+            self.send_header(k, v)
         if not self.path.startswith("/img/"):
             self.send_header("Cache-Control", "no-cache")
         super().end_headers()
@@ -578,19 +595,56 @@ class Handler(SimpleHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
+    def on_this_pc(self):
+        """Sitting at the PC itself. Tailscale's visitors also come from this PC's address, but by another name."""
+        name = re.sub(r":\d+$", "", self.headers.get("Host") or "")
+        return (ipaddress.ip_address(self.client_address[0]).is_loopback and name in ("localhost", "127.0.0.1")
+                and not any(h.lower().startswith(("x-forwarded", "forwarded", "tailscale-")) for h in self.headers))
+
+    def may_enter(self):
+        found = re.search(r"(?:^|; )phone=([\w-]+)", self.headers.get("Cookie") or "")
+        return self.on_this_pc() or phones.known(PHONES_PATH, found and found[1])
+
+    def welcome(self):
+        """Let in to the building at all? Tailscale marks visitors from the open internet (Funnel): never those."""
+        return allowed(self.client_address[0], self.headers.get("Host")) and "Tailscale-Funnel-Request" not in self.headers
+
+    def ask_phone(self):
+        return self.send(b'{"error": "This phone is not connected yet."}', status=401)
+
+    def phones(self, said):
+        """The On my phone page, only for the PC itself."""
+        if said.get("do") == "remove":
+            phones.remove(PHONES_PATH, said.get("id"))
+        elif said.get("do") == "code":
+            phones.new_code()
+        else:
+            return None
+        return dict(code=phones.current_code(), address=address(), away=bool(phones.away(PORT)),
+                    phones=[dict(id=p["id"], name=p["name"], seen=time.strftime("%d %b", time.localtime(p["seen"]))) for p in phones.load(PHONES_PATH)])
+
+    def join(self, said):
+        key = phones.join(PHONES_PATH, said.get("code"), phones.kind(self.headers.get("User-Agent")))
+        if not key:
+            raise advisor.AdviceError("That number is wrong or too old. Get a new one on your PC.")
+        safe = "; Secure" if is_away(self.headers.get("Host")) else ""
+        self.send(b"{}", Set_Cookie=f"phone={key}; Path=/; Max-Age=34560000; HttpOnly; SameSite=Strict{safe}")
+
     def do_HEAD(self):
         self.do_GET()
 
     def do_GET(self):
-        if not allowed(self.client_address[0], self.headers.get("Host")):
+        if not self.welcome():
             return self.send_error(403)
         path = self.path.split("?")[0]
         try:
+            if path.startswith(("/api/", "/img/", "/qr")) and not self.may_enter():
+                return self.ask_phone()
             if path == "/icon.png":
                 with open(os.path.join(HERE, "web", "icon-192.png"), "rb") as f:
                     return self.send(f.read(), "image/png")
             if path == "/qr.png":
-                return self.send(qr(address()), "image/png")
+                return self.send(qr(f"{address()}/#/join/{phones.current_code()}"), "image/png") if self.on_this_pc() else self.send_error(403)
             if path == "/api/address":
                 return self.send(json.dumps(address()).encode())
             m = re.fullmatch(r"/(img|api)/([\w-]+)(?:/(\d+))?", path)
@@ -618,7 +672,7 @@ class Handler(SimpleHTTPRequestHandler):
     def do_POST(self):
         """The buttons. Only from our own page: other websites open on this PC send a different Origin."""
         host, size = self.headers.get("Host"), self.headers.get("Content-Length") or ""
-        if (not allowed(self.client_address[0], host) or self.headers.get("Origin") != f"http://{host}"
+        if (not self.welcome() or self.headers.get("Origin") != f"http{'s' if is_away(host) else ''}://{host}"
                 or self.headers.get("Content-Type") != "application/json" or not size.isdigit() or int(size) > MAX_SAID):
             self.close_connection = True
             if size.isdigit() and int(size) <= MAX_SAID:
@@ -627,7 +681,14 @@ class Handler(SimpleHTTPRequestHandler):
         try:
             said = json.loads(self.rfile.read(int(size)))
             m = re.fullmatch(r"/api/(\w+)/(\d+)", self.path)
-            data = act(self.user_db, m[1], int(m[2]), said) if m and isinstance(said, dict) else None
+            if m and m[1] == "join" and isinstance(said, dict):
+                return self.join(said)
+            if not self.may_enter():
+                return self.ask_phone()
+            if m and m[1] == "phones":
+                data = self.phones(said) if isinstance(said, dict) and self.on_this_pc() else None
+            else:
+                data = act(self.user_db, m[1], int(m[2]), said) if m and isinstance(said, dict) else None
             if data is None:
                 return self.send(b'{"error": "The page asked for something this version does not know. Reload it."}', status=404)
             self.send(json.dumps(data).encode())
@@ -657,7 +718,9 @@ class Handler(SimpleHTTPRequestHandler):
 
 
 def address():
-    """Where the phone finds this PC. (Connecting a UDP socket sends nothing; it only picks the network card.)"""
+    """Where the phone finds this PC: anywhere if that is set up, else on this Wi-Fi. (Connecting a UDP socket sends nothing; it only picks the network card.)"""
+    if phones.away(PORT):
+        return phones.away(PORT)
     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
         try:
             s.connect(("192.0.2.1", 9))
@@ -690,7 +753,7 @@ if __name__ == "__main__":
         if not quiet:
             webbrowser.open(here)
         sys.exit()
-    print(f"Your decks are open.\n\n  On this PC:     {here}\n  On your phone:  {address()}   (same Wi-Fi)\n\n"
+    print(f"Your decks are open.\n\n  On this PC:     {here}\n  On your phone:  press 'On my phone' on that page\n\n"
           "Keep this window open while you use it. Close it to stop.")
     if not quiet:
         webbrowser.open(here)

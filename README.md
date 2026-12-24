@@ -404,12 +404,19 @@ and put `userDir=../user/` and `cacheDir=../cache/` in `data/forge/app/forge.pro
 games with four computer players often ran out of time.
 
 ## Your decks on your phone (phone/, webapp.py)
-Double-click **Start Web App.bat**. Your decks open in the browser; **On my phone** shows a code to scan with the
-phone (same Wi-Fi, PC on, window left open). It shows each deck's cards, bracket estimate, mana curve, card types, colours
+Double-click **Start Web App.bat**. Your decks open in the browser; **On my phone** lets a phone in: scan the square
+or type the number (PC on, window left open). It shows each deck's cards, bracket estimate, mana curve, card types, colours
 and tokens. Tap a card for **Find a replacement**, or open a deck's **Swaps** page: it shows the swaps already found, a box to **tell Claude what you want** (it looks again with your words), and **Make it weaker**. Claude looks on the PC, and the
 deck only changes when you press a Swap button (Undo appears straight after). **Cards** is your whole collection: search it, pick a colour or type, and see which deck a card is in. **What can I build?** builds a deck from your free cards for a commander you own; nothing is saved until you press **Save**. **Delete deck** (bottom of a deck's page) keeps its cards or removes them too, and backs up `data/user.db` first. **Scan** opens the phone scanner below; **Send to my PC**
-brings the list back, and nothing goes into your collection until you press **Add**. The same scan is never added twice. It answers only this PC and the home network.
-There is no password: anyone on the same Wi-Fi can look, swap cards, delete decks and use your Claude plan, so use it at home.
+brings the list back, and nothing goes into your collection until you press **Add**. The same scan is never added twice. 
+
+**Who gets in:** this PC, and phones you connected with a number that only this PC shows (one use, 10 minutes, 5 tries). **On my phone**
+lists them, with **Remove** for a lost one. A phone not used for 180 days must connect again. Only fingerprints of the phones' keys are kept, in data/phones.json.
+
+**Anywhere, not just at home:** install [Tailscale](https://tailscale.com/download) (free for personal use) on the PC and the phone, sign in to the same account on
+both, then double-click **Use Anywhere.bat** once. **On my phone** then shows a private https address; connect the phone again with it.
+Only devices signed in to your Tailscale can reach that address, and they still need to be connected. Don't use Tailscale *Funnel*, router port forwarding or another public
+tunnel for this app. The PC must be on and awake. The plain home address is not encrypted, so use the https one once you have it, at home too.
 
 - A combo that just happens to be in a deck is listed with what it does but does not make it a 4 (the rule is about combos you
   mean to play); a strong one makes it at least a 3. Strong or mild is Commander Spellbook's own grade.
