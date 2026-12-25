@@ -91,6 +91,66 @@ class SyncTest(unittest.TestCase):
         saved = [f for f in os.listdir(online.userdb.BACKUP_DIR) if f.startswith("user-") and "before-website" in f]
         self.assertTrue(any("Shock" in self.cards(os.path.join(online.userdb.BACKUP_DIR, f)) for f in saved))
 
+    def test_work_asked_on_the_website_is_done_by_the_pc(self):
+        webapp, advisor = online.webapp, online.advisor
+        with closing(UserDB(self.pc)) as db:
+            deck = db.create_deck("Blue")
+            for n, name in enumerate(("Boss", "Ponder")):
+                db.add_deck_card(deck, name, 1, role="main" if n else "commander")
+        sync.save(dict(key=self.key))
+        sync.step(self.pc)
+        sync.step(self.pc, "pc")
+        for store in (webapp.JOBS, webapp.ASKED):
+            store.clear()
+            self.addCleanup(store.clear)
+        jobs = lambda: online.asked(1, deck)  # noqa: E731
+        go = lambda: webapp.website_asks(self.pc)  # noqa: E731
+        seen = []
+
+        def act(path, what, d, said):
+            seen.append((what, d, said))
+            webapp.JOBS[d, "say"] = dict(busy=True, step="Reading")
+            return dict(job="say")
+        for p in (mock.patch.object(webapp, "act", act), mock.patch.object(webapp, "send_combos", lambda *_a: None)):
+            p.start()
+            self.addCleanup(p.stop)
+        ask = lambda text="more life", **more: online.change("say", deck, dict(text=text, **more), 1)  # noqa: E731
+        self.assertRaises(online.No, ask, " ")
+        ask()
+        self.assertTrue(jobs()["say"]["waiting"])
+        self.assertRaises(online.No, ask)  # once is enough
+        ask(cancel="say")
+        self.assertEqual(jobs(), {})
+        ask()
+        self.assertTrue(go())
+        self.assertEqual(seen, [("say", deck, dict(text="more life"))])
+        go()
+        self.assertEqual((jobs()["say"]["step"], jobs()["say"]["waiting"]), ("Reading", False))
+        ask(cancel="say")  # too late: Claude is at work
+        self.assertTrue(jobs()["say"]["busy"])
+        self.add(self.web, "Opt")  # a change there while Claude thinks must not get lost, or in the way
+        sync.step(self.pc)
+        with closing(UserDB(self.pc)) as db:
+            advisor.save_state(db, deck, plan_note="more life")
+        webapp.JOBS[deck, "say"] = dict(done=True, found=2)
+        self.assertFalse(go())
+        self.assertEqual(jobs()["say"], dict(done=True, found=2))
+        with closing(UserDB(self.web)) as db:  # the answer was there first
+            self.assertEqual(advisor.load_state(db, deck)["plan_note"], "more life")
+        self.both({"Opt": 1})
+        ask("again")
+        with mock.patch.object(webapp, "act", side_effect=advisor.AdviceError("No.")):
+            go()
+        self.assertEqual(jobs()["say"], dict(error="No."))
+        ask("again")  # the two are not the same: it says so and waits
+        self.add(self.pc, "Shock"), self.add(self.web, "Duress")
+        sync.step(self.pc)
+        self.assertFalse(go())
+        self.assertIn("choose", jobs()["say"]["note"])
+        self.assertEqual(len(seen), 1)
+        with self.assertRaises(UserDBError):  # somebody else's key does nothing here
+            self.call("x", 3)
+
     def test_only_dates_differ(self):
         for path in (self.pc, self.web):
             self.add(path, "Opt")

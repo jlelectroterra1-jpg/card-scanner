@@ -24,6 +24,7 @@
       <p id="load-text" class="muted small">Loading…</p>
       <button id="start-btn" class="primary big" disabled>Start camera</button>
       <label class="linkish">or scan a photo <input id="photo-start" type="file" accept="image/*" hidden></label>
+      <a class="linkish home hidden">Back to my cards</a>
       <button class="refresh"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2 6M20 4v7h-7"/></svg> Refresh</button>
     </div>
   </section>
@@ -31,6 +32,7 @@
   <!-- Scanner -->
   <section id="scan" class="screen hidden">
     <header class="topbar">
+      <a class="pill home hidden" aria-label="Back to my cards">←</a>
       <button id="list-btn" class="pill"><span id="count">0</span> cards · <span id="total">$0.00</span></button>
       <div class="top-right">
         <label class="pill toggle"><input id="auto-toggle" type="checkbox" checked> Auto</label>
@@ -113,7 +115,7 @@
     </div>
   </section>
 
-  <script src="https://cdn.jsdelivr.net/npm/onnxruntime-web@1.30.0/dist/ort.wasm.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/onnxruntime-web@1.30.0/dist/ort.wasm.min.js?checked" crossorigin="anonymous" integrity="sha384-Bw6URI+Gvoadw0do7/QrSHUC9D1vCYYK5OSqChFyhyV5mzPL4oe2rOAFljAnS8Sq"></script>
   <script type="module" src="app.js"></script>
 </body>
 </html>

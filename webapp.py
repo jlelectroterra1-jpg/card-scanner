@@ -193,11 +193,13 @@ def act(path, what, deck_id, said):
                 picks, left = advisor.find_replacement(udb, decks, deck_id, card)
                 return dict(picks=picks, left=brackets.SHORT[left])
             start_job(path, deck_id, f"card:{card}", find)
+            return dict(job=f"card:{card}")
         elif what == "weaker":
             n = said.get("bracket")
             if type(n) is not int or n not in brackets.of_decks(db.conn, deck_id).get(deck_id, dict(down=()))["down"]:
                 raise advisor.AdviceError("The deck is already in that bracket or lower.")
             start_job(path, deck_id, f"down:{n}", lambda udb, decks, step: dict(done=bool(advisor.get_swaps(udb, decks, deck_id, n, step))))
+            return dict(job=f"down:{n}")
         elif what == "say":
             text = str(said["text"]).strip()[:500]
             if not text:
@@ -212,6 +214,7 @@ def act(path, what, deck_id, said):
                 raise advisor.AdviceError("Claude is already looking. Send this when it is done.")
             advisor.save_state(db, deck_id, plan_note=text)
             start_job(path, deck_id, key, lambda udb, decks, step: dict(done=True, found=len(advisor.get_swaps(udb, decks, deck_id, goal, step)["swaps"])))
+            return dict(job=key)
         elif what == "swap":
             swaps = [dict(cut=str(s["cut"]), add=str(s["add"])) for s in said["swaps"]][:advisor.MAX_SWAPS]
             if not swaps:
@@ -270,6 +273,92 @@ def act(path, what, deck_id, said):
         return dict(ok=True)
     finally:
         db.close()
+
+
+ASKED = {}  # the website's key for a piece of work -> dict(deck, name: its key in JOBS or None for the real games, told: the last step)
+
+
+def website_asks(path):
+    """Work asked for on the website: take one at a time, and tell the website how far it is. True: busy with one."""
+    try:
+        key = sync.load().get("key")
+        if not key:
+            ASKED.clear()
+            return False
+        tell = lambda ask, **what: sync.call(key, 3, json.dumps(dict(key=ask, **what)).encode())  # noqa: E731
+        todo = json.loads(sync.call(key, 3))
+        for ask, a in list(ASKED.items()):
+            if a["name"] is not None:
+                job = JOBS.get((a["deck"], a["name"])) or dict(error="Something went wrong on the PC. Your deck is fine.")
+            else:
+                match, view = playtest.MATCHES.get(a["deck"]), Decks(path)
+                try:
+                    playing = (view.test(a["deck"]) or {}).get("playing")
+                finally:
+                    view.close()
+                job = dict(busy=True, step=json.dumps(playing)) if playing else dict(error=match.error) if match and match.error else dict(done=True)
+                if playing and ask not in {t["key"] for t in todo}:  # you pressed Stop there
+                    match.stop()
+            if job.get("busy"):
+                if job["step"] != a["told"]:
+                    tell(ask, step=job["step"])
+                    a["told"] = job["step"]
+                continue
+            if not job.get("error") and (not sync.tried(path) or sync.load().get("ask")):  # the answer has to be there before it says so
+                continue
+            tell(ask, step="Done", answer=job)
+            del ASKED[ask]
+            todo = [t for t in todo if t["key"] != ask]
+        if ASKED:
+            return True
+        s = sync.load()
+        note = "Your PC and the website are not the same. On your PC, open Website and choose which one is right." if s.get("ask") else s.get("error") or ""
+        for t in todo:
+            if note:
+                if t["note"] != note:
+                    tell(t["key"], note=note)
+                continue
+            if sum(1 for j in list(JOBS.values()) if j.get("busy")) >= MAX_JOBS or t["what"] not in ("say", "weaker", "replace", "test"):
+                continue
+            try:
+                did = act(path, t["what"], t["deck"], t["said"])
+            except (advisor.AdviceError, UserDBError) as e:
+                tell(t["key"], step="Done", answer=dict(error=str(e)))
+                continue
+            ASKED[t["key"]] = dict(deck=t["deck"], name=did.get("job"), told="")
+            return True
+        send_combos(key, path)
+    except UserDBError:
+        pass  # no internet: it looks again soon
+    except Exception:  # noqa: BLE001 - matching goes on
+        traceback.print_exc()
+    return bool(ASKED)
+
+
+COMBOS = dict(decks=None, sent=None)  # the decks as last looked up, and the combos the website has
+
+
+def send_combos(key, path):
+    """The website cannot ask which combos a deck has, so the PC does, and sends what it knows."""
+    db = ReadOnlyDB(path)
+    try:
+        DeckStore(db)
+        decks = brackets.of_decks(db.conn)
+        now = hashlib.sha1(repr(sorted((d, x["names"]) for d, x in decks.items())).encode()).hexdigest()
+        if now != COMBOS["decks"] and db.meta_get("player_stats") == "yes":
+            brackets.look_up({d: x for d, x in decks.items() if not x["checked"]})
+        COMBOS["decks"] = now
+    finally:
+        db.close()
+    try:
+        with open(brackets.COMBOS_PATH, "rb") as f:
+            known = f.read()
+    except FileNotFoundError:
+        return
+    if known != COMBOS["sent"]:
+        if json.loads(sync.call(key, 0))["owner"]:  # everybody there uses the same list
+            sync.call(key, 4, known)
+        COMBOS["sent"] = known
 
 
 def said_about(db, deck_id, now, rows):
@@ -421,11 +510,16 @@ class Decks:
         free = next((o["scryfall_id"] for o in self.db.printings_owned(name) if o["available"] > 0), None)
         return dict(name=name, id=free or (self.store.default_printing(name) or {}).get("id"))
 
-    def jobs(self, deck_id):
+    def jobs(self, deck_id, mine=None):
         """What Claude is busy with or found for this deck, with pictures."""
-        out = {}
-        for (d, key), job in list(JOBS.items()):
+        out, names = {}, {r["card_name"] for r in self.store.deck_cards(deck_id)}
+        for (d, key), job in list(JOBS.items()) if mine is None else [((deck_id, k), j) for k, j in mine.items()]:
             if d == deck_id:
+                if job.get("picks"):
+                    fits = {s["add"] for s in advisor.still_possible(self.db, deck_id, names, [dict(cut=key[5:], add=p["add"]) for p in job["picks"]])}
+                    job = dict(job, picks=[p for p in job["picks"] if p["add"] in fits])
+                    if not fits:
+                        continue
                 out[key] = dict(job, picks=[dict(p, **self.shown(p["add"])) for p in job["picks"]]) if job.get("picks") else dict(job)
         return out
 
@@ -777,19 +871,20 @@ class Server(ThreadingHTTPServer):
 
 if __name__ == "__main__":
     here = f"http://localhost:{PORT}"
+    show = sync.SITE if sync.state()["on"] else here  # one place for everything: the website, when this PC is matched with it
     quiet = "--no-browser" in sys.argv
     try:
         server = Server(("0.0.0.0", PORT), Handler)
     except OSError:
         print("The web app is already running. Opening it.")
         if not quiet:
-            webbrowser.open(here)
+            webbrowser.open(show)
         sys.exit()
     print(f"Your decks are open.\n\n  On this PC:     {here}\n  On your phone:  press 'On my phone' on that page\n\n"
           "Keep this window open while you use it. Close it to stop.")
-    sync.start(Handler.user_db)
+    sync.start(Handler.user_db, website_asks)
     if not quiet:
-        webbrowser.open(here)
+        webbrowser.open(show)
     try:
         server.serve_forever()
     except KeyboardInterrupt:

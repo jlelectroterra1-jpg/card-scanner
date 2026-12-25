@@ -424,7 +424,8 @@ Only devices signed in to your Tailscale can reach that address, and they still 
 tunnel for this app. The PC must be on and awake. The plain home address is not encrypted, so use the https one once you have it, at home too.
 
 **As a website, without your PC (online.py, on PythonAnywhere):** everybody signs in with a name and password and has only their own decks
-and cards. Scanning, adding, editing, building decks and the swaps already found all work there; asking Claude for new swaps and test games need the PC.
+and cards. It does everything the web app does, and the scanner is part of it (/scanner/).
+New swaps, *Make it weaker*, *Find a replacement* and the real test games are done by the PC that is matched with it: they wait there until the PC is on, and the answer comes back by itself.
 **Matching with the PC (sync.py):** on the PC, open the website and press **Match with my PC**. While the web app runs on the PC, a change on one side shows
 on the other within about a minute. If both changed, nothing is touched until you choose which one is right (Website, on the decks page); a backup is made first. After **Update Prices**, the new prices and
 sets go to the website too (only from the PC of the first account, because everybody on the website uses the same card list). `python online.py invite Sam` makes a link with which Sam picks a

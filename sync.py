@@ -315,18 +315,19 @@ def _stamp(path):
     return out
 
 
-def run(path):
-    done, last, before = None, 0.0, None
+def run(path, also):
+    done, last, before, busy = None, 0.0, None, False
     while True:
         now = _stamp(path)
         # a change here goes out once the file is quiet; the website is looked at every minute
-        if time.monotonic() - last > REST or (now != done and now == before and time.monotonic() - last > LOOK):
+        if time.monotonic() - last > (LOOK if busy else REST) or (now != done and now == before and time.monotonic() - last > LOOK):
             tried(path)
             send_list()
+            busy = also(path)  # Claude at work for the website: match more often, so its answer never meets an older copy
             done, last = _stamp(path), time.monotonic()
         before = now
         time.sleep(LOOK)
 
 
-def start(path):
-    threading.Thread(target=run, args=(path,), daemon=True).start()
+def start(path, also=lambda path: False):
+    threading.Thread(target=run, args=(path, also), daemon=True).start()

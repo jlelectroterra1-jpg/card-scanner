@@ -177,6 +177,17 @@ def _known():
         return {}
 
 
+def take_known(known):
+    """The website gets this list from the owner's PC."""
+    if not isinstance(known, dict) or not all(isinstance(v, list) and all(isinstance(c, dict) and isinstance(c["cards"], list) and c["status"] for c in v)
+                                              for v in known.values()):
+        raise ValueError("not a list of combos")
+    os.makedirs(os.path.dirname(COMBOS_PATH), exist_ok=True)
+    with open(COMBOS_PATH + ".part", "w", encoding="utf-8") as f:
+        json.dump(known, f)
+    os.replace(COMBOS_PATH + ".part", COMBOS_PATH)
+
+
 def known_pairs(names):
     """The two-card combos remembered for this card list (some need one more card), or None if not looked up."""
     found = _known().get(_stamp(names))

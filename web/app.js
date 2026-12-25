@@ -2,7 +2,7 @@ import { initNames, matchName } from "./match.js";
 import { initVision, findCards, readName, rankPrintings, CARD_W, CARD_H,
   initPicture, recogniseBest, pictureReady } from "./vision.js";
 
-const OPENCV_URL = "https://cdn.jsdelivr.net/npm/@techstark/opencv-js@4.12.0-release.1/dist/opencv.js";
+const OPENCV_URL = "https://cdn.jsdelivr.net/npm/@techstark/opencv-js@4.12.0-release.1/dist/opencv.js?checked"; // another address than before: a phone's saved copy from then cannot be checked
 const ORT_WASM = "https://cdn.jsdelivr.net/npm/onnxruntime-web@1.30.0/dist/";
 const CARD_RATIO = 63 / 88;
 
@@ -65,8 +65,8 @@ function progress(step, frac) {
   $("load-progress").firstElementChild.style.width = `${Math.round(total * 100)}%`;
 }
 
-async function fetchWithProgress(url, step, as = "arrayBuffer") {
-  const res = await fetch(url);
+async function fetchWithProgress(url, step, as = "arrayBuffer", integrity = "") {
+  const res = await fetch(url, { integrity });
   if (!res.ok) throw new Error(`${url}: ${res.status}`);
   const total = +res.headers.get("content-length") || 0;
   if (!res.body || !total) { const v = await res[as](); progress(step, 1); return v; }
@@ -87,6 +87,7 @@ function loadOpenCV() {
   return new Promise((resolve, reject) => {
     const s = document.createElement("script");
     s.src = OPENCV_URL; s.async = true;
+    s.crossOrigin = "anonymous"; s.integrity = "sha384-i8A4fJEsRcMFMyEEDNri/2MR12DhkFLlUF+9oxUrxs6prIcRj7YtWAQ1OJ+iE0C7";
     let fake = 0;
     const tick = setInterval(() => progress("opencv", Math.min(0.9, (fake += 0.03))), 200);
     s.onerror = () => { clearInterval(tick); reject(new Error("Couldn't load OpenCV")); };
@@ -105,7 +106,11 @@ function loadOpenCV() {
 
 async function boot() {
   try {
-    ort.env.wasm.wasmPaths = ORT_WASM;
+    // checked copies: on the website this page shares its address with your cards
+    const checked = (file, integrity, step) => fetchWithProgress(`${ORT_WASM}ort-wasm-simd-threaded.${file}`, step, "arrayBuffer", integrity);
+    const wasmP = checked("wasm", "sha384-vjBJ1z7qrhkTyYsNqKeF6c7N+nOJSU94czEo+tvZcu8G75JparGq9kB+kTnEUNVM", "ort");
+    const mjs = await checked("mjs", "sha384-XcXA/MtAf0WpB8e023xQH9CM7RIjiugakT7x99DIwpFf7k56BIFFcAPerIF7FDad", "ort");
+    ort.env.wasm.wasmPaths = { mjs: URL.createObjectURL(new Blob([mjs], { type: "text/javascript" })) };
     ort.env.wasm.numThreads = 1; // GitHub Pages can't enable cross-origin isolation for threads
     $("load-text").textContent = "Downloading card recogniser (first time ~45 MB, then it's saved)…";
     const namesP = fetchWithProgress("data/names.json", "names", "json");
@@ -120,9 +125,8 @@ async function boot() {
       fetch("data/art_meta.json").then(r => r.json()),
     ]);
     initNames(await namesP);
-    const ortTick = setInterval(() => progress("ort", Math.min(0.95, loadSteps.ort + 0.05)), 250);
+    ort.env.wasm.wasmBinary = await wasmP;
     await initVision((await cvP).cv, ort, new Uint8Array(await modelP), await dictP);
-    clearInterval(ortTick); progress("ort", 1);
     try {
       const [model, index, proj, meta] = await picP;
       await initPicture(new Uint8Array(model), index, proj, meta);
@@ -680,6 +684,8 @@ $("sound-on").onchange = e => { state.settings.sound = e.target.checked; saveSet
 for (const id of ["review", "list", "settings"]) {
   $(id).addEventListener("click", ev => { if (ev.target.id === id) { $(id).classList.add("hidden"); if (id === "review") closeReview(); } });
 }
+
+if (store.get("pc") === location.origin) for (const a of document.querySelectorAll(".home")) { a.href = "/#/scan"; a.classList.remove("hidden"); }
 
 if ("serviceWorker" in navigator && location.protocol === "https:") {
   navigator.serviceWorker.register("sw.js").catch(() => {});

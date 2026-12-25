@@ -22,6 +22,7 @@ from contextlib import closing
 from urllib.parse import parse_qs
 
 import advisor
+import brackets
 import sync
 import userdb
 import webapp
@@ -35,10 +36,18 @@ SHORTEST = 10  # letters in a password
 TRIES, TRY_SECONDS = 10, 900  # wrong passwords for one name before it must wait
 MAX_COPY = 20_000_000  # bytes, a packed copy from somebody's PC
 MAX_SAID = 2000  # bytes, from somebody who is not signed in
-DOES = ("scan", "build", "cards", "decks", "swap", "no", "undo", "delete")  # the buttons that work without the PC
+DOES = ("scan", "build", "cards", "decks", "swap", "no", "undo", "delete", "say", "weaker", "replace", "test")  # the buttons of the page
 BACKUPS = 3  # kept for each person
 FILES = {"/": ("index.html", "text/html; charset=utf-8"), "/app.js": ("app.js", "text/javascript; charset=utf-8"),
          "/style.css": ("style.css", "text/css; charset=utf-8"), "/icon.png": (os.path.join("..", "web", "icon-192.png"), "image/png")}
+HERE = os.path.dirname(os.path.abspath(__file__))
+SCANNER_KINDS = dict(html="text/html; charset=utf-8", js="text/javascript; charset=utf-8", css="text/css; charset=utf-8", json="application/json; charset=utf-8",
+                     png="image/png", onnx="application/octet-stream", bin="application/octet-stream")
+# the scanner's two libraries come from jsdelivr; the page checks their fingerprints. OpenCV cannot start without unsafe-eval
+SCANNER_GUARD = {"Content-Security-Policy": "default-src 'self'; script-src 'self' blob: 'unsafe-eval' https://cdn.jsdelivr.net/npm/onnxruntime-web@1.30.0/ "
+                 "https://cdn.jsdelivr.net/npm/@techstark/opencv-js@4.12.0-release.1/; connect-src 'self' blob: data: https://cdn.jsdelivr.net https://api.scryfall.com "
+                 "https://*.scryfall.io; img-src 'self' blob: data: https://*.scryfall.io; media-src 'self' blob:; worker-src 'self' blob:; "
+                 "style-src 'self' 'unsafe-inline'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"}
 SAYS = {200: "200 OK", 400: "400 Bad Request", 401: "401 Unauthorized", 403: "403 Forbidden", 404: "404 Not Found",
         409: "409 Conflict", 500: "500 Internal Server Error"}
 
@@ -62,6 +71,8 @@ def people():
         CREATE TABLE IF NOT EXISTS invites(name TEXT PRIMARY KEY COLLATE NOCASE, code TEXT NOT NULL, until REAL NOT NULL);
         CREATE TABLE IF NOT EXISTS visits(key TEXT PRIMARY KEY, person INTEGER NOT NULL, seen REAL NOT NULL);
         CREATE TABLE IF NOT EXISTS pcs(person INTEGER PRIMARY KEY, key TEXT NOT NULL UNIQUE);
+        CREATE TABLE IF NOT EXISTS asks(person INTEGER NOT NULL, deck INTEGER NOT NULL, name TEXT NOT NULL, what TEXT NOT NULL, said TEXT NOT NULL,
+            key TEXT NOT NULL, step TEXT NOT NULL DEFAULT '', note TEXT NOT NULL DEFAULT '', answer TEXT, PRIMARY KEY(person, deck, name));
         CREATE TABLE IF NOT EXISTS wrong(name TEXT NOT NULL COLLATE NOCASE, at REAL NOT NULL);""")
     return closing(c)
 
@@ -177,15 +188,81 @@ def look(what, number, ask, person):
     db = webapp.Decks(cards_of(person))
     try:
         make = dict(decks=db.list, deck=lambda: db.deck(number), collection=lambda: db.collection(ask), rules=db.rules, commanders=db.commanders,
-                    find=lambda: db.find(ask), versions=lambda: db.versions(ask), tokens=lambda: db.tokens(number)).get(what)
-        return make and make()
+                    find=lambda: db.find(ask), versions=lambda: db.versions(ask), tokens=lambda: db.tokens(number), test=lambda: db.test(number),
+                    jobs=lambda: db.jobs(number, asked(person, number))).get(what)
+        data = make and make()
+        if what == "deck" and data:
+            data.update(jobs=db.jobs(number, asked(person, number)), pc=has_pc(person))
+        if what == "test" and data:
+            games = asked(person, number).get("games") or {}
+            data.update(ready=has_pc(person), error=games.get("error") or "", playing=None if not games.get("busy") else
+                        json.loads(games["step"]) if not games["waiting"] else dict(waiting=True, note=games["note"]))
+        return data
     finally:
         db.close()
 
 
+def has_pc(person):
+    with people() as c:
+        return bool(c.execute("SELECT 1 FROM pcs WHERE person = ?", (person,)).fetchone())
+
+
+def asked(person, deck):
+    """What your PC does or did for a deck because you asked here. Looks like webapp.JOBS."""
+    with people() as c:
+        rows = c.execute("SELECT name, step, note, answer FROM asks WHERE person = ? AND deck = ?", (person, deck)).fetchall()
+    return {name: json.loads(answer) if answer else dict(busy=True, waiting=not step, step=step or "Waiting for your PC", note=note) for name, step, note, answer in rows}
+
+
+def ask_pc(person, deck, what, said):
+    """Keep work for the PC: Claude and the real games only run there. It gets it through match(), the next time it looks."""
+    with people() as c:
+        if said.get("cancel") or said.get("do") == "stop":
+            c.execute("DELETE FROM asks WHERE person = ? AND deck = ? AND name = ? AND (step = '' OR name = 'games')", (person, deck, str(said.get("cancel") or "games")))
+            return {}
+        if what == "say":
+            name, said = "say", dict(text=str(said["text"]).strip()[:500])
+            if not said["text"]:
+                raise No("Type what you want first.")
+        elif what == "weaker":
+            name, said = f"down:{int(said['bracket'])}", dict(bracket=int(said["bracket"]))
+        elif what == "replace":
+            name, said = f"card:{str(said['card'])[:200]}", dict(card=str(said["card"])[:200])
+        elif said.get("do") == "start":
+            name, said = "games", dict(do="start")
+        else:
+            raise ValueError("no such button")
+        if not has_pc(person):
+            raise No("Match your PC with this website first.")
+        if asked(person, deck).get(name, {}).get("busy"):
+            raise No("Your PC is already asked to do that.")
+        with closing(UserDB(cards_of(person))) as db:
+            if not any(r["role"] == "commander" for r in db.deck_cards(deck)):
+                raise No("Choose this deck's commander first.")
+        c.execute("INSERT OR REPLACE INTO asks(person, deck, name, what, said, key) VALUES (?, ?, ?, ?, ?, ?)",
+                  (person, deck, name, what, json.dumps(said), secrets.token_hex(8)))
+    return {}
+
+
+def asks(person, said=None):
+    """The PC's side: the work still open, or how far it is with one of them. key: the same thing asked anew is another one."""
+    with people() as c:
+        if said is None:
+            return [dict(deck=d, what=w, said=json.loads(s), key=k, note=n) for d, w, s, k, n in c.execute(
+                "SELECT deck, what, said, key, note FROM asks WHERE person = ? AND answer IS NULL ORDER BY rowid", (person,))]
+        done = said.get("answer")
+        c.execute("UPDATE asks SET step = ?, note = ?, answer = ? WHERE person = ? AND key = ?",
+                  (str(said.get("step") or "")[:3000], str(said.get("note") or "")[:300], json.dumps(done)[:50000] if done else None, person, str(said["key"])))
+
+
 def change(what, number, said, person):
     """A button. Backups are made by the same code as on the PC, in a folder of this website."""
+    if what in ("say", "weaker", "replace") or what == "test" and said.get("do") != "solo":
+        return ask_pc(person, number, what, said)
     data = webapp.act(cards_of(person), what, number, said)
+    if what == "delete":
+        with people() as c:  # deck numbers are used again
+            c.execute("DELETE FROM asks WHERE person = ? AND deck = ?", (person, number))
     tidy(person)
     return data
 
@@ -262,7 +339,7 @@ SEEN = {}  # person -> (their file's time and size, what /api/match/0 says): the
 
 
 def match(environ, number):
-    """The PC's side of sync.py: 0 = what is here, 1 = all of it (GET) or replace it (POST), 2 = a piece of the card list. (body, kind), or None: unknown key."""
+    """The PC's side of sync.py: 0 = what is here, 1 = all of it (GET) or replace it (POST), 2 = a piece of the card list, 3 = work for the PC, 4 = the combos of the decks. (body, kind), or None: unknown key."""
     with people() as c:
         row = c.execute("SELECT p.id, p.name FROM pcs JOIN people p ON p.id = pcs.person WHERE pcs.key = ?", (mark(environ["HTTP_X_KEY"]),)).fetchone()
     if not row:
@@ -277,6 +354,14 @@ def match(environ, number):
                 raise No("Only the owner of this website can do that.")
             take_list({k: v[0] for k, v in parse_qs(environ.get("QUERY_STRING") or "").items()}, environ["wsgi.input"].read(int(size)))
             return b"{}", "application/json"
+        if number == 3:
+            asks(person, json.loads(environ["wsgi.input"].read(int(size))))
+            return b"{}", "application/json"
+        if number == 4:
+            if not owner(person):
+                raise No("Only the owner of this website can do that.")
+            brackets.take_known(json.loads(environ["wsgi.input"].read(int(size))))
+            return b"{}", "application/json"
         said = json.loads(sync.unpack(environ["wsgi.input"].read(int(size))))
         with closing(UserDB(path)) as db:
             if said["keep"]:  # there were changes here that the PC never had
@@ -284,7 +369,9 @@ def match(environ, number):
                 tidy(person)
             sync.write(db, said["was"], said["text"])
         return b"{}", "application/json"
-    if number == 2:
+    if number == 3:
+        return json.dumps(asks(person)).encode(), "application/json"
+    if number in (2, 4):
         raise ValueError("not here")
     st, now_all = os.stat(path), dict(name=row[1], owner=owner(person), list=list_mark())
     if number == 0 and SEEN.get(person, (0,))[0] == (st.st_mtime_ns, st.st_size):
@@ -304,7 +391,7 @@ def answer(environ):
     here = re.sub(r":\d+$", "", host) in ("localhost", "127.0.0.1")
     page = lambda data, status=200, cookie=None: (status, "application/json", json.dumps(data).encode(), cookie)  # noqa: E731
     cookie = lambda key, days: f"in={key}; Path=/; Max-Age={days * DAY}; HttpOnly; SameSite=Strict{'' if here else '; Secure'}"  # noqa: E731
-    m = re.fullmatch(r"/api/match/([012])", path)
+    m = re.fullmatch(r"/api/match/([0-4])", path)
     if m and environ.get("HTTP_X_KEY"):  # a PC, not a browser: no cookie, so no page elsewhere can do this for you
         found = match(environ, int(m[1]))
         return (200, found[1], found[0], None) if found else page(dict(error="This PC is not known here."), 401)
@@ -341,6 +428,13 @@ def answer(environ):
         with open(os.path.join(webapp.PAGES, name), "rb") as f:
             body = f.read()
         return 200, kind, body.replace(b"<html ", b'<html class="online" ', 1) if path == "/" else body, None
+    m = re.fullmatch(r"/scanner/((?:models/|data/)?[\w-]+\.(js|css|json|png|onnx|bin))?", path)
+    if m:  # the camera scanner: the same files as in web/, nothing of anybody in them
+        try:
+            with open(os.path.join(HERE, "web", m[1] or "index.html"), "rb") as f:
+                return 200, SCANNER_KINDS[m[2] or "html"], f.read(), None
+        except FileNotFoundError:
+            return page(dict(error="There is no such page."), 404)
     m = re.fullmatch(r"/api/([a-z]+)(?:/(\d{1,9}))?", path)
     if not m:
         return page(dict(error="There is no such page."), 404)
@@ -367,7 +461,7 @@ def application(environ, start_response):
         traceback.print_exc()
         status, kind, body, cookie = 500, "application/json", b'{"error": "Something went wrong. Try again in a minute."}', None
     headers = [("Content-Type", kind), ("Content-Length", str(len(body))), ("Cache-Control", "no-store" if kind == "application/json" else "no-cache"),
-               ("Strict-Transport-Security", "max-age=31536000"), *webapp.GUARD.items()]
+               ("Strict-Transport-Security", "max-age=31536000"), *(webapp.GUARD | (SCANNER_GUARD if (environ.get("PATH_INFO") or "").startswith("/scanner/") else {})).items()]
     if cookie:
         headers.append(("Set-Cookie", cookie))
     start_response(SAYS[status], headers)

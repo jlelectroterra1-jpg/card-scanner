@@ -149,7 +149,7 @@ const again = () => { document.getElementById("idea").setAttribute("aria-busy", 
 
 // ---- scanning: the camera only works on a secure page, so the scanner lives on GitHub Pages. It sends its list back in the address,
 // after the #, which browsers never send to a website. A card is "id.finish.moment"; it stays here until you add it or throw it away.
-const SCANNER = "https://jlelectroterra1-jpg.github.io/card-scanner/";
+const SCANNER = ONLINE ? `${location.origin}/scanner/` : "https://jlelectroterra1-jpg.github.io/card-scanner/";
 const kept = (name, value) => { if (value !== undefined) localStorage.setItem(name, JSON.stringify(value)); return JSON.parse(localStorage.getItem(name) || "[]"); };
 const askScan = (what, cards) => get("/api/scan/0", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ do: what, cards }) });
 const moment = (c) => c.split(".")[2];
@@ -443,6 +443,10 @@ const bracketPanel = (d) => {
 };
 
 // ---- swaps: Claude looks on the PC, we ask now and then how far it is
+let hasPc = false;  // the website: this person's PC does what only a PC can (Claude, real games)
+const able = () => !ONLINE || hasPc;
+const waiting = (note, name) => `<p class="busy">Waiting for your PC…</p><p class="soft">${note ? esc(note) : "This can take a minute. If your PC is off, it waits. You can close this."}</p>
+  <button type="button" class="plain" data-cancel="${esc(name)}">Cancel</button>`;
 let jobs = {}, cuts = new Set(), opened = "", card = "", at = 0, timer = 0;
 
 const swapTile = (n, s) => `<article class="swap"><label><input type="checkbox" data-of="${n}" data-cut="${esc(s.cut.name)}" data-add="${esc(s.add.name)}">
@@ -462,14 +466,14 @@ const swapList = (n, swaps) => `<div class="swaps">${swaps.map((s) => swapTile(n
 const drafts = {};  // what you are typing, per deck: the page redraws when Claude is done
 const sayBar = (d) => { const job = d.jobs.say || {};
   return `<form class="panel say" id="say"><label for="said">${icon("edit")}Tell Claude what you want</label>
-    ${job.busy ? `<p class="busy" data-step="say">${esc(job.step)}…</p><p class="soft">About 5 minutes. You can look around.</p>`
+    ${job.waiting ? waiting(job.note, "say") : job.busy ? `<p class="busy" data-step="say">${esc(job.step)}…</p><p class="soft">About 5 minutes. You can look around.</p>`
       : `<textarea id="said" rows="2" maxlength="500" placeholder="More lifelink, less mill…">${esc(drafts[d.id] ?? d.say.note)}</textarea>
     ${job.error ? `<p class="strong">${esc(job.error)}</p>` : ""}<div><span class="soft">${esc(d.say.label)}</span><button class="go">${icon("send")}Send</button></div>`}</form>`; };
-const swapsTab = (d) => `${ONLINE ? "" : sayBar(d)}${d.saved.map((s, i) => `<h2 class="group">${icon(i || s.label.startsWith("Go") ? "star" : "saved")}${esc(s.label)}</h2>
+const swapsTab = (d) => `${able() ? sayBar(d) : ""}${d.saved.map((s, i) => `<h2 class="group">${icon(i || s.label.startsWith("Go") ? "star" : "saved")}${esc(s.label)}</h2>
     <p class="gap"><span class="chip ${s.fresh ? "" : "old"}">${icon(s.fresh ? "saved" : "warn")}${s.fresh ? `Saved ${esc(s.when)}` : "Deck changed since"}</span></p>
-    ${swapList(s.key, s.swaps)}`).join("") || `<p class="empty">${icon("swap")}<b>No swaps saved yet</b><span class="soft">${ONLINE ? "Claude only works on the PC. Swaps found there show here after a copy." : "Type what you want in the box above, then press Send."}</span></p>`}
-  ${d.weaker.length && !ONLINE ? `<h2 class="group">${icon("down")}Make it weaker</h2>` : ""}
-  ${(ONLINE ? [] : d.weaker).map((w) => {
+    ${swapList(s.key, s.swaps)}`).join("") || `<p class="empty">${icon("swap")}<b>No swaps saved yet</b><span class="soft">${able() ? "Type what you want in the box above, then press Send." : "Claude finds them on a PC with this app."}</span></p>`}
+  ${d.weaker.length && able() ? `<h2 class="group">${icon("down")}Make it weaker</h2>` : ""}
+  ${(able() ? d.weaker : []).map((w) => {
     const job = d.jobs[`down:${w.number}`] || {}, ask = (text, style) => `<button class="${style}" data-weaker="${w.number}">${icon("swap")}${text}</button>`;
     return `<details class="panel weaker" data-down="${w.number}" ${opened === String(w.number) || job.busy ? "open" : ""}><summary>${badge(d.bracket)}${icon("right")}<i class="level b${w.number}">${w.label}</i>
         <b>Down to ${w.label}</b>${w.swaps.length ? `<span class="chip">${icon("saved")}${w.swaps.length}</span>` : ""}</summary>
@@ -477,7 +481,7 @@ const swapsTab = (d) => `${ONLINE ? "" : sayBar(d)}${d.saved.map((s, i) => `<h2 
       ${w.swaps.length ? `<p class="${w.left.length ? "soft" : "have"}">${w.left.length ? `Then still: ${esc(w.left.join(" "))}` : `All of these together make it a ${w.label}.`}</p>${swapList(w.number, w.swaps)}`
         : w.asked && !job.busy ? '<p class="soft">Nothing found right now.</p>' : ""}
       ${job.error ? `<p class="strong">${esc(job.error)}</p>` : ""}
-      ${job.busy ? `<p class="busy" data-step="down:${w.number}">${esc(job.step)}…</p><p class="soft">A few minutes. You can look around.</p>`
+      ${job.waiting ? waiting(job.note, `down:${w.number}`) : job.busy ? `<p class="busy" data-step="down:${w.number}">${esc(job.step)}…</p><p class="soft">A few minutes. You can look around.</p>`
         : ask(w.asked ? "Look again" : "Get swaps", w.swaps.length ? "plain" : "go")}</details>`;
   }).join("")}`;
 
@@ -498,6 +502,7 @@ async function poll() {
   if (now) {
     jobs = now;
     for (const key in was) {
+      if (jobs[key]?.busy && (was[key].waiting !== jobs[key].waiting || was[key].note !== jobs[key].note)) big.open ? replacement() : show(true);
       if (!was[key].busy || jobs[key]?.busy) continue;
       const name = key.slice(5);
       if (key === "say") { await show(true); if (jobs.say?.done) toast(jobs.say.found ? `${jobs.say.found} swap${jobs.say.found === 1 ? "" : "s"} ready` : "Nothing better found"); }
@@ -507,7 +512,7 @@ async function poll() {
     }
     document.querySelectorAll("[data-step]").forEach((p) => { p.textContent = `${jobs[p.dataset.step]?.step || "Almost done"}…`; });
   }
-  if (Object.values(jobs).some((j) => j.busy)) timer = setTimeout(poll, 2500);
+  if (Object.values(jobs).some((j) => j.busy)) timer = setTimeout(poll, ONLINE ? 10000 : 2500);
 }
 
 const openCard = (name) => { const pic = [...app.querySelectorAll(".pic")].find((p) => p.dataset.name === name);
@@ -517,6 +522,7 @@ function replacement() {  // the part under the big picture
   const box = document.getElementById("swap"), job = jobs[`card:${card}`] || {}, s = job.picks?.[at % job.picks.length], img = big.querySelector("img");
   big.classList.toggle("found", !!s);
   if (!card) box.innerHTML = "";
+  else if (job.waiting) box.innerHTML = waiting(job.note, `card:${card}`);
   else if (job.busy) box.innerHTML = '<p class="busy">Finding a card you own…</p><p class="soft">About a minute. You can close this.</p>';
   else if (!s) box.innerHTML = `${job.error ? `<p class="strong">${esc(job.error)}</p>` : ""}<button class="go" data-do="find">${icon("swap")}Find a replacement</button>`;
   else {
@@ -561,6 +567,16 @@ document.addEventListener("click", (e) => {
     if (x.checked) x.click();
     tile.querySelector("label").insertAdjacentHTML("afterend", whyNot(x.dataset.cut, x.dataset.add)); }
   if (why) sayNo(why.closest(".whynot"), why.dataset.why);
+});
+document.addEventListener("click", async (e) => {
+  const b = e.target.closest("[data-cancel]");
+  if (!b) return;
+  b.disabled = true;
+  try {
+    await post("say", { cancel: b.dataset.cancel });
+    if (b.dataset.cancel === "games") return watchGames(await get(`/api/test/${trial.of}`));
+    if (big.open) { jobs = await get(`/api/jobs/${deckId()}`); replacement(); } else await show(true);
+  } catch (err) { b.disabled = false; fail(err); }
 });
 document.addEventListener("submit", (e) => {
   if (!e.target.matches(".whynot")) return;
@@ -645,8 +661,9 @@ function soloPanel(r) {
 function gamesPanel(t) {
   const start = `<h2 class="group">${icon("swap")}Real games</h2>`, p = t.playing, r = t.forge;
   const error = t.error ? `<p class="strong">${esc(t.error)}</p>` : "";
+  if (p?.waiting) return `${start}<section class="panel">${waiting(p.note, "games")}</section>`;
   if (p) return `${start}<section class="panel"><p class="busy">Playing in the background…</p>${score(p, p.total)}<p class="count"><b>${p.played + p.failed} of ${p.total}</b><br>${p.won} won, ${p.lost} lost</p>
-    <p class="soft">You can look around. Keep the web app open on the PC.</p><button class="plain strong" data-test="stop">${icon("stop")}Stop</button></section>`;
+    <p class="soft">You can look around. Leave the PC on.</p><button class="plain strong" data-test="stop">${icon("stop")}Stop</button></section>`;
   const button = t.ready ? `<button class="${r?.fresh ? "plain" : "go"}" data-test="start">${icon("play")}${r ? "Play again" : `Play ${t.total} games`}</button><p class="soft">About 7 minutes, hidden. The PC plays both decks.</p>`
     : '<p class="soft">Forge is not on the PC. The other tests work.</p>';
   if (!r) return `${start}<section class="panel">${error}${button}</section>`;
@@ -680,7 +697,7 @@ function watchGames(t) {  // only this part changes while the games go on, so yo
   if (t.playing) testTimer = setTimeout(async () => {
     if (deckId() !== trial.of || !document.getElementById("t-games")) return;
     watchGames(await get(`/api/test/${trial.of}`).catch(() => t));
-  }, 3000);
+  }, ONLINE ? 10000 : 3000);
 }
 async function pressTest(b) {
   const what = b.dataset.test;
@@ -705,7 +722,7 @@ addEventListener("scroll", () => { if (/^(#\/)?$/.test(location.hash) && app.que
 async function show(stay) {
   const now = ++shown, [, id, tab] = location.hash.match(/^#\/deck\/(\d+)(?:\/(\w+))?/) || [];
   if (big.open && stay !== true) big.close();
-  if (ONLINE && /^#\/(phone|join|website|deck\/\d+\/test)\b/.test(location.hash)) return location.replace("#/");  // not on the website yet
+  if (ONLINE && /^#\/(phone|join|website)\b/.test(location.hash)) return location.replace("#/");  // not on the website yet
   let html, title = "My decks";
   takeScans();
   drawBar();
@@ -728,11 +745,12 @@ async function show(stay) {
       const d = await get(`/api/deck/${id}`), cards = tab === "cards", swaps = tab === "swaps", test = tab === "test";
       if (now !== shown) return;
       jobs = d.jobs;
+      hasPc = !!d.pc;
       cuts = new Set(d.groups.filter((g) => !["Commander", "Companion", "Sideboard", "Maybe"].includes(g.name)).flatMap((g) => g.cards.map((c) => c.name)));
       title = d.name;
       html = `<header class="art hero ${tab ? "low" : ""}" style="${art(d.art)}"><a class="back" href="#/" aria-label="All decks">${icon("back")}</a>${refresh}${badge(d.bracket)}<h1>${esc(d.name)}</h1>
         <span class="line"><span>${d.count} cards <b class="gold">${esc(d.value)}</b></span>${dots(d.colours)}</span></header>
-        ${nav([[`#/deck/${id}`, "Deck", "chart"], [`#/deck/${id}/swaps`, "Swaps", "swap"], [`#/deck/${id}/cards`, "Cards", "cards"], [`#/deck/${id}/test`, "Test", "play"]].filter(([, name]) => !ONLINE || name !== "Test"),
+        ${nav([[`#/deck/${id}`, "Deck", "chart"], [`#/deck/${id}/swaps`, "Swaps", "swap"], [`#/deck/${id}/cards`, "Cards", "cards"], [`#/deck/${id}/test`, "Test", "play"]],
           `#/deck/${id}${cards ? "/cards" : swaps ? "/swaps" : test ? "/test" : ""}`)}${cards ? cardsTab(d) : swaps ? swapsTab(d) : test ? '<div id="test"><p class="busy">Shuffling…</p></div>' : statsTab(d)}`;
       if (!cards && !swaps && !test) get(`/api/tokens/${id}`).catch(() => ({ tokens: null })).then((x) => now === shown && fillTokens(x));
     }
@@ -744,7 +762,7 @@ async function show(stay) {
   document.title = title;
   app.innerHTML = html;
   if (stay !== true) scrollTo(0, page === "#/" || !page ? place : 0);  // back to the deck you were looking at
-  if (id && !ONLINE) poll();
+  if (id && (!ONLINE || Object.values(jobs).some((j) => j.busy))) poll();
   if (document.getElementById("hits")) hunt().catch(fail);
   if (location.hash === "#/cards") look().catch(fail);
   if (document.getElementById("leaders")) drawLeaders();
@@ -810,7 +828,7 @@ app.addEventListener("click", async (e) => {
   if (t) { t.disabled = true; return pressTest(t).catch(fail).finally(() => { if (t.isConnected) t.disabled = false; }); }
   if (pic) {
     e.preventDefault();  // a picture inside a swap's label must not tick it
-    const mine = !ONLINE && deckId() && !pic.dataset.by && !pic.closest(".swap") && cuts.has(pic.dataset.name);
+    const mine = able() && deckId() && !pic.dataset.by && !pic.closest(".swap") && cuts.has(pic.dataset.name);
     if (pic.dataset.hit) return pickCard(hits[pic.dataset.hit]).catch(fail);
     enlarge(pic.dataset.big, pic.dataset.by ? `${pic.dataset.name}, made by ${pic.dataset.by}` : pic.dataset.where ? `${pic.dataset.name}. ${pic.dataset.where}` : pic.dataset.name, false, mine ? pic.dataset.name : "");
     editBar(pic.dataset);
@@ -874,7 +892,7 @@ big.addEventListener("click", async (e) => {
   if (b.dataset.do === "next") { at++; return replacement(); }
   b.disabled = true;
   try {
-    if (b.dataset.do === "find") { await post("replace", { card }); jobs[`card:${card}`] = { busy: true }; replacement(); poll(); }
+    if (b.dataset.do === "find") { await post("replace", { card }); jobs[`card:${card}`] = { busy: true, waiting: ONLINE }; replacement(); poll(); }
     else await makeSwaps([{ cut: card, add: job.picks[at % job.picks.length].add }]);
   } catch (err) { b.disabled = false; fail(err); }
 });

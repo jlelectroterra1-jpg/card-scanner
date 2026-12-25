@@ -79,9 +79,12 @@ class OnlineTests(unittest.TestCase):
         for what in ("delete", "decks", "cards", "scan", "build", "swap"):
             self.assertEqual(self.ask(f"/api/{what}/1", dict(do="apart", name="Ann's secret deck"))[0], 401, what)
         self.assertEqual(self.ask("/api/delete/1", dict(do="apart", name="Ann's secret deck"), b)[0], 409)
-        for what in ("say", "replace", "weaker", "test", "phones"):  # these need the PC
-            self.assertEqual(self.ask(f"/api/{what}/1", dict(text="x", do="code"), a)[0], 404, what)
-        for path in ("/people.db", "/1.db", "/../data/user.db", "/api/jobs/1", "/qr.png"):
+        self.assertEqual(self.ask("/api/phones/1", dict(do="code"), a)[0], 404)
+        for what in ("say", "replace", "weaker", "test"):  # these need a PC, and this person has none
+            self.assertEqual(self.ask(f"/api/{what}/1", dict(text="x", card="x", bracket=2, do="start"), a)[0], 409, what)
+        for path, want in (("", 200), ("app.js", 200), ("models/en_dict.json", 200), ("build_data.py", 404), ("../online.py", 404), ("data/../../online.py", 404), ("_test/00.jpg", 404)):
+            self.assertEqual(self.ask("/scanner/" + path)[0], want, path)
+        for path in ("/people.db", "/1.db", "/../data/user.db", "/qr.png"):
             self.assertEqual(self.ask(path, cookie=a)[0], 404, path)
         for bad in ("https://evil.example", "http://cards.example"):
             self.assertEqual(self.ask("/api/out", {}, a, HTTP_ORIGIN=bad)[0], 403)
