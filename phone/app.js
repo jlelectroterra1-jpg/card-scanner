@@ -361,6 +361,7 @@ async function websitePage() {
     <p class="soft">The other one becomes the same. A backup is made first.</p></section>`;
   return `${top}<section class="panel match"><h2>${w.error ? "Not matched right now" : `${icon("yes")} The same`}</h2><p class="${w.error ? "strong" : "soft"}">${w.error ? esc(w.error) : `${esc(w.name)}'s cards, here and on the website`}</p>
     ${w.at ? `<p class="soft">Last matched ${esc(new Date(w.at * 1000).toLocaleString([], { weekday: "short", hour: "2-digit", minute: "2-digit" }))}</p>` : ""}
+    ${w.list ? `<p class="soft">${w.list === "sending" ? "Sending the new prices and sets…" : "The new prices did not get there. It tries again within an hour."}</p>` : ""}
     <button class="plain" data-web="now">${icon("refresh")}Match now</button>${["localhost", "127.0.0.1"].includes(location.hostname) ? '<button class="plain quiet" data-web="stop">Stop matching</button>' : ""}</section>`;
 }
 app.addEventListener("click", async (e) => {

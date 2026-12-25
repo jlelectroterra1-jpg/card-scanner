@@ -17,6 +17,7 @@ import sqlite3
 import sys
 import time
 import traceback
+import zlib
 from contextlib import closing
 from urllib.parse import parse_qs
 
@@ -204,11 +205,64 @@ def pc_key(person):
     return key
 
 
+REAL_LIST = 50_000  # printings: fewer is a broken card list
+
+
+def list_mark():
+    """Which card list (cards.db) the website has"""
+    st = os.stat(userdb.CARDS_DB_PATH)
+    if SEEN.get("list", (0,))[0] != (st.st_mtime_ns, st.st_size):
+        SEEN["list"] = (st.st_mtime_ns, st.st_size), sync.file_mark(userdb.CARDS_DB_PATH)
+    return SEEN["list"][1]
+
+
+def owner(person):
+    """Everybody uses the same card list; only the first account's PC may replace it."""
+    with people() as c:
+        return c.execute("SELECT MIN(id) FROM people").fetchone()[0] == person
+
+
+def take_list(ask, piece):
+    """One piece of a new card list, in order. After the last one it is checked, and only then used."""
+    name, at, size, made = ask["mark"], int(ask["at"]), int(ask["all"]), int(ask["made"])
+    if not re.fullmatch(r"[0-9a-f]{64}", name) or not 0 < size <= 60_000_000 or not piece or len(piece) > sync.PIECE:
+        raise ValueError("not a card list")
+    part, new = userdb.CARDS_DB_PATH + ".part", userdb.CARDS_DB_PATH + ".new"
+    with open(part, "ab" if at else "wb") as f:
+        if f.tell() != at or at + len(piece) > size:
+            raise No("A piece is missing.")
+        f.write(piece)
+    if at + len(piece) < size:
+        return
+    try:
+        z = zlib.decompressobj()
+        with open(part, "rb") as a, open(new, "wb") as b:
+            while more := z.unconsumed_tail or a.read(1 << 20):
+                b.write(z.decompress(more, 1 << 22))
+                if b.tell() > 200_000_000:
+                    raise No("That card list is too big.")
+            b.write(z.flush())
+        if sync.file_mark(new) != name:
+            raise No("The card list did not arrive in one piece.")
+        with closing(sqlite3.connect(f"file:{new}?mode=ro", uri=True)) as b, closing(sqlite3.connect(f"file:{userdb.CARDS_DB_PATH}?mode=ro", uri=True)) as a:
+            columns = lambda c: {(t, r[1]) for t in ("cards", "names", "oracle_cards") for r in c.execute(f"PRAGMA table_info({t})")}  # noqa: E731
+            if (b.execute("SELECT 1 FROM sqlite_master WHERE type NOT IN ('table', 'index')").fetchone() or columns(a) - columns(b)
+                    or b.execute("PRAGMA quick_check").fetchone()[0] != "ok" or b.execute("SELECT COUNT(*) FROM cards").fetchone()[0] < REAL_LIST):
+                raise No("That is not a whole card list.")
+        os.utime(new, (made, made))  # the pages show how old the prices are
+        os.replace(new, userdb.CARDS_DB_PATH)
+        SEEN.pop("list", None)
+    finally:
+        for f in (part, new):
+            if os.path.exists(f):
+                os.remove(f)
+
+
 SEEN = {}  # person -> (their file's time and size, what /api/match/0 says): the PC asks every minute
 
 
 def match(environ, number):
-    """The PC's side of sync.py: 0 = what is here, 1 = all of it (GET) or replace it (POST). (body, kind), or None: unknown key."""
+    """The PC's side of sync.py: 0 = what is here, 1 = all of it (GET) or replace it (POST), 2 = a piece of the card list. (body, kind), or None: unknown key."""
     with people() as c:
         row = c.execute("SELECT p.id, p.name FROM pcs JOIN people p ON p.id = pcs.person WHERE pcs.key = ?", (mark(environ["HTTP_X_KEY"]),)).fetchone()
     if not row:
@@ -216,8 +270,13 @@ def match(environ, number):
     person, path = row[0], cards_of(row[0])
     if environ["REQUEST_METHOD"] == "POST":
         size = environ.get("CONTENT_LENGTH") or ""
-        if number != 1 or not size.isdigit() or int(size) > MAX_COPY:
+        if number == 0 or not size.isdigit() or int(size) > MAX_COPY:
             raise ValueError("not a copy")
+        if number == 2:
+            if not owner(person):
+                raise No("Only the owner of this website can do that.")
+            take_list({k: v[0] for k, v in parse_qs(environ.get("QUERY_STRING") or "").items()}, environ["wsgi.input"].read(int(size)))
+            return b"{}", "application/json"
         said = json.loads(sync.unpack(environ["wsgi.input"].read(int(size))))
         with closing(UserDB(path)) as db:
             if said["keep"]:  # there were changes here that the PC never had
@@ -225,16 +284,18 @@ def match(environ, number):
                 tidy(person)
             sync.write(db, said["was"], said["text"])
         return b"{}", "application/json"
-    st = os.stat(path)
+    if number == 2:
+        raise ValueError("not here")
+    st, now_all = os.stat(path), dict(name=row[1], owner=owner(person), list=list_mark())
     if number == 0 and SEEN.get(person, (0,))[0] == (st.st_mtime_ns, st.st_size):
-        return json.dumps(dict(SEEN[person][1], name=row[1])).encode(), "application/json"
+        return json.dumps(dict(SEEN[person][1], **now_all)).encode(), "application/json"
     with closing(UserDB(path)) as db:
         now, text = sync.read(db)
         version = db.version
     if number == 1:
         return sync.pack(text), "application/octet-stream"
     SEEN[person] = (st.st_mtime_ns, st.st_size), dict(mark=now, version=version, **sync.about(text))
-    return json.dumps(dict(SEEN[person][1], name=row[1])).encode(), "application/json"
+    return json.dumps(dict(SEEN[person][1], **now_all)).encode(), "application/json"
 
 
 def answer(environ):
@@ -243,7 +304,7 @@ def answer(environ):
     here = re.sub(r":\d+$", "", host) in ("localhost", "127.0.0.1")
     page = lambda data, status=200, cookie=None: (status, "application/json", json.dumps(data).encode(), cookie)  # noqa: E731
     cookie = lambda key, days: f"in={key}; Path=/; Max-Age={days * DAY}; HttpOnly; SameSite=Strict{'' if here else '; Secure'}"  # noqa: E731
-    m = re.fullmatch(r"/api/match/([01])", path)
+    m = re.fullmatch(r"/api/match/([012])", path)
     if m and environ.get("HTTP_X_KEY"):  # a PC, not a browser: no cookie, so no page elsewhere can do this for you
         found = match(environ, int(m[1]))
         return (200, found[1], found[0], None) if found else page(dict(error="This PC is not known here."), 401)

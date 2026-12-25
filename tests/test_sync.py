@@ -2,6 +2,7 @@
 import io
 import json
 import os
+import sqlite3
 import sys
 import tempfile
 import unittest
@@ -29,7 +30,8 @@ class SyncTest(unittest.TestCase):
         self.key = online.pc_key(1)
 
     def call(self, key, what, body=None):
-        env = dict(REQUEST_METHOD="POST" if body else "GET", PATH_INFO=f"/api/match/{what}", HTTP_HOST="cards.example", HTTP_X_KEY=key,
+        what, _, ask = str(what).partition("?")
+        env = dict(REQUEST_METHOD="POST" if body else "GET", PATH_INFO=f"/api/match/{what}", QUERY_STRING=ask, HTTP_HOST="cards.example", HTTP_X_KEY=key,
                    CONTENT_LENGTH=str(len(body or b"")))
         env["wsgi.input"] = io.BytesIO(body or b"")
         got = []
@@ -97,6 +99,50 @@ class SyncTest(unittest.TestCase):
         sync.save(dict(key=self.key))
         self.assertEqual(sync.step(self.pc), "website")  # no question about nothing
         self.assertEqual(sync.step(self.pc), "same")
+
+    def test_the_card_list_goes_to_the_website(self):
+        d = os.path.dirname(self.pc)
+        mine, theirs = os.path.join(d, "mine.db"), os.path.join(d, "cards.db")
+
+        def make(path, price, n=30, more=""):
+            if os.path.exists(path):
+                os.remove(path)
+            with closing(sqlite3.connect(path)) as c:
+                c.executescript("CREATE TABLE cards(id, usd); CREATE TABLE names(lookup); CREATE TABLE oracle_cards(name);" + more)
+                c.executemany("INSERT INTO cards VALUES (?, ?)", [(os.urandom(200).hex(), price)] * n)
+                c.commit()
+            os.utime(path, (1_700_000_000 + n, 1_700_000_000 + n))
+
+        def price():
+            with closing(sqlite3.connect(theirs)) as c:
+                return c.execute("SELECT usd FROM cards").fetchone()[0]
+
+        def send():
+            sync.LIST.update(stamp=None, mark=None, wait=0.0, says=None)
+            return sync.send_list(mine), sync.LIST["says"]
+        make(theirs, 1), make(mine, 2)
+        for p in (mock.patch.object(online.userdb, "CARDS_DB_PATH", theirs), mock.patch.object(online, "REAL_LIST", 20), mock.patch.object(sync, "PIECE", 300)):
+            p.start()
+            self.addCleanup(p.stop)
+        self.assertEqual(send(), (False, None))  # not matched: nothing goes out
+        sync.save(dict(key=self.key))
+        self.assertEqual((send(), price()), ((True, None), 2))
+        self.assertEqual(os.path.getmtime(theirs), os.path.getmtime(mine))
+        self.assertEqual(send(), (False, None))  # the same already
+        for broken in (dict(n=3), dict(more="CREATE VIEW v AS SELECT 1;")):
+            make(mine, 3, **broken)
+            self.assertEqual((send(), price()), ((False, "failed"), 2))
+        with open(mine, "wb") as f:
+            f.write(os.urandom(5000))
+        self.assertEqual((send(), price()), ((False, "failed"), 2))
+        self.assertFalse(sync.send_list(mine))  # and it does not try again every minute
+        self.assertEqual(sorted(f for f in os.listdir(d) if f.startswith("cards.db")), ["cards.db"])
+        online.start(online.invite("Bob"), "a long password")  # a friend's PC may not
+        make(mine, 9)
+        sync.save(dict(key=online.pc_key(2)))
+        self.assertEqual((send(), price()), ((False, None), 2))
+        with open(mine, "rb") as f, self.assertRaises(UserDBError):
+            self.call(online.pc_key(2), "2?mark=" + "a" * 64 + "&at=0&all=9&made=1", f.read(9))
 
     def test_faults(self):
         self.add(self.pc, "Opt", 4)

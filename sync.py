@@ -2,6 +2,7 @@
 
 The web app on the PC does it, in the background: it remembers what both sides looked like when they last matched.
 Only one side changed since: the other side gets a copy. Both changed: nothing is touched, and a page asks which one is right.
+The card list (cards.db: prices and sets, made by Update Prices) only goes from the PC to the website.
 Each write first checks, inside the same transaction, that the side being written still is what it was thought to be.
 """
 import hashlib
@@ -16,7 +17,7 @@ from collections import Counter
 from contextlib import closing
 
 import userdb
-from userdb import UserDB, UserDBError
+from userdb import CARDS_DB_PATH, UserDB, UserDBError
 
 SITE = os.environ.get("CARDS_SITE") or "https://zerkie.pythonanywhere.com"
 PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data", "website.json")  # holds the key: never in Git
@@ -25,6 +26,8 @@ OWN_META = "role_cache_stamp"
 LOOK, REST = 5, 60  # seconds between looks at this PC's file, and at the website
 KEEP = 10  # backups made before the website changed this PC
 MOST = 100_000_000  # bytes, unpacked
+PIECE = 2_000_000  # bytes of the packed card list sent at once
+TRY_AGAIN = 3600  # seconds, when sending the card list did not work
 
 
 # ---- one side's cards and decks as text (used here and on the website)
@@ -217,9 +220,45 @@ def step(path, keep=None):
         return did
 
 
+LIST = dict(stamp=None, mark=None, wait=0.0, says=None)  # this PC's cards.db as last seen, and what the page says about it
+
+
+def file_mark(path):
+    with open(path, "rb") as f:
+        return hashlib.file_digest(f, "sha256").hexdigest()
+
+
+def send_list(cards_db=CARDS_DB_PATH):
+    """After Update Prices: the website gets the same card list. Returns True when it was sent."""
+    key = load().get("key")
+    if not key or time.monotonic() < LIST["wait"] or not os.path.exists(cards_db):
+        return False
+    LIST["wait"] = time.monotonic() + TRY_AGAIN  # taken back below when all is well
+    try:
+        there = json.loads(call(key, 0))
+        st = os.stat(cards_db)
+        if LIST["stamp"] != (st.st_mtime_ns, st.st_size):
+            LIST.update(stamp=(st.st_mtime_ns, st.st_size), mark=file_mark(cards_db))
+        sent = bool(there["owner"] and there["list"] != LIST["mark"])
+        if sent:
+            LIST["says"] = "sending"
+            with open(cards_db, "rb") as f:
+                data = f.read()
+            name, packed = hashlib.sha256(data).hexdigest(), zlib.compress(data)
+            pieces = range(0, len(packed), PIECE)
+            for i in pieces:
+                call(key, f"2?mark={name}&at={i}&all={len(packed)}&made={int(st.st_mtime)}", packed[i:i + PIECE])
+        LIST.update(wait=0.0, says=None)
+        return sent
+    except Exception as e:  # noqa: BLE001
+        LIST["says"] = "failed"
+        print(f"Sending the card list: {e}")
+        return False
+
+
 def state():
     s = load()
-    return dict(on=bool(s.get("key")), name=s.get("name"), site=SITE, ask=s.get("ask"), error=s.get("error"), at=s.get("at"))
+    return dict(list=LIST["says"], on=bool(s.get("key")), name=s.get("name"), site=SITE, ask=s.get("ask"), error=s.get("error"), at=s.get("at"))
 
 
 def page(path, said):
@@ -283,6 +322,7 @@ def run(path):
         # a change here goes out once the file is quiet; the website is looked at every minute
         if time.monotonic() - last > REST or (now != done and now == before and time.monotonic() - last > LOOK):
             tried(path)
+            send_list()
             done, last = _stamp(path), time.monotonic()
         before = now
         time.sleep(LOOK)

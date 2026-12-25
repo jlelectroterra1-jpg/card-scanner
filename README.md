@@ -426,7 +426,8 @@ tunnel for this app. The PC must be on and awake. The plain home address is not 
 **As a website, without your PC (online.py, on PythonAnywhere):** everybody signs in with a name and password and has only their own decks
 and cards. Scanning, adding, editing, building decks and the swaps already found all work there; asking Claude for new swaps and test games need the PC.
 **Matching with the PC (sync.py):** on the PC, open the website and press **Match with my PC**. While the web app runs on the PC, a change on one side shows
-on the other within about a minute. If both changed, nothing is touched until you choose which one is right (Website, on the decks page); a backup is made first. `python online.py invite Sam` makes a link with which Sam picks a
+on the other within about a minute. If both changed, nothing is touched until you choose which one is right (Website, on the decks page); a backup is made first. After **Update Prices**, the new prices and
+sets go to the website too (only from the PC of the first account, because everybody on the website uses the same card list). `python online.py invite Sam` makes a link with which Sam picks a
 password (again for the same name: a new password); `python online.py load Sam` copies this PC's decks and cards into that account while it is still empty;
 `python online.py` tries it on http://localhost:8780. Accounts and everybody's cards are in data/online (never in Git); passwords are kept scrambled.
 
