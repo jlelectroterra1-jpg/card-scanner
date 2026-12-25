@@ -35,10 +35,10 @@ const state = {
 };
 
 // The web app on your PC opens this page with #pc=<its address> (and &done=<moment>: it has the cards up to then).
-// What comes after the # stays on the phone. Only an address on your own network or your own Tailscale is accepted.
+// What comes after the # stays on the phone. Only an address on your own network, your own Tailscale or the card website itself is accepted.
 {
   const said = new URLSearchParams(location.hash.slice(1)), pc = said.get("pc") || "", done = parseInt(said.get("done"), 36);
-  if (/^http:\/\/(localhost|127\.0\.0\.1|10(\.\d+){3}|192\.168(\.\d+){2}|172\.(1[6-9]|2\d|3[01])(\.\d+){2})(:\d+)?$|^https:\/\/[a-z0-9-]+\.[a-z0-9-]+\.ts\.net$/.test(pc)) store.set("pc", pc);
+  if (/^http:\/\/(localhost|127\.0\.0\.1|10(\.\d+){3}|192\.168(\.\d+){2}|172\.(1[6-9]|2\d|3[01])(\.\d+){2})(:\d+)?$|^https:\/\/[a-z0-9-]+\.[a-z0-9-]+\.ts\.net$|^https:\/\/zerkie\.pythonanywhere\.com$/.test(pc)) store.set("pc", pc);
   if (done) {
     state.entries = state.entries.filter(e => e.t > done);
     store.set("entries", state.entries);
@@ -443,7 +443,7 @@ function renderAll() {
   const e = state.entries[state.entries.length - 1];
   $("last").classList.toggle("hidden", !e);
   $("send-btn").classList.toggle("hidden", !e || !store.get("pc"));
-  $("send-btn").textContent = `Send ${state.entries.length} to my PC`;
+  $("send-btn").textContent = `Send ${state.entries.length} to my ${store.get("pc")?.endsWith(".pythonanywhere.com") ? "cards" : "PC"}`;
   if (video.videoWidth) layoutGuide(); // the button makes the picture a little smaller
   if (!e) return;
   $("last-img").src = e.img_small;

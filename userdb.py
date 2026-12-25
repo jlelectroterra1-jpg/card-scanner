@@ -313,6 +313,8 @@ def migrate(conn, path=None, migrations=None):
 
 
 class UserDB:
+    journal = "WAL"  # online.py sets DELETE: WAL needs a real local disk
+
     def __init__(self, path=USER_DB_PATH, migrations=None):
         self.path = path
         os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
@@ -320,7 +322,7 @@ class UserDB:
         self.conn = sqlite3.connect(path, isolation_level=None, check_same_thread=False)
         self.conn.row_factory = sqlite3.Row
         self.conn.execute("PRAGMA foreign_keys = ON")
-        self.conn.execute("PRAGMA journal_mode = WAL")
+        self.conn.execute(f"PRAGMA journal_mode = {self.journal}")
         self.conn.execute("PRAGMA synchronous = FULL")
         try:
             self.applied = migrate(self.conn, path, migrations)

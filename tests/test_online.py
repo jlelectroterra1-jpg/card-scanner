@@ -18,9 +18,9 @@ class OnlineTests(unittest.TestCase):
     def setUp(self):
         d = tempfile.TemporaryDirectory()
         self.addCleanup(d.cleanup)
-        p = mock.patch.object(online, "HOME", d.name)
-        p.start()
-        self.addCleanup(p.stop)
+        for p in (mock.patch.object(online, "HOME", d.name), mock.patch.object(online.userdb, "BACKUP_DIR", os.path.join(d.name, "backups"))):
+            p.start()
+            self.addCleanup(p.stop)
 
     def ask(self, path, said=None, cookie="", **more):
         path, _, query = path.partition("?")
@@ -65,7 +65,7 @@ class OnlineTests(unittest.TestCase):
         with mock.patch.object(online, "TRY_SECONDS", -1):
             self.assertEqual(self.ask("/api/in", dict(name="Sam", password="a long password"))[0], 200)
 
-    def test_only_your_own_cards_and_only_looking(self):
+    def test_only_your_own_cards(self):
         a, b = self.join("Ann"), self.join("Bob")
         db = online.UserDB(online.cards_of(1))
         db.create_deck("Ann's secret deck")
@@ -76,8 +76,11 @@ class OnlineTests(unittest.TestCase):
         self.assertEqual([d["name"] for d in self.ask("/api/decks", cookie=a)[1]], ["Ann's secret deck"])
         self.assertEqual(self.ask("/api/decks", cookie=b)[1], [])
         self.assertEqual(self.ask("/api/deck/1", cookie=b)[0], 404)
-        for what in ("delete", "swap", "say", "scan", "build", "phones"):
-            self.assertEqual(self.ask(f"/api/{what}/1", dict(do="apart", name="Ann's secret deck"), a)[0], 404, what)
+        for what in ("delete", "decks", "cards", "scan", "build", "swap"):
+            self.assertEqual(self.ask(f"/api/{what}/1", dict(do="apart", name="Ann's secret deck"))[0], 401, what)
+        self.assertEqual(self.ask("/api/delete/1", dict(do="apart", name="Ann's secret deck"), b)[0], 409)
+        for what in ("say", "replace", "weaker", "test", "phones"):  # these need the PC
+            self.assertEqual(self.ask(f"/api/{what}/1", dict(text="x", do="code"), a)[0], 404, what)
         for path in ("/people.db", "/1.db", "/../data/user.db", "/api/jobs/1", "/qr.png"):
             self.assertEqual(self.ask(path, cookie=a)[0], 404, path)
         for bad in ("https://evil.example", "http://cards.example"):
@@ -94,6 +97,56 @@ class OnlineTests(unittest.TestCase):
         online.load("ann", source)
         self.assertEqual([[d["name"] for d in self.ask("/api/decks", cookie=x)[1]] for x in (a, b)], [["From the PC"], []])
         self.assertRaises(online.No, online.load, "Nobody", source)
+        self.assertRaises(online.No, online.load, "Ann", source)  # never over cards that are there
+
+    def test_making_a_collection_and_a_deck_by_hand(self):
+        a, b = self.join("Ann"), self.join("Bob")
+        do = lambda what, n=0, **said: self.ask(f"/api/{what}/{n}", said, a)[:2]  # noqa: E731
+        mine = lambda: {c["name"]: (c["qty"], c["free"]) for c in self.ask("/api/collection", cookie=a)[1]["cards"]}  # noqa: E731
+        ring = self.ask("/api/find?search=sol+ring", cookie=a)[1][0]
+        self.assertEqual((ring["name"], ring["owned"], ring["lead"]), ("Sol Ring", 0, False))
+        self.assertEqual(self.ask("/api/find?search=%25", cookie=a)[1], [])  # a wildcard is just a letter
+        self.assertIn(ring["id"], [v["id"] for v in self.ask("/api/versions?name=Sol+Ring", cookie=a)[1]])
+        self.assertEqual(do("cards", do="add", id=ring["id"], finish="nonfoil", qty=2)[0], 200)
+        for bad in (0, -1, "2", 10**6):
+            self.assertEqual(do("cards", do="add", id=ring["id"], qty=bad)[0], 400)
+        item = self.ask("/api/collection", cookie=a)[1]["cards"][0]["item"]
+        self.assertEqual(do("cards", do="set", item=item, was=5, qty=1)[0], 409)  # an old page
+        self.assertEqual(do("cards", do="set", item=item, was=2, qty=1)[0], 200)
+        self.assertEqual(mine(), {"Sol Ring": (1, 1)})
+
+        status, made = do("decks", do="new", name="Elves", list="Commander\n1 Marwyn, the Nurturer\nDeck\n1 Sol Ring\n3 Forest\n1 Not A Real Card", own=True)
+        self.assertEqual((status, made["unknown"]), (200, ["Not A Real Card"]))
+        n = made["deck"]
+        self.assertEqual(mine(), {"Sol Ring": (1, 0), "Marwyn, the Nurturer": (1, 0), "Forest": (3, 0)})  # the Sol Ring you had is used, not a second one
+        cards = lambda: {c["name"]: (g["name"], c["qty"]) for g in self.ask(f"/api/deck/{n}", cookie=a)[1]["groups"] for c in g["cards"]}  # noqa: E731
+        start = cards()
+        self.assertIn("already", do("decks", n, do="add", id=ring["id"])[1]["error"])
+        self.assertEqual(do("cards", do="set", item=item, was=1, qty=0)[0], 409)  # it is in a deck
+        undo = do("decks", n, do="out", id=ring["id"], name="Sol Ring")[1]["undo"]
+        self.assertNotIn("Sol Ring", cards())
+        self.assertEqual(mine()["Sol Ring"], (1, 1))
+        self.assertEqual(do("decks", n, do="undo", undo=undo)[0], 200)
+        self.assertEqual((cards(), mine()["Sol Ring"]), (start, (1, 0)))
+        self.assertEqual(do("decks", n, do="undo", undo=undo)[0], 409)  # only once the deck is what it was after the change
+        elf = next(c for c in self.ask("/api/find?search=ezuri+renegade", cookie=a)[1])
+        self.assertEqual(do("decks", n, do="lead", id=ring["id"])[0], 409)
+        self.assertEqual(do("decks", n, do="lead", id=elf["id"])[0], 200)
+        self.assertEqual((cards()[elf["name"]][0], cards()["Marwyn, the Nurturer"][0]), ("Commander", "Creature"))
+        self.assertEqual(do("decks", do="new", name="Bad", list="nothing here at all")[0], 409)
+        self.assertEqual(len(self.ask("/api/decks", cookie=a)[1]), 1)
+
+        text = "\ufeffName,Set code,Collector number,Foil,Quantity,Scryfall ID\nSol Ring,,,normal,4,%s\nWho Knows,,,normal,1,\n" % ring["id"]
+        self.assertEqual(do("cards", do="look", text=text)[1], dict(cards=4, before=False, unknown=["Who Knows"]))
+        self.assertEqual(do("cards", do="file", text=text)[1], dict(added=4))
+        self.assertEqual(do("cards", do="file", text=text)[0], 409)  # not twice by accident
+        self.assertEqual(mine()["Sol Ring"], (5, 4))
+        for _ in range(5):
+            extra = do("decks", do="new", name="Gone", list="1 Island")[1]["deck"]
+            self.assertEqual(do("delete", extra, do="apart", name="Gone")[0], 200)
+        self.assertEqual(len(os.listdir(online.userdb.BACKUP_DIR)), online.BACKUPS)
+        self.assertEqual((self.ask("/api/decks", cookie=b)[1], self.ask("/api/collection", cookie=b)[1]["count"]), ([], 0))
+        self.assertFalse([f for f in os.listdir(online.HOME) if f.endswith(("-wal", "-shm"))])
 
 
 if __name__ == "__main__":

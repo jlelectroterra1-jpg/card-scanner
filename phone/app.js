@@ -1,6 +1,6 @@
-// Pages: #/ (all decks), #/cards (your collection), #/build (pick a commander), #/build/Name (the deck you could make), #/brackets, #/deck/7 (overview), #/deck/7/swaps, #/deck/7/cards, #/deck/7/test, #/scan, #/phone (on the PC: let a phone in), #/join (on a phone that is not in yet). As a website (online.py) you only look: #/in signs you in, #/new/code makes your account. The PC answers /api/...; a deck only changes when you press a button that says Swap.
+// Pages: #/ (all decks), #/cards (your collection), #/build (pick a commander), #/build/Name (the deck you could make), #/brackets, #/deck/7 (overview), #/deck/7/swaps, #/deck/7/cards, #/deck/7/test, #/scan, #/add (a card to your collection), #/deck/7/add (to a deck), #/new-deck, #/phone (on the PC: let a phone in), #/join (on a phone that is not in yet). As a website (online.py): #/in signs you in, #/new/code makes your account, and what needs the PC (Claude, test games) is left out. The PC answers /api/...; a deck only changes when you press a button that says Swap.
 const app = document.getElementById("app"), big = document.getElementById("big");
-const ONLINE = document.documentElement.classList.contains("online");  // the website: no PC behind it, only looking
+const ONLINE = document.documentElement.classList.contains("online");  // the website: no PC behind it
 const pictureOf = (id) => !id ? "" : ONLINE ? `https://cards.scryfall.io/normal/front/${id[0]}/${id[1]}/${id}.jpg` : `/img/${id}`;
 const COLOURS = { W: ["White", "#f5ecca"], U: ["Blue", "#64a5f0"], B: ["Black", "#96829b"], R: ["Red", "#f06e5a"], G: ["Green", "#5fc37d"] };
 const TYPES = { Land: ["Lands", "#b89b6c"], Creature: ["Creatures", "#4fb477"], Sorcery: ["Sorceries", "#e8604c"], Instant: ["Instants", "#4d9be6"],
@@ -18,7 +18,7 @@ const ICONS = { decks: "M12 3 3 8l9 5 9-5zM3 12l9 5 9-5M3 16l9 5 9-5", star: "m1
   scan: "M4 8V4h4M16 4h4v4M20 16v4h-4M8 20H4v-4M8 8h8v8H8z",
   refresh: "M20 11a8 8 0 1 0-2 6M20 4v7h-7",
   build: "M14 4a5 5 0 0 0-1 6l-9 8 2 2 8-9a5 5 0 0 0 6-6l-3 3-3-1-1-3z", lock: "M5 11h14v10H5zM8 11V7a4 4 0 0 1 8 0v4", home: "M3 11 12 4l9 7M6 9v11h12V9",
-  undo: "M4 9h10a6 6 0 0 1 0 12H8M4 9l5-5M4 9l5 5" };
+  plus: "M12 5v14M5 12h14", minus: "M5 12h14", undo: "M4 9h10a6 6 0 0 1 0 12H8M4 9l5-5M4 9l5 5" };
 const icon = (name) => `<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="${ICONS[name]}"/></svg>`;
 const refresh = `<button class="refresh" data-refresh aria-label="Refresh">${icon("refresh")}</button>`;
 const badge = (b) => b.number ? `<i class="level b${b.number}">${b.label}</i>` : "";
@@ -49,15 +49,15 @@ function donut(parts, middle, under) {
 
 const nav = (links, on) => `<nav class="tabs">${links.map(([href, name, pic]) =>
   `<a href="${href}" ${href === on ? 'aria-current="page"' : ""}>${icon(pic)}${name}</a>`).join("")}</nav>`;
-const PAGES = [["#/", "Decks", "decks"], ["#/cards", "Cards", "cards"], ["#/scan", "Scan", "scan"], ["#/build", "Build", "build"]].slice(0, ONLINE ? 2 : 4);
+const PAGES = [["#/", "Decks", "decks"], ["#/cards", "Cards", "cards"], ["#/scan", "Scan", "scan"], ["#/build", "Build", "build"]];
 const outside = () => /^#\/(join|in|new)\b/.test(location.hash);  // not signed in or connected yet
 function drawBar() {
-  const at = location.hash, on = PAGES.slice(1).find(([href]) => at.startsWith(href)) || PAGES[0], bar = document.getElementById("bar");
+  const at = location.hash, on = PAGES.slice(1).find(([href]) => at.replace("#/add", "#/cards").startsWith(href)) || PAGES[0], bar = document.getElementById("bar");
   bar.hidden = outside();
   bar.innerHTML = PAGES.map((p) => `<a href="${p[0]}" ${p === on ? 'aria-current="page"' : ""}>${icon(p[2])}${p[1]}</a>`).join("");
 }
 const tile = (d) => `<a class="art" href="#/deck/${d.id}" style="${art(d.art)}">
-  ${d.swaps && !ONLINE ? `<span class="chip" title="${d.swaps} swaps saved">${icon("saved")}${d.swaps}</span>` : ""}
+  ${d.swaps ? `<span class="chip" title="${d.swaps} swaps saved">${icon("saved")}${d.swaps}</span>` : ""}
   <b>${esc(d.name)}</b><span class="line"><span class="gold">${esc(d.value)}</span>${dots(d.colours)}</span></a>`;
 
 async function brackets() {
@@ -80,7 +80,7 @@ const choose = (key, name, options) => `<select data-find="${key}" aria-label="$
   `<option value="${v}" ${find[key] === v ? "selected" : ""}>${says}</option>`).join("")}</select>`;
 const searchBox = (f, says) => `<label class="find">${icon("search")}<input type="search" data-find="search" value="${esc(f.search)}" placeholder="${says}" aria-label="${says}" autocomplete="off" autocorrect="off" enterkeyhint="search"></label>
   <div class="colours">${Object.entries(PIPS).map(([c, [name, colour]]) => `<button data-colour="${c}" aria-label="${name}" aria-pressed="${f.colour === c}" style="background:${colour}">${c === "M" ? "" : c}</button>`).join("")}</div>`;
-const cardsPage = () => `<div class="top"><h1>My cards</h1>${refresh}</div>
+const cardsPage = () => `<div class="top"><h1>My cards</h1><a class="pill" href="#/add">${icon("plus")}Add</a>${refresh}</div>
   ${searchBox(find, "Find a card")}
   <div class="choices">${choose("show", "Show", [["", "All cards"], ["spare", "Free cards"], ["decks", "In a deck"]])}${
     choose("type", "Type", [["", "All types"], ...Object.entries(TYPES).filter(([t]) => t !== "Other").map(([t, [name]]) => [t, name])])}${
@@ -90,7 +90,7 @@ const ownTile = (c) => {
   const where = c.decks.length ? `In ${c.decks.join(", ")}${c.free ? ` · ${c.free} free` : ""}` : "Free";
   return picture(pictureOf(c.id), c.name, `${esc(c.name.split(" // ")[0])}<br><span class="gold">${esc(c.price)}</span><br><span class="${c.free ? "have" : "soft"}">${esc(where)}</span>`,
     (c.qty > 1 ? `<span class="badge">×${c.qty}</span>` : "") + (c.finish === "nonfoil" ? "" : `<span class="badge gc">${c.finish === "foil" ? "Foil" : "Etched"}</span>`))
-    .replace("data-name=", `data-where="${esc(`${c.set}. ${where}`)}" data-name=`);
+    .replace("data-name=", `data-item="${c.item}" data-qty="${c.qty}" data-where="${esc(`${c.set}. ${where}`)}" data-name=`);
 };
 async function look(more) {
   const now = ++looked, box = document.getElementById("mine"), from = more ? box.children.length : 0;
@@ -173,11 +173,11 @@ async function scan() {
     ${cards.length ? `<h2 class="group">${n} card${n === 1 ? "" : "s"} to add</h2>
       ${spare ? `<p class="gap"><button class="pill" data-scan="spare">${icon("no")}Take out the ${spare} I have</button></p>` : ""}
       <div class="cards">${cards.map((c) => `<div class="scanned">${c.name ? picture(pictureOf(c.id), c.name, `${esc(c.name.split(" // ")[0])}<br><span class="soft">${esc(c.set)}</span> ${esc(c.price)}`,
-        c.finish === "nonfoil" ? "" : `<span class="badge gc">${c.finish === "foil" ? "Foil" : "Etched"}</span>`) : '<p class="soft">This PC does not know this card yet. Run Update Prices.</p>'}
+        c.finish === "nonfoil" ? "" : `<span class="badge gc">${c.finish === "foil" ? "Foil" : "Etched"}</span>`) : `<p class="soft">${ONLINE ? "This card is too new. Try again later." : "This PC does not know this card yet. Run Update Prices."}</p>`}
         ${c.name ? `<span class="${HAVE[c.have][1]}">${HAVE[c.have][0]}</span>` : ""}<button class="plain" data-scan="out" data-card="${esc(code(c))}">${icon("no")}Take out</button></div>`).join("")}</div>
       <button class="go sticky" data-scan="add" ${n ? "" : "disabled"}>${icon("yes")}Add ${n} to my collection</button>
       <a class="plain" href="${esc(open)}">${icon("scan")}Scan more</a>`
-    : `<div class="empty">${icon("scan")}<b>Scan cards with your phone</b><ol class="rules steps"><li>Press Open camera</li><li>Hold each card in the box</li><li>Press Send to my PC</li></ol>
+    : `<div class="empty">${icon("scan")}<b>Scan cards with your phone</b><ol class="rules steps"><li>Press Open camera</li><li>Hold each card in the box</li><li>Press Send to my ${ONLINE ? "cards" : "PC"}</li></ol>
       <a class="go" href="${esc(open)}">${icon("scan")}Open camera</a>${["localhost", "127.0.0.1"].includes(location.hostname)
         ? `<a class="pill" href="#/phone">${icon("phone")}On my phone</a>` : ""}</div>`}`;
 }
@@ -195,6 +195,136 @@ async function pressScan(b) {
   await show(true);
 }
 
+// ---- adding cards by name (to your collection, or to the deck in the address), and changing what you have
+let hits = [], hunted = 0, hunting = "", chosen = null, file = "";
+const change = (what, id, body) => get(`/api/${what}/${id}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+const addPage = (deck) => `<div class="top"><a class="refresh" href="${deck ? `#/deck/${deckId()}/cards` : "#/cards"}" aria-label="Back">${icon("back")}</a><h1>${deck ? `Add to ${esc(deck)}` : "Add cards"}</h1></div>
+  <label class="find">${icon("search")}<input type="search" id="hunt" value="${esc(hunting)}" placeholder="Type a card name" aria-label="Type a card name" autocomplete="off" autocorrect="off" enterkeyhint="search"></label>
+  <p class="count" id="found" role="status"></p><div class="cards" id="hits"></div>
+  ${deck ? "" : `<div id="ways"><a class="plain" href="#/scan">${icon("scan")}Scan them</a>
+    <label class="plain">${icon("down")}From ManaBox (CSV file)<input type="file" id="file" accept=".csv,text/csv" hidden></label><div id="filed"></div></div>`}`;
+async function hunt() {
+  const now = ++hunted, words = hunting.trim(), box = document.getElementById("hits");
+  const found = words.length > 1 ? await get(`/api/find?${new URLSearchParams({ search: words })}`) : [];
+  if (now !== hunted || !box.isConnected) return;
+  hits = found;
+  document.getElementById("found").textContent = words.length > 1 && !hits.length ? "No cards found" : "";
+  document.getElementById("ways")?.toggleAttribute("hidden", !!hits.length);
+  box.innerHTML = hits.map((c, i) => picture(pictureOf(c.id), c.name, `${esc(c.name.split(" // ")[0])}<br><span class="${c.free ? "have" : "soft"}">${c.owned ? `You have ${c.owned}${c.free ? `, ${c.free} free` : ""}` : "Not owned"}</span>`)
+    .replace("data-name=", `data-hit="${i}" data-name=`)).join("");
+}
+const FOILS = { nonfoil: "Normal", foil: "Foil", etched: "Etched" };
+const editBox = (html) => { document.getElementById("edit").innerHTML = html; };
+const editButton = (what, pic, text, style = "plain") => `<button class="${style}" data-edit="${what}">${icon(pic)}${text}</button>`;
+async function pickCard(c) {
+  chosen = { ...c, qty: 1 };
+  enlarge(pictureOf(c.id), c.name);
+  if (deckId()) return editBox(editButton("in", "plus", "Add to the deck", "go") + (c.lead ? editButton("lead", "star", "Make it the commander") : ""));
+  editBox('<p class="busy">Looking up the versions…</p>');
+  const all = await get(`/api/versions?${new URLSearchParams({ name: c.name })}`);
+  if (chosen?.name !== c.name || !big.open) return;
+  chosen.all = all;
+  editBox(`<div class="choices"><select id="version" aria-label="Which version">${all.map((v, i) => `<option value="${i}">${esc(v.set)} ${esc(v.name)}</option>`).join("")}</select></div>
+    <div class="choices"><select id="foil" aria-label="Normal or foil"></select></div>${stepper(1)}${editButton("own", "yes", "Add to my cards", "go")}`);
+  drawVersion();
+}
+const stepper = (n) => `<div class="stepper"><button data-edit="less" aria-label="One less">${icon("minus")}</button><b id="qty" role="status">${n}</b><button data-edit="more" aria-label="One more">${icon("plus")}</button></div>`;
+function drawVersion() {
+  const v = chosen.all[document.getElementById("version").value], foil = document.getElementById("foil");
+  big.querySelector("img").src = pictureOf(v.id);
+  foil.innerHTML = v.finishes.map(([f, price]) => `<option value="${f}">${FOILS[f]} ${esc(price)}</option>`).join("");
+}
+function editBar(card) {  // under a card you have, or one in a deck
+  chosen = null;
+  if (card.item) {
+    chosen = { item: +card.item, was: +card.qty, qty: +card.qty, name: card.name };
+    editBox(`<p class="soft">How many do you have?</p>${stepper(card.qty)}<button class="go" data-edit="set" disabled>${icon("yes")}Save</button>`);
+  } else if (card.in) {
+    chosen = { id: card.in, name: card.name };
+    editBox(("lead" in card ? editButton("lead", "star", "Make it the commander") : "") + editButton("out", "no", "Take out of the deck"));
+  }
+}
+async function pressEdit(b) {
+  if (!b) return;
+  const what = b.dataset.edit, c = chosen;
+  if (what === "less" || what === "more") {
+    c.qty = Math.min(999, Math.max(c.item ? 0 : 1, c.qty + (what === "more" ? 1 : -1)));
+    document.getElementById("qty").textContent = c.qty;
+    const save = big.querySelector("[data-edit=set]");
+    if (save) save.disabled = c.qty === c.was;
+    return;
+  }
+  big.querySelector("#swap > .strong")?.remove();  // what went wrong last time
+  b.disabled = true;
+  try {
+    if (what === "own") {
+      const v = c.all[document.getElementById("version").value];
+      await change("cards", 0, { do: "add", id: v.id, finish: document.getElementById("foil").value, qty: c.qty });
+      big.close();
+      toast(`Added ${c.qty > 1 ? `${c.qty} × ` : ""}${c.name}`);
+      return hunt();
+    }
+    if (what === "set") {
+      await change("cards", 0, { do: "set", item: c.item, was: c.was, qty: c.qty });
+      big.close();
+      toast(c.qty ? `You have ${c.qty} × ${c.name}` : `${c.name} is out of your collection`);
+      return look();
+    }
+    const id = deckId(), { undo } = await change("decks", id, { do: what === "in" ? "add" : what, id: c.id, name: c.name });
+    big.close();
+    const redo = () => document.getElementById("hits") ? hunt() : show(true);
+    if (id === deckId()) await redo();
+    toast(what === "out" ? `${c.name} is out` : what === "lead" ? `${c.name} leads the deck` : `${c.name} is in the deck`, "Undo", () =>
+      change("decks", id, { do: "undo", undo }).then(() => { toast("Undone"); if (id === deckId()) return redo(); }).catch(fail));
+  } finally { b.disabled = false; }
+}
+const newDeckPage = () => `<div class="top"><a class="refresh" href="#/" aria-label="All decks">${icon("back")}</a><h1>New deck</h1></div>
+  <form id="newdeck" class="panel say"><label for="deckname">${icon("edit")}Name</label><input id="deckname" name="called" maxlength="60" autocomplete="off" required>
+    <label for="list">${icon("cards")}Card list</label><textarea id="list" name="list" rows="7" placeholder="1 Sol Ring&#10;1 Command Tower&#10;10 Forest"></textarea><p class="soft">Paste a list, or leave it empty.</p>
+    <label class="tick"><input type="checkbox" name="own" checked> I have these cards</label><p class="soft">New ones join your collection.</p>
+    <button class="go">${icon("yes")}Make the deck</button></form>`;
+app.addEventListener("submit", async (e) => {
+  if (e.target.id !== "newdeck") return;
+  e.preventDefault();
+  const b = e.target.querySelector("button"), f = e.target.elements;
+  b.disabled = true;
+  try {
+    const { deck, unknown } = await change("decks", 0, { do: "new", name: f.called.value, list: f.list.value, own: f.own.checked });
+    location.replace(f.list.value.trim() ? `#/deck/${deck}/cards` : `#/deck/${deck}/add`);
+    toast(unknown.length ? `Not found: ${unknown.join(", ")}` : "Deck made");
+  } catch (err) { b.disabled = false; fail(err); }
+});
+app.addEventListener("input", (e) => {
+  if (e.target.id !== "hunt") return;
+  hunting = e.target.value;
+  clearTimeout(typing);
+  typing = setTimeout(() => document.getElementById("hits") && hunt().catch(fail), 250);
+});
+big.addEventListener("change", (e) => { if (e.target.id === "version") drawVersion(); });
+app.addEventListener("change", async (e) => {  // a ManaBox file: say what is in it first
+  if (e.target.id !== "file" || !e.target.files[0]) return;
+  const box = document.getElementById("filed");
+  try {
+    file = await e.target.files[0].text();
+    e.target.value = "";
+    box.innerHTML = '<p class="busy">Reading the file…</p>';
+    const r = await change("cards", 0, { do: "look", text: file });
+    box.innerHTML = `<section class="panel"><p class="count"><b>${r.cards.toLocaleString("en")} cards</b></p>${r.before ? '<p class="strong">You added this file before. Adding it again counts them twice.</p>' : ""}
+      ${r.unknown.length ? `<p class="soft">Not found: ${esc(r.unknown.join(", "))}</p>` : ""}<button class="go" data-file="${r.before ? "again" : "add"}">${icon("yes")}Add ${r.before ? "them again" : "them"}</button></section>`;
+  } catch (err) { box.innerHTML = ""; fail(err); }
+});
+app.addEventListener("click", async (e) => {
+  const b = e.target.closest("[data-file]");
+  if (!b) return;
+  b.disabled = true;
+  try {
+    const { added } = await change("cards", 0, { do: "file", text: file, again: b.dataset.file === "again" });
+    file = "";
+    location.hash = "#/cards";
+    toast(`${added.toLocaleString("en")} cards added`);
+  } catch (err) { b.disabled = false; fail(err); }
+});
+
 let asked = false;  // two-card combos are looked up once per visit, for new or changed decks
 async function home() {
   const decks = await get("/api/decks"), order = [2, 3, 4, 5, 0];
@@ -204,11 +334,12 @@ async function home() {
     get("/api/combos").then((c) => c.allowed && /^(#\/)?$/.test(location.hash) && show(true)).catch(() => {});
   }
   const here = !ONLINE && ["localhost", "127.0.0.1"].includes(location.hostname);
+  const make = `<a class="${decks.length ? "plain" : "go"}" href="#/new-deck">${icon("plus")}New deck</a>`;
   return `<div class="top"><h1>My decks</h1>${here ? `<a class="pill" href="#/phone">${icon("phone")}On my phone</a>` : ""}${refresh}</div>
     ${missing ? `<p class="soft gap">Still checking some decks for combos.</p>` : ""}
-    ${decks.length ? "" : `<div class="empty">${icon("decks")}<b>No decks yet</b>${ONLINE ? '<span class="soft">Soon you can add your own cards here.</span>' : `<a class="go" href="#/build">${icon("build")}Build one</a>`}</div>`}
+    ${decks.length ? "" : `<div class="empty">${icon("decks")}<b>No decks yet</b>${make}<a class="plain" href="#/add">${icon("cards")}Add my cards first</a></div>`}
     ${order.map((n) => decks.filter((d) => d.bracket.number === n)).filter((g) => g.length).map((g) => `<h2 class="group b${g[0].bracket.number}-text">${badge(g[0].bracket)}${esc(g[0].bracket.group)}</h2><div class="decks">${g.map(tile).join("")}</div>`).join("")}
-    ${decks.length ? `<a class="plain quiet" href="#/brackets">${icon("why")}What do the brackets mean?</a>` : ""}${ONLINE ? `<button class="plain quiet" data-out>${icon("lock")}Sign out</button>` : ""}`;
+    ${decks.length ? `${make}<a class="plain quiet" href="#/brackets">${icon("why")}What do the brackets mean?</a>` : ""}${ONLINE ? `<button class="plain quiet" data-out>${icon("lock")}Sign out</button>` : ""}`;
 }
 
 // ---- letting a phone in: the PC shows a number, the phone types it (or scans the square, which holds it)
@@ -293,11 +424,11 @@ const sayBar = (d) => { const job = d.jobs.say || {};
     ${job.busy ? `<p class="busy" data-step="say">${esc(job.step)}…</p><p class="soft">About 5 minutes. You can look around.</p>`
       : `<textarea id="said" rows="2" maxlength="500" placeholder="More lifelink, less mill…">${esc(drafts[d.id] ?? d.say.note)}</textarea>
     ${job.error ? `<p class="strong">${esc(job.error)}</p>` : ""}<div><span class="soft">${esc(d.say.label)}</span><button class="go">${icon("send")}Send</button></div>`}</form>`; };
-const swapsTab = (d) => `${sayBar(d)}${d.saved.map((s, i) => `<h2 class="group">${icon(i || s.label.startsWith("Go") ? "star" : "saved")}${esc(s.label)}</h2>
+const swapsTab = (d) => `${ONLINE ? "" : sayBar(d)}${d.saved.map((s, i) => `<h2 class="group">${icon(i || s.label.startsWith("Go") ? "star" : "saved")}${esc(s.label)}</h2>
     <p class="gap"><span class="chip ${s.fresh ? "" : "old"}">${icon(s.fresh ? "saved" : "warn")}${s.fresh ? `Saved ${esc(s.when)}` : "Deck changed since"}</span></p>
-    ${swapList(s.key, s.swaps)}`).join("") || `<p class="empty">${icon("swap")}<b>No swaps saved yet</b><span class="soft">Type what you want in the box above, then press Send.</span></p>`}
-  ${d.weaker.length ? `<h2 class="group">${icon("down")}Make it weaker</h2>` : ""}
-  ${d.weaker.map((w) => {
+    ${swapList(s.key, s.swaps)}`).join("") || `<p class="empty">${icon("swap")}<b>No swaps saved yet</b><span class="soft">${ONLINE ? "Claude only works on the PC. Swaps found there show here after a copy." : "Type what you want in the box above, then press Send."}</span></p>`}
+  ${d.weaker.length && !ONLINE ? `<h2 class="group">${icon("down")}Make it weaker</h2>` : ""}
+  ${(ONLINE ? [] : d.weaker).map((w) => {
     const job = d.jobs[`down:${w.number}`] || {}, ask = (text, style) => `<button class="${style}" data-weaker="${w.number}">${icon("swap")}${text}</button>`;
     return `<details class="panel weaker" data-down="${w.number}" ${opened === String(w.number) || job.busy ? "open" : ""}><summary>${badge(d.bracket)}${icon("right")}<i class="level b${w.number}">${w.label}</i>
         <b>Down to ${w.label}</b>${w.swaps.length ? `<span class="chip">${icon("saved")}${w.swaps.length}</span>` : ""}</summary>
@@ -373,7 +504,7 @@ const deletePanel = (d) => `<details class="why bin"><summary class="strong">${i
 
 const statsTab = (d) => {
   const most = Math.max(1, ...d.curve);
-  return `${d.saved.length && !ONLINE ? `<a class="plain see" href="#/deck/${d.id}/swaps">${icon("saved")}See ${d.saved[0].swaps.length} saved swaps</a>` : ""}<div class="panels">
+  return `${d.saved.length ? `<a class="plain see" href="#/deck/${d.id}/swaps">${icon("saved")}See ${d.saved[0].swaps.length} saved swaps</a>` : ""}<div class="panels">
     ${d.bracket.number ? bracketPanel(d) : ""}
     <section class="panel"><h2>Mana cost</h2><div class="bars">${d.curve.map((n, i) =>
       `<div>${n}<i style="height:${n / most * 110}px"></i>${i === 7 ? "7+" : i}</div>`).join("")}</div>
@@ -384,12 +515,12 @@ const statsTab = (d) => {
     <section class="panel" id="tokens"><h2>Tokens to bring</h2><p class="soft">Looking them up…</p></section>
     ${d.leaders.length ? `<section class="panel"><h2>Commander</h2><div class="commander">${d.leaders.map((c) =>
       picture(pictureOf(c.id), c.name)).join("")}</div></section>` : ""}
-  </div>${ONLINE ? "" : deletePanel(d)}`;
+  </div>${deletePanel(d)}`;
 };
 
-const cardsTab = (d) => d.groups.map((g) => `<h2>${esc((TYPES[g.name] || [g.name])[0])} (${g.count})</h2><div class="cards">${g.cards.map((c) =>
+const cardsTab = (d) => `<a class="plain" href="#/deck/${d.id}/add">${icon("plus")}Add cards</a>` + d.groups.map((g) => `<h2>${esc((TYPES[g.name] || [g.name])[0])} (${g.count})</h2><div class="cards">${g.cards.map((c) =>
   picture(pictureOf(c.id), c.name, `<span class="soft">${esc(c.price)}${c.foil ? " foil" : ""}${c.missing ? " · not owned" : ""}</span>`,
-    (c.qty > 1 ? `<span class="badge">×${c.qty}</span>` : "") + (c.changer ? '<span class="badge gc">Game Changer</span>' : ""))).join("")}</div>`).join("");
+    (c.qty > 1 ? `<span class="badge">×${c.qty}</span>` : "") + (c.changer ? '<span class="badge gc">Game Changer</span>' : "")).replace("data-name=", `data-in="${c.id}" ${c.lead ? "data-lead" : ""} data-name=`)).join("")}</div>`).join("");
 
 function fillTokens(x) {
   const tokens = document.getElementById("tokens");
@@ -502,18 +633,21 @@ addEventListener("scroll", () => { if (/^(#\/)?$/.test(location.hash) && app.que
 async function show(stay) {
   const now = ++shown, [, id, tab] = location.hash.match(/^#\/deck\/(\d+)(?:\/(\w+))?/) || [];
   if (big.open && stay !== true) big.close();
-  if (ONLINE && /^#\/(scan|build|phone|join|deck\/\d+\/(swaps|test))\b/.test(location.hash)) return location.replace("#/");  // not on the website yet
+  if (ONLINE && /^#\/(phone|join|deck\/\d+\/test)\b/.test(location.hash)) return location.replace("#/");  // not on the website yet
   let html, title = "My decks";
   takeScans();
   drawBar();
   const page = location.hash.split("/").slice(0, 3).join("/"), wait = stay !== true && setTimeout(() => now === shown && (app.innerHTML = loading), 250);  // quick answers show no loading page
   try {
-    if (/^#\/(in|new)\b/.test(location.hash)) [html, title] = [inPage(location.hash.startsWith("#/new")), "Sign in"];
+    if (/^#\/(in$|new\/)/.test(location.hash)) [html, title] = [inPage(location.hash.startsWith("#/new/")), "Sign in"];
     else if (location.hash.startsWith("#/join")) [html, title] = [joinPage(), "Connect this phone"];
     else if (location.hash === "#/phone") [html, title] = [await phonePage(), "On my phone"];
     else if (location.hash === "#/brackets") [html, title] = [await brackets(), "Brackets"];
     else if (location.hash === "#/scan") [html, title] = [await scan(), "Scan"];
     else if (location.hash === "#/cards") [html, title] = [cardsPage(), "My cards"];
+    else if (location.hash === "#/add") [html, title] = [addPage(), "Add cards"];
+    else if (location.hash === "#/new-deck") [html, title] = [newDeckPage(), "New deck"];
+    else if (id && tab === "add") [html, title] = [addPage((await get(`/api/deck/${id}`)).name), "Add cards"];
     else if (location.hash === "#/build") [html, title] = [await leadersPage(), "What can I build?"];
     else if (onBuild()) [html, title] = [ideaPage(decodeURIComponent(location.hash.slice(8))), "What can I build?"];
     else if (!id) html = await home();
@@ -525,7 +659,7 @@ async function show(stay) {
       title = d.name;
       html = `<header class="art hero ${tab ? "low" : ""}" style="${art(d.art)}"><a class="back" href="#/" aria-label="All decks">${icon("back")}</a>${refresh}${badge(d.bracket)}<h1>${esc(d.name)}</h1>
         <span class="line"><span>${d.count} cards <b class="gold">${esc(d.value)}</b></span>${dots(d.colours)}</span></header>
-        ${nav([[`#/deck/${id}`, "Deck", "chart"], [`#/deck/${id}/swaps`, "Swaps", "swap"], [`#/deck/${id}/cards`, "Cards", "cards"], [`#/deck/${id}/test`, "Test", "play"]].filter(([, name]) => !ONLINE || name === "Deck" || name === "Cards"),
+        ${nav([[`#/deck/${id}`, "Deck", "chart"], [`#/deck/${id}/swaps`, "Swaps", "swap"], [`#/deck/${id}/cards`, "Cards", "cards"], [`#/deck/${id}/test`, "Test", "play"]].filter(([, name]) => !ONLINE || name !== "Test"),
           `#/deck/${id}${cards ? "/cards" : swaps ? "/swaps" : test ? "/test" : ""}`)}${cards ? cardsTab(d) : swaps ? swapsTab(d) : test ? '<div id="test"><p class="busy">Shuffling…</p></div>' : statsTab(d)}`;
       if (!cards && !swaps && !test) get(`/api/tokens/${id}`).catch(() => ({ tokens: null })).then((x) => now === shown && fillTokens(x));
     }
@@ -538,6 +672,7 @@ async function show(stay) {
   app.innerHTML = html;
   if (stay !== true) scrollTo(0, page === "#/" || !page ? place : 0);  // back to the deck you were looking at
   if (id && !ONLINE) poll();
+  if (document.getElementById("hits")) hunt().catch(fail);
   if (location.hash === "#/cards") look().catch(fail);
   if (document.getElementById("leaders")) drawLeaders();
   if (document.getElementById("idea")) loadIdea().catch((e) => {
@@ -555,6 +690,7 @@ function enlarge(src, text, code, cut = "") {
   big.querySelector("p").textContent = text;
   [card, at] = [cut, 0];
   replacement();
+  document.getElementById("edit").innerHTML = "";
   if (!big.open) big.showModal();
 }
 app.addEventListener("click", async (e) => {
@@ -602,7 +738,9 @@ app.addEventListener("click", async (e) => {
   if (pic) {
     e.preventDefault();  // a picture inside a swap's label must not tick it
     const mine = !ONLINE && deckId() && !pic.dataset.by && !pic.closest(".swap") && cuts.has(pic.dataset.name);
+    if (pic.dataset.hit) return pickCard(hits[pic.dataset.hit]).catch(fail);
     enlarge(pic.dataset.big, pic.dataset.by ? `${pic.dataset.name}, made by ${pic.dataset.by}` : pic.dataset.where ? `${pic.dataset.name}. ${pic.dataset.where}` : pic.dataset.name, false, mine ? pic.dataset.name : "");
+    editBar(pic.dataset);
   } else if (b) {
     b.disabled = true;
     try {
@@ -654,6 +792,7 @@ app.addEventListener("change", (e) => {
 });
 app.addEventListener("toggle", (e) => { const n = e.target.dataset?.down; if (n && e.target.isConnected) opened = e.target.open ? n : opened === n ? "" : opened; }, true);
 big.addEventListener("click", async (e) => {
+  if (e.target.closest("#edit")) return pressEdit(e.target.closest("[data-edit]")).catch(fail);
   if (!e.target.closest("#swap")) return big.close();
   if (e.target.closest("details")) return;
   const b = e.target.closest("[data-do]"), job = jobs[`card:${card}`];

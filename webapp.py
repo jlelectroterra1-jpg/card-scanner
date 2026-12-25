@@ -27,6 +27,7 @@ import analyser
 import brackets
 import deckbuilder
 import deckrules
+import edits
 import phones
 import playtest
 from advisor import advisor_short, when
@@ -42,7 +43,7 @@ TOKENS_PATH = os.path.join(DATA, "tokens.json")
 PHONES_PATH = os.path.join(DATA, "phones.json")
 PORT = 8770
 SOME = 60  # cards of the collection sent at a time
-MAX_SAID = 200000  # bytes from the page: enough for 2,000 scanned cards
+MAX_SAID = 3000000  # bytes from the page: enough for a ManaBox file with 15,000 cards
 HEADERS = {"User-Agent": "HomeCardScanner/0.8", "Accept": "application/json"}
 IN_DECK = ("commander", "partner", "main")
 TYPES = ("Land", "Creature", "Planeswalker", "Battle", "Instant", "Sorcery", "Artifact", "Enchantment")
@@ -175,6 +176,10 @@ def act(path, what, deck_id, said):
         store = DeckStore(db)
         if what == "scan" and said.get("do") == "add":
             return dict(added=add_scanned(db, scanned(said)))
+        if what == "cards":
+            return edits.cards(db, store, said)
+        if what == "decks":
+            return edits.decks(db, store, deck_id, said)
         if not db.deck(deck_id):
             raise advisor.AdviceError("That deck is not here any more.")
         if what == "replace":
@@ -327,9 +332,15 @@ class Decks:
                 WHERE dc.collection_item_id IN ({",".join("?" * len(ids))}) GROUP BY dc.collection_item_id, d.id ORDER BY d.name""", ids):
             decks.setdefault(item, []).append((name, n))
         return dict(count=total["cards"], lots=total["lots"], value=self.money(total["value"]), cards=[dict(
-            id=r["scryfall_id"], name=r["card_name"], qty=r["quantity"], set=f"{r['set_code'].upper()} #{r['collector_number']}",
+            item=r["id"], id=r["scryfall_id"], name=r["card_name"], qty=r["quantity"], set=f"{r['set_code'].upper()} #{r['collector_number']}",
             finish=r["finish"], price=self.money(r["market_price"]) if r["market_price"] else "", decks=[n for n, _ in decks.get(r["id"], [])],
             free=max(0, r["quantity"] - sum(n for _, n in decks.get(r["id"], [])))) for r in store.rows(ids)])
+
+    def find(self, ask):
+        return edits.find(self.db, self.store, ask.get("search", ""))
+
+    def versions(self, ask):
+        return edits.versions(self.db, self.store, ask.get("name", "")[:200], self.money)
 
     def commanders(self):
         """The cards you own that can lead a deck: free ones first, and which decks the others are in."""
@@ -459,7 +470,8 @@ class Decks:
                      "companion": "Companion"}.get(r["role"]) or front_type(r["type_line"])
             groups.setdefault(title, []).append(dict(
                 id=r["scryfall_id"], name=r["name"], qty=r["qty"], price=self.money(r["price"]) if r["price"] else "",
-                foil=r["finish"] in ("foil", "etched"), changer=r["changer"], missing=r["ownership"] == "missing"))
+                foil=r["finish"] in ("foil", "etched"), changer=r["changer"], missing=r["ownership"] == "missing",
+                lead=r["role"] == "main" and edits.can_lead(r["type_line"], r["text"])))
         order = ["Commander", "Companion", "Creature", "Planeswalker", "Battle", "Instant", "Sorcery", "Artifact", "Enchantment",
                  "Other", "Land", "Sideboard", "Maybe"]
         found = brackets.of_decks(self.db.conn, deck_id).get(deck_id)
@@ -656,7 +668,7 @@ class Handler(SimpleHTTPRequestHandler):
                     return self.picture(db, m[2])
                 deck_id = int(m[3] or 0)
                 ask = {k: v[0] for k, v in parse_qs(urlsplit(self.path).query).items()}
-                make = dict(commanders=db.commanders, collection=lambda: db.collection(ask), decks=db.list, combos=db.combos, rules=db.rules, deck=lambda: db.deck(deck_id), tokens=lambda: db.tokens(deck_id), test=lambda: db.test(deck_id), jobs=lambda: db.jobs(deck_id)).get(m[2])
+                make = dict(commanders=db.commanders, collection=lambda: db.collection(ask), find=lambda: db.find(ask), versions=lambda: db.versions(ask), decks=db.list, combos=db.combos, rules=db.rules, deck=lambda: db.deck(deck_id), tokens=lambda: db.tokens(deck_id), test=lambda: db.test(deck_id), jobs=lambda: db.jobs(deck_id)).get(m[2])
                 data = make and make()
             finally:
                 db.close()

@@ -1,8 +1,8 @@
-"""The web app without your PC: a small website where each person signs in and sees their own decks and cards.
-Looking only for now. It does not ask Claude and changes no deck or collection.
+"""The web app without your PC: a small website where each person signs in and has their own decks and cards.
+It does not ask Claude and plays no test games; those need the PC.
 
     python online.py invite Sam   a link with which Sam picks a password (again for the same name: a new password)
-    python online.py load John    put a copy of this PC's decks and cards in John's account
+    python online.py load John    put a copy of this PC's decks and cards in John's empty account
     python online.py              try it here, on http://localhost:8780
 
 A Python host runs `application`. Everybody's own file is data/online/<number>.db; the accounts are in data/online/people.db.
@@ -20,8 +20,10 @@ import traceback
 from contextlib import closing
 from urllib.parse import parse_qs
 
+import advisor
+import userdb
 import webapp
-from userdb import USER_DB_PATH, UserDB
+from userdb import USER_DB_PATH, UserDB, UserDBError
 
 HOME = os.environ.get("CARDS_ONLINE") or os.path.join(webapp.DATA, "online")
 PORT = 8780
@@ -29,15 +31,24 @@ DAY = 86400
 INVITE_DAYS, STAY_DAYS = 7, 90  # how long a link works; how long you stay signed in without a visit
 SHORTEST = 10  # letters in a password
 TRIES, TRY_SECONDS = 10, 900  # wrong passwords for one name before it must wait
-MAX_SAID = 2000
+MAX_SAID = 2000  # bytes, from somebody who is not signed in
+DOES = ("scan", "build", "cards", "decks", "swap", "undo", "delete")  # the buttons that work without the PC
+BACKUPS = 3  # kept for each person
 FILES = {"/": ("index.html", "text/html; charset=utf-8"), "/app.js": ("app.js", "text/javascript; charset=utf-8"),
          "/style.css": ("style.css", "text/css; charset=utf-8"), "/icon.png": (os.path.join("..", "web", "icon-192.png"), "image/png")}
 SAYS = {200: "200 OK", 400: "400 Bad Request", 401: "401 Unauthorized", 403: "403 Forbidden", 404: "404 Not Found",
         409: "409 Conflict", 500: "500 Internal Server Error"}
 
 
+UserDB.journal = "DELETE"  # no side files: those need a real local disk, and a website's disk is often a shared one
+
+
 class No(Exception):
     """Something the person can fix; the page shows the text."""
+
+
+# shortcut: one folder for everybody, told apart by the number in front of the name
+userdb.BACKUP_DIR = os.path.join(HOME, "backups")
 
 
 def people():
@@ -102,7 +113,6 @@ def start(code, password):
             c.execute("DELETE FROM wrong WHERE name = ?", row)
             if not os.path.exists(cards_of(person)):
                 UserDB(cards_of(person)).close()
-                plain_file(cards_of(person))
             key = _come_in(c, person)
             c.execute("COMMIT")
             return key
@@ -140,34 +150,42 @@ def who(environ):
         return row and row[:2]
 
 
-def plain_file(path):
-    """No side files (WAL): those need a real local disk, and a website's disk is often a shared one."""
-    with closing(sqlite3.connect(path)) as c:
-        c.execute("PRAGMA journal_mode = DELETE")
-
-
 def load(name, source=USER_DB_PATH):
-    """Copy this PC's decks and cards into somebody's account. shortcut: replaces what is there; fine while online is only for looking."""
+    """Copy this PC's decks and cards into somebody's account, only while that is still empty."""
     with people() as c:
         row = c.execute("SELECT id FROM people WHERE name = ?", (name,)).fetchone()
     if not row:
         raise No(f"There is no account called {name} yet. Make a link first: python online.py invite {name}")
+    with closing(sqlite3.connect(cards_of(row[0]))) as c:
+        if c.execute("SELECT (SELECT COUNT(*) FROM decks) + (SELECT COUNT(*) FROM collection_items)").fetchone()[0]:
+            raise No(f"{name} has decks or cards online already. Nothing was changed.")
     part = cards_of(row[0]) + ".part"
     if os.path.exists(part):
         os.remove(part)
     with closing(sqlite3.connect(f"file:{source}?mode=ro", uri=True)) as a, closing(sqlite3.connect(part)) as b:
         a.backup(b)
-    plain_file(part)
+        b.execute("PRAGMA journal_mode = DELETE")
     os.replace(part, cards_of(row[0]))
 
 
 def look(what, number, ask, person):
     db = webapp.Decks(cards_of(person))
     try:
-        make = dict(decks=db.list, deck=lambda: db.deck(number), collection=lambda: db.collection(ask), rules=db.rules, tokens=lambda: db.tokens(number)).get(what)
+        make = dict(decks=db.list, deck=lambda: db.deck(number), collection=lambda: db.collection(ask), rules=db.rules, commanders=db.commanders,
+                    find=lambda: db.find(ask), versions=lambda: db.versions(ask), tokens=lambda: db.tokens(number)).get(what)
         return make and make()
     finally:
         db.close()
+
+
+def change(what, number, said, person):
+    """A button. Backups are made by the same code as on the PC, in a folder of this website."""
+    data = webapp.act(cards_of(person), what, number, said)
+    folder = userdb.BACKUP_DIR
+    mine = sorted(f for f in (os.listdir(folder) if os.path.isdir(folder) else []) if f.startswith(f"{int(person)}-"))
+    for old in mine[:-BACKUPS]:
+        os.remove(os.path.join(folder, old))
+    return data
 
 
 def answer(environ):
@@ -179,8 +197,12 @@ def answer(environ):
     if environ["REQUEST_METHOD"] == "POST":
         size = environ.get("CONTENT_LENGTH") or ""
         if (environ.get("HTTP_ORIGIN") != f"http{'' if here else 's'}://{host}" or environ.get("CONTENT_TYPE") != "application/json"
-                or not size.isdigit() or int(size) > MAX_SAID):
+                or not size.isdigit() or int(size) > webapp.MAX_SAID):
             return page(dict(error="That did not come from this website."), 403)
+        m = re.fullmatch(r"/api/([a-z]+)/(\d{1,9})", path)
+        person = who(environ) if m else None
+        if not person and (m or int(size) > MAX_SAID):
+            return page(dict(error="Sign in first."), 401)
         said = json.loads(environ["wsgi.input"].read(int(size)))
         if not isinstance(said, dict):
             raise ValueError("not an answer from our page")
@@ -194,9 +216,10 @@ def answer(environ):
                 with people() as c:
                     c.execute("DELETE FROM visits WHERE key = ?", (mark(found[1]),))
             return page({}, cookie=cookie("", 0))
-        return page(dict(error="You can only look here for now."), 404)
+        data = change(m[1], int(m[2]), said, person[0]) if m and m[1] in DOES else None
+        return page(dict(error="That only works with the web app on your PC."), 404) if data is None else page(data)
     if environ["REQUEST_METHOD"] not in ("GET", "HEAD"):
-        return page(dict(error="You can only look here for now."), 404)
+        return page(dict(error="There is no such page."), 404)
     if path in FILES:
         name, kind = FILES[path]
         with open(os.path.join(webapp.PAGES, name), "rb") as f:
@@ -218,6 +241,9 @@ def application(environ, start_response):
         status, kind, body, cookie = answer(environ)
     except No as e:
         status, kind, body, cookie = 409, "application/json", json.dumps(dict(error=str(e))).encode(), None
+    except (advisor.AdviceError, UserDBError) as e:
+        text = str(e)
+        status, kind, body, cookie = 409, "application/json", json.dumps(dict(error=text[:1].upper() + text[1:])).encode(), None
     except (ValueError, KeyError, TypeError):
         traceback.print_exc()
         status, kind, body, cookie = 400, "application/json", b'{"error": "That did not work. Reload the page and try again."}', None

@@ -177,16 +177,15 @@ class CollectionStore:
     # ---- ManaBox CSV import ----------------------------------------------------------
 
     def parse_manabox(self, path):
-        """Read a ManaBox CSV and match every row to a Scryfall printing. Nothing is
+        """Read a ManaBox CSV (its path, or the open file) and match every row to a Scryfall printing. Nothing is
         written. Each result: dict(row=..., status=..., card=..., quantity, finish,
         condition, language, purchase_price, note) where status is
           'id'    - matched by Scryfall ID (certain)
           'set'   - matched by set code + collector number (certain)
           'name'  - only the card name matched (uncertain printing: newest one picked)
           'none'  - no match"""
-        with open(path, newline="", encoding="utf-8-sig") as fh:
-            reader = csv.DictReader(fh)
-            rows = list(reader)
+        with open(path, newline="", encoding="utf-8-sig") if isinstance(path, (str, os.PathLike)) else path as fh:
+            rows = list(csv.DictReader(fh))
         out = []
         for row in rows:
             r = {(k or "").strip().lower(): (v or "").strip() for k, v in row.items()}

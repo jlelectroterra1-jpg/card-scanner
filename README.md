@@ -408,7 +408,9 @@ Double-click **Start Web App.bat**. Your decks open in the browser; **On my phon
 or type the number (PC on, window left open). It shows each deck's cards, bracket estimate, mana curve, card types, colours
 and tokens. Tap a card for **Find a replacement**, or open a deck's **Swaps** page: it shows the swaps already found, a box to **tell Claude what you want** (it looks again with your words), and **Make it weaker**. Claude looks on the PC, and the
 deck only changes when you press a Swap button (Undo appears straight after). **Cards** is your whole collection: search it, pick a colour or type, and see which deck a card is in. **What can I build?** builds a deck from your free cards for a commander you own; nothing is saved until you press **Save**. **Delete deck** (bottom of a deck's page) keeps its cards or removes them too, and backs up `data/user.db` first. **Scan** opens the phone scanner below; **Send to my PC**
-brings the list back, and nothing goes into your collection until you press **Add**. The same scan is never added twice. 
+brings the list back, and nothing goes into your collection until you press **Add**. The same scan is never added twice.
+**Add** (on Cards) finds a card by name, or adds a ManaBox CSV file. Tap one of your cards to change how many you have. **New deck** takes a pasted list;
+in a deck's **Cards**, add a card, take one out or choose the commander, each with Undo.
 
 **Start by itself:** put a shortcut to **Start Web App Hidden.vbs** in the Startup folder (Windows key + R, `shell:startup`). It runs without a window
 when you sign in to Windows; problems are written in data/webapp.log. Delete the shortcut to turn it off.
@@ -421,9 +423,10 @@ both, then double-click **Use Anywhere.bat** once. **On my phone** then shows a 
 Only devices signed in to your Tailscale can reach that address, and they still need to be connected. Don't use Tailscale *Funnel*, router port forwarding or another public
 tunnel for this app. The PC must be on and awake. The plain home address is not encrypted, so use the https one once you have it, at home too.
 
-**As a website, without your PC (online.py, not online yet):** everybody signs in with a name and password and sees only their own decks
-and cards. For now you can only look: no scanning, swaps, building or tests. `python online.py invite Sam` makes a link with which Sam picks a
-password (again for the same name: a new password); `python online.py load Sam` copies this PC's decks and cards into that account;
+**As a website, without your PC (online.py, on PythonAnywhere):** everybody signs in with a name and password and has only their own decks
+and cards. Scanning, adding, editing, building decks and the swaps already found all work there; asking Claude for new swaps and test games need the PC.
+**The website and the PC keep separate copies: a change in one does not show in the other.** `python online.py invite Sam` makes a link with which Sam picks a
+password (again for the same name: a new password); `python online.py load Sam` copies this PC's decks and cards into that account while it is still empty;
 `python online.py` tries it on http://localhost:8780. Accounts and everybody's cards are in data/online (never in Git); passwords are kept scrambled.
 
 - A combo that just happens to be in a deck is listed with what it does but does not make it a 4 (the rule is about combos you

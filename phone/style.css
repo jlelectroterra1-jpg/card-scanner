@@ -197,7 +197,18 @@ dialog img.code { border-radius: 14px; width: 260px; margin: auto; }
 .empty b { font-size: 21px; }
 .busy { color: var(--gold); animation: pulse 1.6s infinite alternate; }
 @keyframes pulse { to { opacity: .45; } }
-#swap { max-width: min(92vw, 440px); margin: auto; padding-bottom: 8px; }
+#swap, #edit { max-width: min(92vw, 440px); margin: auto; padding-bottom: 8px; }
+#edit .choices { margin: 8px 0; }
+#edit .go, #edit .plain { padding: 0 12px; }
+#edit button:disabled { opacity: .5; }
+.stepper { display: flex; align-items: center; justify-content: center; gap: 22px; margin: 12px 0; }
+.stepper button { width: 56px; height: 56px; border-radius: 50%; background: var(--line); font-size: 24px; display: grid; place-items: center; }
+.stepper b { font-size: 30px; min-width: 2em; }
+.say input:not([type=checkbox]) { width: 100%; min-height: 52px; font: inherit; color: var(--text); background: var(--bg); border: 2px solid var(--line); border-radius: 12px; padding: 0 12px; margin-bottom: 16px; }
+.say .tick { margin: 16px 0 0; min-height: 44px; } .tick input { width: 24px; height: 24px; accent-color: var(--green); }
+#newdeck .go { width: 100%; margin-top: 18px; }
+#ways { margin-top: 10px; } #ways label { cursor: pointer; } #filed .panel { margin-top: 14px; }
+[hidden] { display: none !important; }
 #swap p { padding: 4px 8px; }
 #swap .go, #swap .plain { padding: 0 12px; }
 .found img { width: min(54vw, 260px, 32vh); }
