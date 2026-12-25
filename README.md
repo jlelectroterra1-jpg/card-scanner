@@ -410,6 +410,9 @@ and tokens. Tap a card for **Find a replacement**, or open a deck's **Swaps** pa
 deck only changes when you press a Swap button (Undo appears straight after). **Cards** is your whole collection: search it, pick a colour or type, and see which deck a card is in. **What can I build?** builds a deck from your free cards for a commander you own; nothing is saved until you press **Save**. **Delete deck** (bottom of a deck's page) keeps its cards or removes them too, and backs up `data/user.db` first. **Scan** opens the phone scanner below; **Send to my PC**
 brings the list back, and nothing goes into your collection until you press **Add**. The same scan is never added twice. 
 
+**Start by itself:** put a shortcut to **Start Web App Hidden.vbs** in the Startup folder (Windows key + R, `shell:startup`). It runs without a window
+when you sign in to Windows; problems are written in data/webapp.log. Delete the shortcut to turn it off.
+
 **Who gets in:** this PC, and phones you connected with a number that only this PC shows (one use, 10 minutes, 5 tries). **On my phone**
 lists them, with **Remove** for a lost one. A phone not used for 180 days must connect again. Only fingerprints of the phones' keys are kept, in data/phones.json.
 
