@@ -35,7 +35,7 @@ SHORTEST = 10  # letters in a password
 TRIES, TRY_SECONDS = 10, 900  # wrong passwords for one name before it must wait
 MAX_COPY = 20_000_000  # bytes, a packed copy from somebody's PC
 MAX_SAID = 2000  # bytes, from somebody who is not signed in
-DOES = ("scan", "build", "cards", "decks", "swap", "undo", "delete")  # the buttons that work without the PC
+DOES = ("scan", "build", "cards", "decks", "swap", "no", "undo", "delete")  # the buttons that work without the PC
 BACKUPS = 3  # kept for each person
 FILES = {"/": ("index.html", "text/html; charset=utf-8"), "/app.js": ("app.js", "text/javascript; charset=utf-8"),
          "/style.css": ("style.css", "text/css; charset=utf-8"), "/icon.png": (os.path.join("..", "web", "icon-192.png"), "image/png")}

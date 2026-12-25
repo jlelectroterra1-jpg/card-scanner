@@ -448,9 +448,15 @@ let jobs = {}, cuts = new Set(), opened = "", card = "", at = 0, timer = 0;
 const swapTile = (n, s) => `<article class="swap"><label><input type="checkbox" data-of="${n}" data-cut="${esc(s.cut.name)}" data-add="${esc(s.add.name)}">
   <span class="pair">${picture(pictureOf(s.cut.id), s.cut.name, "", `<i class="mark out">${icon("no")}</i>`)}${icon("right")}${
     picture(pictureOf(s.add.id), s.add.name, "", `<i class="mark in">${icon("yes")}</i>`)}</span>
-  <span class="says">${esc(s.short)}</span><span class="plain yes">${icon("yes")}Yes</span></label>
+  <span class="says">${esc(s.short)}</span><span class="two"><span class="plain yes">${icon("yes")}Yes</span><button type="button" class="plain" data-no>${icon("no")}No</button></span></label>
   <details class="why"><summary>Why?</summary><p><b class="have">In:</b> ${esc(s.add.name)}</p><p><b class="strong">Out:</b> ${esc(s.cut.name)}</p>
   <p>${esc(s.why)}</p>${s.loss ? `<p><b class="strong">You lose:</b> ${esc(s.loss)}</p>` : ""}</details></article>`;
+const whyNot = (cut, add) => `<form class="whynot" data-cut="${esc(cut)}" data-add="${esc(add)}"><b>Why not?</b>
+  <button type="button" class="plain" data-why="keep">Keep ${esc(cut)}</button>
+  <button type="button" class="plain" data-why="fit">Doesn't fit this deck</button>
+  <button type="button" class="plain" data-why="dislike">I don't like playing it</button>
+  <div><input name="words" maxlength="200" autocomplete="off" placeholder="Something else…" aria-label="Something else"><button class="plain">Save</button></div>
+  <button type="button" class="plain quiet" data-why="">Cancel</button></form>`;
 const count = (n) => n ? `Make ${n} swap${n === 1 ? "" : "s"}` : "Press Yes on the ones you like";
 const swapList = (n, swaps) => `<div class="swaps">${swaps.map((s) => swapTile(n, s)).join("")}</div><button class="go sticky" data-make="${n}" disabled>${count(0)}</button>`;
 const drafts = {};  // what you are typing, per deck: the page redraws when Claude is done
@@ -519,7 +525,7 @@ function replacement() {  // the part under the big picture
     big.querySelector("p").innerHTML = `<span class="soft">Take out ${esc(card)}, put in</span><br><b class="have">${esc(s.name)}</b>`;
     box.innerHTML = `<details class="why"><summary>Why?</summary><p>${esc(s.why)}</p>${s.loss ? `<p class="soft">You lose: ${esc(s.loss)}</p>` : ""}</details>
       <p class="soft">Bracket after: ${esc(job.left)}</p><button class="go" data-do="swap">${icon("yes")}Swap them</button>${job.picks.length > 1 ? `<button class="plain" data-do="next">Next one (${at % job.picks.length + 1} of ${job.picks.length})</button>` : ""}
-      <button class="plain" data-do="close">No</button>`;
+      <button class="plain" data-do="no">${icon("no")}No</button>`;
   }
 }
 
@@ -531,6 +537,37 @@ async function makeSwaps(swaps) {
   toast(swaps.length === 1 ? `${swaps[0].cut} is out, ${swaps[0].add} is in` : `${swaps.length} swaps made`, "Undo", () =>
     id === deckId() ? post("undo", { undo }).then(() => show(true)).then(() => toast("Undone. The deck is as it was."), fail) : toast("Open the deck again in the PC app to undo"));
 }
+
+async function sayNo(form, why) {
+  const id = deckId(), { cut, add } = form.dataset, of = (x) => `${x.dataset.of}|${x.dataset.cut}|${x.dataset.add}`;
+  if (!why) return form.closest(".swap") ? form.remove() : replacement();
+  form.querySelectorAll("button").forEach((b) => b.disabled = true);
+  try { await post("no", { cut, add, why }); } catch (err) { form.querySelectorAll("button").forEach((b) => b.disabled = false); return fail(err); }
+  if (big.open) big.close();
+  if (id !== deckId()) return;
+  const again = async () => {  // your other Yes presses stay
+    const yes = new Set([...app.querySelectorAll("[data-of]:checked")].map(of));
+    await show(true);
+    for (const x of app.querySelectorAll("[data-of]")) if (yes.has(of(x))) { x.checked = true; x.dispatchEvent(new Event("change", { bubbles: true })); }
+  };
+  await again();
+  toast(why === "keep" ? `${cut} stays` : `No more ${add} in this deck`, "Undo", () =>
+    id === deckId() ? post("no", { cut, add, why, undo: true }).then(again).catch(fail) : toast("Open the deck again first"));
+}
+document.addEventListener("click", (e) => {
+  const no = e.target.closest("[data-no]"), why = e.target.closest("[data-why]");
+  if (no) { const tile = no.closest(".swap"), x = tile.querySelector("input");
+    if (tile.querySelector(".whynot")) return;
+    if (x.checked) x.click();
+    tile.querySelector("label").insertAdjacentHTML("afterend", whyNot(x.dataset.cut, x.dataset.add)); }
+  if (why) sayNo(why.closest(".whynot"), why.dataset.why);
+});
+document.addEventListener("submit", (e) => {
+  if (!e.target.matches(".whynot")) return;
+  e.preventDefault();
+  const words = e.target.elements.words;
+  words.value.trim() ? sayNo(e.target, words.value.trim()) : words.focus();
+});
 
 const deletePanel = (d) => `<details class="why bin"><summary class="strong">${icon("bin")}Delete deck</summary><div class="panel">
   <h2>Delete ${esc(d.name)}?</h2>
@@ -833,7 +870,7 @@ big.addEventListener("click", async (e) => {
   if (e.target.closest("details")) return;
   const b = e.target.closest("[data-do]"), job = jobs[`card:${card}`];
   if (!b) return;
-  if (b.dataset.do === "close") return big.close();
+  if (b.dataset.do === "no") return void (document.getElementById("swap").innerHTML = whyNot(card, job.picks[at % job.picks.length].add));
   if (b.dataset.do === "next") { at++; return replacement(); }
   b.disabled = true;
   try {

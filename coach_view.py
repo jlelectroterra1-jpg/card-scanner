@@ -606,7 +606,8 @@ class CoachPanel:
     def judge(self, card, verdict, said):
         self.udb.set_suggestion_feedback(self.deck_id, card, verdict)
         self.accepted.discard(card)
-        self.save(notes=[n for n in self.state.get("notes", []) if n["card"] != card] + [dict(card=card, said=said)])
+        self.state = advisor.note(self.udb, self.deck_id, card, said)
+        self.s.bump()
         self.trying = advisor.trying(self.udb, self.deck_id)
         if verdict == "not_for_deck":
             self.app.toast(f"{card} won't be suggested for this deck again", GREEN)
@@ -615,8 +616,8 @@ class CoachPanel:
         """Your own words about a card in the deck; Claude has to follow them from now on."""
         def done(ok, text):
             if ok and text.strip():
-                self.save(notes=[n for n in self.state.get("notes", []) if n["card"] != card]
-                          + [dict(card=card, said=f"in the deck; what it really does here: {text.strip()}")])
+                self.state = advisor.note(self.udb, self.deck_id, card, f"in the deck; what it really does here: {text.strip()}")
+                self.s.bump()
                 self.app.toast(f"Got it. Claude will use that about {card} next time you press Get new swaps", GREEN)
         self.app.open_dialog(Dialog(f"What does {card} do in this deck?", ["Say it in your own words."], kind="input",
                                     placeholder="It gets bigger every time I...",
@@ -716,8 +717,8 @@ class CoachPanel:
                 self.judge(add, "not_for_deck", f"rejected: {v}")
         self.app.open_dialog(Dialog("Why not?", [f"{cut} out, {add} in"], kind="choice",
                                     options=[("keep", f"I want to keep {cut}", "normal"),
-                                             ("doesn't fit how I play this deck", f"{add} doesn't fit this deck", "normal"),
-                                             ("I don't like playing it", f"I don't like playing {add}", "normal"),
+                                             (advisor.WHY_NOT["fit"], f"{add} doesn't fit this deck", "normal"),
+                                             (advisor.WHY_NOT["dislike"], f"I don't like playing {add}", "normal"),
                                              ("other", "Something else...", "normal")],
                                     buttons=[("Cancel", None, "normal")], on_done=done))
 

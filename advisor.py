@@ -486,7 +486,7 @@ def find_replacement(udb, store, deck_id, cut):
     rows = [r for r in store.deck_cards(deck_id) if r["role"] in ("commander", "partner", "main")]
     state = load_state(udb, deck_id)
     owner = f"\nTHE OWNER SAYS ABOUT THE PLAN: {state['plan_note']}" if state.get("plan_note") else ""
-    owner += "".join(f"\nTHE OWNER SAYS ABOUT {n['card']}: {n['said']}" for n in state.get("notes", []))
+    owner += "".join(f"\nTHE OWNER SAYS ABOUT {n['card']}: {n['said']}" for n in state.get("notes", [])) + taste(udb, deck_id)
     stats = player_stats(rows) if udb.meta_get("player_stats") == "yes" else None
     return replacements(brief(udb, store, deck_id, stats, state.get("edhrec")), cut, owner)
 
@@ -497,7 +497,7 @@ def get_swaps(udb, store, deck_id, goal, step=lambda text: None):
     state, stats_on = load_state(udb, deck_id), udb.meta_get("player_stats") == "yes"
     step("Getting player stats" if stats_on else "Reading your deck")
     facts = brief(udb, store, deck_id, player_stats(rows) if stats_on else None, state.get("edhrec"))
-    notes = "\n".join(f"- {n['card']}: {n['said']}" for n in state.get("notes", []))
+    notes = "\n".join(f"- {n['card']}: {n['said']}" for n in state.get("notes", [])) + taste(udb, deck_id)
     said, last = state.get("plan_note", ""), max((state.get("results") or {}).values(), key=lambda r: r.get("when") or "", default=None)
     if said and last:  # so "you are missing the point" means something
         said += (f"\n(Your last answer, which the owner has seen. Plan: {last.get('plan')} Swaps: "
@@ -584,6 +584,47 @@ def save_state(udb, deck_id, **changes):
 def list_stamp(rows):
     """Changes whenever the deck's card list does."""
     return hashlib.sha1(repr(sorted((r["card_name"], r["quantity"], r["role"]) for r in rows)).encode()).hexdigest()
+
+
+def note(udb, deck_id, card, said):
+    """Your words about a card in this deck, for the next time Claude looks (None: forget them)."""
+    notes = [n for n in load_state(udb, deck_id).get("notes", []) if n["card"] != card]
+    return save_state(udb, deck_id, notes=notes + ([dict(card=card, said=said)] if said else []))
+
+
+WHY_NOT = dict(fit="doesn't fit how I play this deck", dislike="I don't like playing it")
+
+
+def refuse(udb, deck_id, cut, add, why):
+    """You said No to a swap. why: 'keep' (the card going out must stay), one of WHY_NOT, or your own words."""
+    if why == "keep":
+        return udb.protect_card(deck_id, cut)
+    udb.set_suggestion_feedback(deck_id, add, "not_for_deck")
+    note(udb, deck_id, add, f"rejected: {WHY_NOT.get(why, why)}")
+
+
+def unrefuse(udb, deck_id, cut, add, why):
+    if why == "keep":
+        return udb.protect_card(deck_id, cut, False)
+    udb.set_suggestion_feedback(deck_id, add, None)
+    note(udb, deck_id, add, None)
+
+
+def taste(udb, deck_id, most=60):
+    """What you said yes and no to in every deck, in words for Claude. What this deck's own notes say isn't repeated."""
+    no, yes = [], []
+    for d, name in udb.conn.execute("SELECT id, name FROM decks ORDER BY id = ? DESC, updated_at DESC", (deck_id,)).fetchall():
+        said = {n["card"]: n["said"] for n in load_state(udb, d).get("notes", [])}
+        for card, verdict in udb.suggestion_feedback(d).items():
+            if d != deck_id or card not in said:
+                (yes if verdict == "good" else no).append(f"- {card} in {name}: {said.get(card) or ('liked it' if verdict == 'good' else 'said no')}")
+        yes += [f"- {s['into']} for {s['out']} in {name}: said yes, still in the deck" for s in trying(udb, d)]
+    if not (no or yes):
+        return ""
+    return ("\nTHE OWNER'S TASTE, FROM ALL THEIR DECKS. Use it to choose between good cards; it never makes a bad swap good.\n"
+            + ("SAID NO (a card that did not suit another deck may suit this one, but one the owner does not like playing must not be "
+               "suggested in any deck):\n" + "\n".join(no[:most]) + "\n" if no else "")
+            + ("SAID YES:\n" + "\n".join(yes[:most]) if yes else ""))
 
 
 def trying(udb, deck_id):

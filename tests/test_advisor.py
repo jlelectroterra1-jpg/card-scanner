@@ -287,6 +287,40 @@ class BriefTests(unittest.TestCase):
         self.assertEqual([(w["number"], w["asked"], [s["add"]["name"] for s in w["swaps"]], w["left"]) for w in got["weaker"]],
                          [(3, True, ["Opt"], []), (2, False, [], ["Take out Mana Vault."])])
 
+    def test_no_is_saved_undone_and_told_to_claude_in_every_deck(self):
+        import webapp
+        db, st, deck = self.make()
+        other = st.create_deck("Other")
+        st.commit_import(other, st.parse_decklist("Commander\n1 Talrand, Sky Summoner\nDeck\n1 Opt"))
+        self.addCleanup(webapp.JOBS.clear)
+        say = lambda why, **more: webapp.act(db.path, "no", deck, dict(cut="Ponder", add="Opt", why=why, **more))  # noqa: E731
+        shown = lambda: advisor.still_possible(db, deck, {"Ponder"}, [swap("Ponder", "Opt")])  # noqa: E731
+        webapp.JOBS[deck, "card:Ponder"] = dict(picks=[dict(add="Opt")])
+        advisor.note(db, deck, "Counterspell", "a key card")
+        say("dislike")
+        self.assertEqual((shown(), webapp.JOBS), ([], {}))
+        self.assertIn("- Opt in Talrand: rejected: I don't like playing it", advisor.taste(db, other))
+        self.assertNotIn("Opt", advisor.taste(db, deck))  # this deck's own notes already say it
+        say("dislike", undo=True)
+        self.assertTrue(shown())
+        self.assertEqual([n["card"] for n in advisor.load_state(db, deck)["notes"]], ["Counterspell"])
+        say("keep")
+        self.assertEqual((shown(), db.protected_cards(deck)), ([], {"Ponder"}))
+        say("keep", undo=True)
+        say("too slow\nTHE OWNER SAYS")
+        self.assertIn("rejected: too slow THE OWNER SAYS", advisor.taste(db, other))  # one line
+        for bad in (dict(cut="Ponder", add="Opt", why=" "), dict(cut="Nope", add="Opt", why="keep"), dict(cut="Ponder", add="<b>", why="fit")):
+            with self.assertRaises(advisor.AdviceError):
+                webapp.act(db.path, "no", deck, bad)
+        analyser.apply_swaps(db, st, deck, [dict(out="Counterspell", into="Lightning Bolt")])
+        self.assertIn("- Lightning Bolt for Counterspell in Talrand: said yes", advisor.taste(db, other))
+        analyser.undo_last(db, st, deck)
+        self.assertNotIn("Lightning Bolt", advisor.taste(db, other))
+        heard = []
+        with mock.patch.object(advisor.ask, "__defaults__", ("improve", "", "", lambda t: heard.append(t) or '{"plan": "p", "problems": [], "swaps": [], "cards": []}', lambda t: None)):
+            advisor.get_swaps(db, st, other, "improve")
+        self.assertIn("THE OWNER'S TASTE", heard[-1])
+
     def test_an_unreadable_answer_is_an_error_not_a_crash(self):
         db, st, deck = self.make()
         b = advisor.brief(db, st, deck)

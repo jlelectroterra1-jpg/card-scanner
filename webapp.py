@@ -222,6 +222,23 @@ def act(path, what, deck_id, said):
             for s in swaps:
                 JOBS.pop((deck_id, f"card:{s['cut']}"), None)
             return dict(undo=undo)
+        elif what == "no":
+            cut, add, why = str(said["cut"]), str(said["add"]), " ".join(str(said["why"]).split())[:200]
+            if not why:
+                raise advisor.AdviceError("Say why in a few words.")
+            if why == "keep" and cut not in {r["card_name"] for r in store.deck_cards(deck_id) if r["role"] == "main"}:
+                raise advisor.AdviceError("That card is not in the deck any more.")
+            if not db.conn.execute("SELECT 1 FROM scry.oracle_cards WHERE name = ?", (add,)).fetchone():
+                raise advisor.AdviceError("That card is not known.")
+            if said.get("undo"):
+                advisor.unrefuse(db, deck_id, cut, add, why)
+                return dict(ok=True)
+            advisor.refuse(db, deck_id, cut, add, why)
+            for (d, key), job in list(JOBS.items()):
+                if d == deck_id and job.get("picks"):
+                    job["picks"] = [p for p in job["picks"] if (key != f"card:{cut}" if why == "keep" else p["add"] != add)]
+                    if not job["picks"]:
+                        JOBS.pop((d, key), None)
         elif what == "undo":
             if (db.last_applied(deck_id) or {}).get("id") != said.get("undo"):
                 raise advisor.AdviceError("The deck has changed since. Undo it in the PC app instead.")
