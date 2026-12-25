@@ -36,10 +36,10 @@ SHORTEST = 10  # letters in a password
 TRIES, TRY_SECONDS = 10, 900  # wrong passwords for one name before it must wait
 MAX_COPY = 20_000_000  # bytes, a packed copy from somebody's PC
 MAX_SAID = 2000  # bytes, from somebody who is not signed in
-DOES = ("scan", "build", "cards", "decks", "swap", "no", "undo", "delete", "say", "weaker", "replace", "test")  # the buttons of the page
+DOES = ("scan", "build", "cards", "decks", "swap", "no", "undo", "delete", "say", "weaker", "replace", "test", "check", "edhrec", "prices")  # the buttons of the page
 BACKUPS = 3  # kept for each person
 FILES = {"/": ("index.html", "text/html; charset=utf-8"), "/app.js": ("app.js", "text/javascript; charset=utf-8"),
-         "/style.css": ("style.css", "text/css; charset=utf-8"), "/icon.png": (os.path.join("..", "web", "icon-192.png"), "image/png")}
+         "/print.js": ("print.js", "text/javascript; charset=utf-8"), "/style.css": ("style.css", "text/css; charset=utf-8"), "/icon.png": (os.path.join("..", "web", "icon-192.png"), "image/png")}
 HERE = os.path.dirname(os.path.abspath(__file__))
 SCANNER_KINDS = dict(html="text/html; charset=utf-8", js="text/javascript; charset=utf-8", css="text/css; charset=utf-8", json="application/json; charset=utf-8",
                      png="image/png", onnx="application/octet-stream", bin="application/octet-stream")
@@ -189,6 +189,7 @@ def look(what, number, ask, person):
     try:
         make = dict(decks=db.list, deck=lambda: db.deck(number), collection=lambda: db.collection(ask), rules=db.rules, commanders=db.commanders,
                     find=lambda: db.find(ask), versions=lambda: db.versions(ask), tokens=lambda: db.tokens(number), test=lambda: db.test(number),
+                    prices=lambda: dict(days=webapp.prices_age(), ready=owner(person) and has_pc(person), job=asked(person, 0).get("prices")),
                     jobs=lambda: db.jobs(number, asked(person, number))).get(what)
         data = make and make()
         if what == "deck" and data:
@@ -228,6 +229,10 @@ def ask_pc(person, deck, what, said):
             name, said = f"down:{int(said['bracket'])}", dict(bracket=int(said["bracket"]))
         elif what == "replace":
             name, said = f"card:{str(said['card'])[:200]}", dict(card=str(said["card"])[:200])
+        elif what == "prices":
+            if not owner(person):
+                raise No("Only the owner of this website can do that.")
+            deck, name, said = 0, "prices", {}
         elif said.get("do") == "start":
             name, said = "games", dict(do="start")
         else:
@@ -237,8 +242,8 @@ def ask_pc(person, deck, what, said):
         if asked(person, deck).get(name, {}).get("busy"):
             raise No("Your PC is already asked to do that.")
         with closing(UserDB(cards_of(person))) as db:
-            if not any(r["role"] == "commander" for r in db.deck_cards(deck)):
-                raise No("Choose this deck's commander first.")
+            if what != "prices" and not any(r["role"] == "commander" for r in db.deck_cards(deck)):
+                raise No("Choose this deck's commander first: tap it on the Cards page.")
         c.execute("INSERT OR REPLACE INTO asks(person, deck, name, what, said, key) VALUES (?, ?, ?, ?, ?, ?)",
                   (person, deck, name, what, json.dumps(said), secrets.token_hex(8)))
     return {}
@@ -257,7 +262,7 @@ def asks(person, said=None):
 
 def change(what, number, said, person):
     """A button. Backups are made by the same code as on the PC, in a folder of this website."""
-    if what in ("say", "weaker", "replace") or what == "test" and said.get("do") != "solo":
+    if what in ("say", "weaker", "replace", "prices") or what == "test" and said.get("do") != "solo":
         return ask_pc(person, number, what, said)
     data = webapp.act(cards_of(person), what, number, said)
     if what == "delete":

@@ -1,14 +1,22 @@
 """Export the data the phone app needs from data/cards.db (run after update_db.py)."""
-import json, os, sys
+import json, os, re, sqlite3, unicodedata
 import onnxruntime as ort
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-sys.path.insert(0, os.path.dirname(HERE))
-from carddb import CardDB, normalise
 
-db = CardDB()
+
+def normalise(text):
+    """Lower-case, strip accents and odd characters so 'ALTAÏR' matches 'Altaïr'."""
+    text = unicodedata.normalize("NFKD", text).encode("ascii", "ignore").decode()
+    text = text.replace("`", "'").lower()
+    return re.sub(r"[^a-z0-9',\-/ ]", "", text).strip()
+
+
+by_lookup = {}  # printed name -> the card names it can belong to
+for printed, name in sqlite3.connect(os.path.join(os.path.dirname(HERE), "data", "cards.db")).execute("SELECT lookup, name FROM names"):
+    by_lookup.setdefault(normalise(printed), []).append(name)
 pairs = []
-for lookup, names in db.by_lookup.items():
+for lookup, names in by_lookup.items():
     exact = [n for n in names if normalise(n) == lookup]
     pairs.append([lookup, (exact or names)[0]])
 os.makedirs(os.path.join(HERE, "data"), exist_ok=True)

@@ -1,10 +1,5 @@
 opencv-python
 numpy
-rapidfuzz
 requests
-rapidocr
 onnxruntime
-onnx
-Pillow
-python-docx
-# training the card model only (train_model.py): torch, torchvision (CUDA build)
+# training the card model only (train_model.py): torch, torchvision (CUDA build), onnx

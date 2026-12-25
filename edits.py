@@ -7,6 +7,7 @@ import json
 import re
 
 import deckrules
+import manabox_link
 from collection import CollectionStore
 from userdb import FINISHES, UserDBError
 
@@ -114,7 +115,14 @@ def new_deck(db, store, said):
     name, text = " ".join(str(said.get("name") or "").split())[:60], str(said.get("list") or "")[:50000]
     if not name:
         raise UserDBError("give the deck a name first")
-    rows = store.parse_decklist(text)
+    link = manabox_link.deck_link(text)
+    if link:
+        try:
+            rows = store.match_rows(manabox_link.fetch(link)[1])
+        except manabox_link.LinkError:
+            raise UserDBError("that ManaBox link can't be opened here. Copy the card list in ManaBox and paste that") from None
+    else:
+        rows = store.parse_decklist(text)
     known = [r for r in rows if r["card"]]
     if text.strip() and not known:
         raise UserDBError("no cards found in that list. Put one card on each line, like: 1 Sol Ring")

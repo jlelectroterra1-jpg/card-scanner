@@ -256,6 +256,12 @@ def send_list(cards_db=CARDS_DB_PATH):
         return False
 
 
+def list_is_there(cards_db=CARDS_DB_PATH):
+    """The website has the card list of this PC (send_list ran after the last change)."""
+    st = os.stat(cards_db)
+    return LIST["stamp"] == (st.st_mtime_ns, st.st_size) and LIST["says"] is None
+
+
 def state():
     s = load()
     return dict(list=LIST["says"], on=bool(s.get("key")), name=s.get("name"), site=SITE, ask=s.get("ask"), error=s.get("error"), at=s.get("at"))

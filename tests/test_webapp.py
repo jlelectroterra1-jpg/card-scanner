@@ -194,6 +194,62 @@ class WebAppTests(unittest.TestCase):
                 with self.assertRaises((webapp.advisor.AdviceError, ValueError)):
                     say("look", **bad)
 
+    def test_a_scanned_deck_is_compared_and_only_the_ticks_change_it(self):
+        from decks import DeckStore
+        from userdb import UserDB
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "u.db")
+            db = UserDB(path)
+            store = DeckStore(db)
+            made = webapp.edits.new_deck(db, store, dict(name="Elves", list="Commander\n1 Marwyn, the Nurturer\nDeck\n1 Sol Ring\n1 Llanowar Elves", own=True))["deck"]
+            other = webapp.edits.new_deck(db, store, dict(name="Other", list="1 Opt", own=True))["deck"]
+            pic = lambda n: store.default_printing(n)["id"]  # noqa: E731
+            scans = [f"{pic(n)}.n.{i}" for i, n in enumerate(("Marwyn, the Nurturer", "Sol Ring", "Opt", "Lightning Bolt", "Opt"))]  # the camera saw Opt twice
+            db.close()
+            act = lambda what, **said: webapp.act(path, what, made, said)  # noqa: E731
+
+            def names():
+                db = UserDB(path)
+                try:
+                    return [sorted(r["card_name"] for r in DeckStore(db).deck_cards(n)) for n in (made, other)]
+                finally:
+                    db.close()
+            before, look = names(), act("check", do="look", cards=scans)
+            self.assertEqual((look["matched"], {c["name"]: (c["have"], c["now"], c["decks"]) for c in look["changes"]}),
+                             (2, {"Opt": (0, 1, [(other, "Other")]),
+                                  "Lightning Bolt": (0, 1, []), "Llanowar Elves": (1, 0, [])}))
+            self.assertEqual(names(), before)
+            with self.assertRaises(webapp.advisor.AdviceError):  # an old page
+                act("check", do="save", cards=scans, changes=[dict(name="Opt", have=1, now=2)])
+            did = act("check", do="save", cards=scans, own=True, changes=[dict(name="Opt", have=0, now=1, from_deck=other), dict(name="Lightning Bolt", have=0, now=1)])
+            self.assertEqual(names(), [sorted(before[0] + ["Opt", "Lightning Bolt"]), []])  # Llanowar Elves was not ticked, so it stays
+            self.assertEqual(did["added"], 1)
+            act("undo", undo=did["undo"])
+            self.assertEqual(names()[0], before[0])
+
+            page = "".join(f"{n}\n{40 + i}% of 1,234 decks\n+{i}% synergy\n" for i, n in enumerate(
+                ("Sol Ring", "Opt", "Llanowar Elves", "Elvish Mystic", "Fyndhorn Elves", "Cultivate", "Kodama's Reach", "Farseek", "Beast Within", "Craterhoof Behemoth")))
+            with self.assertRaises(webapp.advisor.AdviceError):
+                act("edhrec", text="hello")
+            self.assertIn("Marwyn", act("edhrec", text=page)["ask"])  # another commander's page is not taken without asking
+            self.assertEqual(act("edhrec", text="Marwyn, the Nurturer\n" + page), dict(cards=10))
+            view = webapp.Decks(path)
+            shown = view.deck(made)["edhrec"]
+            view.close()
+            self.assertTrue(shown["when"] and shown["link"].startswith("https://edhrec.com/"))
+            act("edhrec", do="remove")
+
+    def test_new_prices_run_once_and_keep_the_old_ones_when_it_fails(self):
+        import time
+        with mock.patch.object(webapp.subprocess, "run", side_effect=lambda *a, **k: (time.sleep(0.3), mock.Mock(returncode=1, stderr=""))[1]) as ran, \
+                mock.patch("builtins.print"), mock.patch.object(webapp.traceback, "print_exc"):
+            for _ in range(2):
+                self.assertEqual(webapp.act("no.db", "prices", 0, {}), dict(job="prices"))
+            while webapp.JOBS[webapp.PRICES].get("busy"):
+                time.sleep(0.02)
+        ran.assert_called_once()
+        self.assertIn("old ones", webapp.JOBS.pop(webapp.PRICES)["error"])
+
     def test_a_deck_is_deleted_with_or_without_its_cards(self):
         import userdb
         with tempfile.TemporaryDirectory() as d, mock.patch.object(userdb, "BACKUP_DIR", os.path.join(d, "b")), mock.patch.dict(webapp.JOBS, clear=True):

@@ -8,16 +8,12 @@ import sys
 import tempfile
 import unittest
 
-import numpy as np
-
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(HERE))
 sys.path.insert(0, HERE)
 import analyser  # noqa: E402
 import userdb  # noqa: E402
-from check_view import CheckDeckDialog  # noqa: E402
 from decks import DeckStore  # noqa: E402
-from deckscan import DeckScanTarget  # noqa: E402
 
 HAS_CARDS = os.path.exists(os.path.join(os.path.dirname(HERE), "data", "cards.db"))
 
@@ -112,36 +108,6 @@ class CheckDeckTests(unittest.TestCase):
             self.st.apply_check(self.storm, bad)
         self.assertEqual(self.everything(), before)
         self.assertIsNone(self.db.last_applied(self.storm))
-
-    def test_popup_ticks_only_what_was_seen_and_asks_where_moved_cards_came_from(self):
-        got, answers = self.st.compare_scan(self.storm, self.scan("Ponder", "Sol Ring", *["Island"] * 5)), []
-        d = CheckDeckDialog("Storm", got, lambda v, _t: answers.append(v))
-        canvas = np.zeros((650, 1400, 3), np.uint8)
-
-        def press(action):
-            d.draw(canvas)
-            x0, y0, x1, y1, _ = next(h for h in d.hits if h[4] == action)
-            d.click((x0 + x1) // 2, (y0 + y1) // 2)
-        i = {c["name"]: k for k, c in enumerate(got["changes"])}
-        self.assertEqual(d.ticked, {i["Sol Ring"]})  # Counterspell may only have been missed
-        d.draw(canvas)
-        self.assertNotIn(("update", None), [h[4] for h in d.hits])  # not before you say where Sol Ring came from
-        press(("from", i["Sol Ring"]))
-        press(("origin", self.caesar))
-        press(("tick", i["Counterspell"]))
-        self.assertEqual(d.total(), 8)
-        press(("update", None))
-        self.assertEqual({c["name"]: c["from_deck"] for c in answers[0]}, {"Sol Ring": self.caesar, "Counterspell": None})
-
-    def test_scan_starts_from_zero_and_survives_a_restart(self):
-        path = os.path.join(self.tmp, "deck_scan.json")
-        t = DeckScanTarget(path, self.storm, "Storm", self.st, data=dict(check=True))
-        for e in self.scan("Ponder", "Ponder", "Talrand, Sky Summoner", "Talrand, Sky Summoner", "Island", "Island"):
-            t.add(None, e, self.st.card(e["id"]))
-        self.assertEqual([e["name"] for e in t.entries], ["Ponder", "Talrand, Sky Summoner", "Island", "Island"])
-        again = DeckScanTarget(path, self.storm, "Storm", self.st, data=DeckScanTarget.load(path))
-        self.assertTrue(again.check)
-        self.assertEqual(again.stats(self.st.card)["count"], 4)
 
 
 if __name__ == "__main__":

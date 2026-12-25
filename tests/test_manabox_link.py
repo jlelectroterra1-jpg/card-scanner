@@ -3,15 +3,11 @@ import html
 import json
 import os
 import sys
-import time
-import types
 import unittest
-from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path[:0] = [os.path.dirname(HERE), HERE]
 import manabox_link  # noqa: E402
-from decks_view import DeckImportPreview, DecksScreen  # noqa: E402
 from test_decks import DeckBase  # noqa: E402
 
 LINK = "https://manabox.app/decks/AaKduuuZfxe-IxhK4XleZQ"
@@ -56,27 +52,6 @@ class LinkTests(DeckBase):
         for bad in ("<title>Unknown deck</title>", "<html>changed</html>", page([{"nope": 1}])):
             with self.assertRaises(manabox_link.LinkError):
                 manabox_link.read_page(bad)
-
-    def test_paste_opens_the_preview(self):
-        opened, toasts = [], []
-        app = types.SimpleNamespace(userdb=self.db, settings={"currency": "USD"}, dialog=None, money=str,
-                                    clipboard_text=lambda: LINK, toast=lambda t, *_: toasts.append(t),
-                                    toast_text=lambda: None, pending_deck_scan=lambda: None, open_dialog=opened.append)
-        s = DecksScreen(app, 1200, 700, store=self.st)
-        rows = manabox_link.read_page(page([self.entry(self.card("Sol Ring"))]))
-        for answer in (rows, manabox_link.LinkError("nope")):
-            with mock.patch.object(manabox_link, "fetch", side_effect=[answer]):
-                s.import_deck()
-                opened.pop().finish("clip")
-                for _ in range(100):
-                    s.render()
-                    if not s.linking:
-                        break
-                    time.sleep(0.02)
-            if answer is rows:
-                self.assertIsInstance(opened[-1], DeckImportPreview)
-        self.assertEqual(toasts[-1], "No deck: nope")
-        self.assertEqual(self.st.deck_list(), [])  # nothing saved before Import is pressed
 
 
 if __name__ == "__main__":

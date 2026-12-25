@@ -7,7 +7,6 @@ warnings, value, import/export, and the questions Phase 4 will ask.
 Uses the real Scryfall cards.db (read-only) and temporary user databases.
 """
 import csv
-import json
 import os
 import shutil
 import sqlite3
@@ -23,7 +22,6 @@ import deckrules  # noqa: E402
 import userdb  # noqa: E402
 from currency import money  # noqa: E402
 from decks import DeckStore  # noqa: E402
-from deckscan import DeckScanTarget  # noqa: E402
 from userdb import UserDB, UserDBError  # noqa: E402
 
 CARDS_DB = os.path.join(ROOT, "data", "cards.db")
@@ -265,36 +263,6 @@ class OwnershipTests(DeckBase):
 
 
 class ScanSessionTests(DeckBase):
-    def test_scanning_into_a_deck_with_duplicates_and_resume(self):
-        deck = self.deck_with_commander()
-        path = os.path.join(self.tmp, "deck_scan.json")
-        t = DeckScanTarget(path, deck, "Test Deck", self.st)
-        lookup = self.st.card
-        sol, island, cmd = self.card("Sol Ring"), self.card("Island"), self.card("Atraxa, Praetors' Voice")
-        self.assertIsNone(t.add(None, dict(id=cmd["id"], finish="nonfoil"), cmd))   # the commander from the pile
-        self.assertIsNone(t.add(None, dict(id=sol["id"], finish="nonfoil"), sol))
-        self.assertIsNone(t.add(None, dict(id=island["id"], finish="nonfoil"), island))
-        self.assertIsNone(t.add(None, dict(id=island["id"], finish="nonfoil"), island))  # basics: fine
-        dup = t.add(None, dict(id=sol["id"], finish="nonfoil"), sol)
-        self.assertEqual((dup["rejected"], dup["name"], dup["count"], dup["limit"]), (True, "Sol Ring", 1, 1))
-        self.assertEqual(len(t.entries), 4)  # the second Sol Ring was not added
-        st = t.stats(lookup)
-        self.assertEqual(st["count"], 4)  # commander (already in the deck) + Sol Ring + Island x2
-        self.assertEqual(st["commander"], "Atraxa, Praetors' Voice")
-        # "the app closed": a new session for the same deck picks up where it left off
-        data = DeckScanTarget.load(path)
-        self.assertEqual((data["deck_id"], len(data["entries"])), (deck, 4))
-        t2 = DeckScanTarget(path, deck, "Test Deck", self.st, data=data)
-        self.assertEqual(t2.stats(lookup)["count"], 4)
-        rep = self.st.finish_scan(deck, t2.entries)
-        self.assertEqual(rep["added"], 4)
-        rows = {r["card_name"]: r for r in self.st.deck_cards(deck)}
-        self.assertEqual(rows["Island"]["quantity"], 2)
-        self.assertTrue(rows["Atraxa, Praetors' Voice"]["physical"])
-        self.assertEqual(rows["Atraxa, Praetors' Voice"]["role"], "commander")
-        self.assertEqual(self.st.summary(deck)["count"], 4)
-        t2.discard()
-        self.assertIsNone(DeckScanTarget.load(path))
 
     def test_finish_scan_links_owned_and_adds_the_rest(self):
         sol, signet, rhystic = self.card("Sol Ring"), self.card("Arcane Signet"), self.card("Rhystic Study")

@@ -7,7 +7,6 @@ import os
 import shutil
 import sys
 import tempfile
-import types
 import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -110,20 +109,6 @@ class RenameTests(unittest.TestCase):
         self.assertEqual(names, {"Rare Cards", "My Cards"})
         self.assertEqual(next(c["name"] for c in self.db.collections() if c["is_default"]), "My Cards")
 
-    def test_scanner_destination_shows_the_new_name_straight_away(self):
-        import scanner
-        fake = types.SimpleNamespace(userdb=self.db, settings={})
-        fake.destination_id = lambda: scanner.Scanner.destination_id(fake)
-        name = lambda: scanner.Scanner.destination_name(fake)  # noqa: E731
-        self.assertEqual(name(), "Main Collection")
-        self.db.rename_collection(self.db.default_collection_id(), "My Cards")
-        self.assertEqual(name(), "My Cards")
-        binder = self.db.create_collection("Binder")
-        fake.settings["destination_collection_id"] = binder
-        self.db.rename_collection(binder, "Trade Binder")
-        self.assertEqual(name(), "Trade Binder")
-        self.assertEqual(fake.destination_id(), binder)
-
     @unittest.skipUnless(os.path.exists(CARDS_DB), "no cards.db")
     def test_export_and_statistics_after_rename(self):
         from collection import CollectionStore
@@ -138,79 +123,6 @@ class RenameTests(unittest.TestCase):
         with open(csv_file, encoding="utf-8") as f:
             rows = list(csv.reader(f))
         self.assertGreaterEqual(len(rows), 2)
-
-
-@unittest.skipUnless(os.path.exists(CARDS_DB), "no cards.db")
-class RenameScreenTests(unittest.TestCase):
-    def setUp(self):
-        self.tmp = tempfile.mkdtemp(prefix="tmp_rename2_", dir=HERE)
-        self.addCleanup(shutil.rmtree, self.tmp, True)
-        old = userdb.BACKUP_DIR
-        userdb.BACKUP_DIR = os.path.join(self.tmp, "b")
-        self.addCleanup(setattr, userdb, "BACKUP_DIR", old)
-        self.db = UserDB(os.path.join(self.tmp, "u.db"))
-        self.addCleanup(self.db.close)
-        from collection_view import CollectionScreen
-        self.toasts = []
-        app = types.SimpleNamespace(userdb=self.db, settings={"currency": "USD"}, dialog=None)
-        app.money = lambda u: f"${u or 0:.2f}"
-        app.toast = lambda t, *a: self.toasts.append(t)
-        app.toast_text = lambda: None
-        app.open_dialog = lambda d: setattr(app, "dialog", d)
-        self.app = app
-        self.sc = CollectionScreen(app, 1400, 610)
-
-    def type_and_save(self, text):
-        d = self.app.dialog
-        d.text = text
-        d.finish(True)
-
-    def test_manage_rename_updates_the_screen(self):
-        self.sc.collection_id = self.db.default_collection_id()
-        self.sc.manage()
-        self.app.dialog.finish("rename")
-        self.assertIn("Rename Main Collection", self.app.dialog.title)
-        self.type_and_save("  John-Luther's   Collection ")
-        self.assertEqual(self.sc._collection_name(), "John-Luther's Collection")
-        self.assertIn('Renamed "Main Collection" to "John-Luther\'s Collection"', self.toasts[-1])
-        self.sc.render()  # header / dropdown redraw with the new name
-
-    def test_duplicate_reopens_with_the_reason_and_the_typed_text(self):
-        self.db.create_collection("Trade Binder")
-        self.sc.collection_id = self.db.default_collection_id()
-        self.sc.rename()
-        self.type_and_save("trade binder")
-        d = self.app.dialog
-        self.assertFalse(d.done)  # a new dialog asking again
-        self.assertIn("already a collection", " ".join(d.message))
-        self.assertEqual(d.text, "trade binder")
-        self.assertEqual(self.sc._collection_name(), "Main Collection")
-
-    def test_the_picker_only_offers_all_cards_or_cards_in_decks(self):
-        box = self.db.create_collection("rares")
-        self.sc.open_dd = "collection"
-        picks = [h[4][1] for h in self.sc.render()[1] if isinstance(h[4], tuple) and h[4][0] == "pick:collection"]
-        self.assertEqual(picks, [False, True])
-        self.sc.pick("spare", True)
-        self.sc.pick("collection", True)
-        self.assertEqual((self.sc.in_decks, self.sc.filters), (True, {}))
-        self.sc.pick("spare", True)  # the opposite: back to all cards
-        self.assertFalse(self.sc.in_decks)
-        self.sc.manage()  # a box can still be deleted from More > My collections
-        self.app.dialog.finish("delete_pick")
-        self.app.dialog.finish(box)
-        self.app.dialog.finish(True)
-        self.assertEqual([c["name"] for c in self.db.collections()], ["Main Collection"])
-
-    def test_rename_from_all_collections_view(self):
-        rares = self.db.create_collection("rares")
-        self.sc.collection_id = None  # "All collections"
-        self.sc.manage()
-        self.assertIn("rename_pick", [o[0] for o in self.app.dialog.options])
-        self.app.dialog.finish("rename_pick")
-        self.app.dialog.finish(rares)
-        self.type_and_save("Rare Cards")
-        self.assertEqual(next(c["name"] for c in self.db.collections() if c["id"] == rares), "Rare Cards")
 
 
 if __name__ == "__main__":

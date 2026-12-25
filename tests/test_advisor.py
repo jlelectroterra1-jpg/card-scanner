@@ -197,8 +197,6 @@ class BriefTests(unittest.TestCase):
         self.assertEqual((res["down"], res["target"], advisor.bracket_with(b, res["swaps"])[0]), (True, 3, 3))
 
     def test_one_card_gets_one_replacement(self):
-        from decks_view import DecksScreen
-        from test_analyser import FakeApp
         db, st, deck = self.make()
         st.commit_import(deck, st.parse_decklist("Deck\n1 Cyclonic Rift"))
         own = analyser.ownership_map(db, deck)
@@ -212,25 +210,6 @@ class BriefTests(unittest.TestCase):
             advisor.replacements(b, "Cyclonic Rift", send=lambda _t: '{"picks": []}')
         twice = [said, '{"picks": [oops}']  # a badly written answer is asked for once more
         self.assertEqual(advisor.replacements(b, "Cyclonic Rift", send=lambda _t: twice.pop())[0], picks)
-        app = FakeApp(db)
-        app.pending_deck_scan, app.money = lambda: None, str
-        sc = DecksScreen(app, 1400, 701, store=st)
-        sc.open_deck(deck)
-        sc.selected = next(r["id"] for r in sc.rows if r["card_name"] == "Cyclonic Rift")
-
-        def press(action):
-            sc.bump()
-            hit = next(h for h in sc.render()[1] if h[4] == action)
-            sc.click((hit[0] + hit[2]) // 2, (hit[1] + hit[3]) // 2, sc.render()[1])
-        with mock.patch.object(advisor, "find_replacement", return_value=(picks, left)):
-            press("replace")
-            t0 = time.time()
-            while not sc.replacing[(deck, "Cyclonic Rift")] and time.time() - t0 < 30:
-                time.sleep(0.05)
-        names = lambda: {r["card_name"] for r in st.deck_cards(deck)}  # noqa: E731
-        self.assertIn("Cyclonic Rift", names())  # nothing changes until you press Swap them
-        press("rep_yes")
-        self.assertTrue("Opt" in names() and "Cyclonic Rift" not in names())
 
     def test_the_web_app_finds_swaps_and_undoes(self):
         import webapp
@@ -263,7 +242,7 @@ class BriefTests(unittest.TestCase):
                 webapp.act(db.path, what, deck, said)
         webapp.act(db.path, "undo", deck, dict(undo=undo))
         self.assertTrue("Ponder" in names() and "Opt" not in names())
-        stamp = advisor.list_stamp(webapp.coached(st, deck))  # what the PC app found shows on the page too, and stays after a swap of its own
+        stamp = advisor.list_stamp(webapp.coached(st, deck))  # what was found before shows on the page, and stays after a swap of its own
         advisor.save_state(db, deck, confirmed=stamp, results={"4": dict(plan="p", stamps=[stamp], when=None, swaps=[swap("Ponder", "Opt")])})
         with mock.patch.object(webapp.brackets, "of_decks", lambda *_a: {deck: dict(number=4, why=[], explain=[], checked=True, changers=[], down={}, combos=[])}):
             web = webapp.Decks(db.path)
@@ -328,147 +307,18 @@ class BriefTests(unittest.TestCase):
             with self.assertRaises(advisor.AdviceError):
                 advisor.ask(b, send=lambda _t, said=said: said)
 
-    def test_get_swaps_from_checking_the_list_to_judging_the_card(self):
-        from analyse_view import AnalyseScreen
-        from test_analyser import FakeApp
-        db, st, deck = self.make()
-        app = FakeApp(db)
-        sc = AnalyseScreen(app, 1400, 610, store=st)
-        sc.mode, co = "coach", sc.coach
-        sc.select_deck(deck)
-        db.meta_set("player_stats", "no")
-        answer = json.dumps(dict(plan="Cast spells. Attack with drakes.", cards=[dict(name="Ponder", does="d", rating="weak")],
-                                 buy=[], problems=[dict(title="Slow", detail="d", cards=["Ponder"])],
-                                 swaps=[swap("Ponder", "Opt"), swap("Ponder", "Lightning Bolt")]))
-        review = json.dumps(dict(swaps=[dict(swap("Ponder", "Opt"), keep=True)]))
-        with mock.patch.object(advisor, "_claude", side_effect=[answer, review]) as claude, \
-                mock.patch.object(advisor.ask, "__defaults__", ("improve", "", "", lambda t: claude(t), lambda t: None)):
-            co.click("c_start", None)
-            self.assertTrue(co.state["checking"])  # nothing is asked until the list is confirmed
-            claude.assert_not_called()
-            sc.render()
-            co.click("c_confirm", None)
-            t0 = time.time()
-            while co.started and time.time() - t0 < 60:
-                time.sleep(0.05)
-                sc.render()
-        self.assertEqual([s["add"] for s in co.swaps()], ["Opt"])  # the off-colour one never shows
-        db.save_analysis_profile(deck, goal="high")  # another bracket has its own list; the first one is kept
-        co.load()
-        self.assertEqual((co.target(), co.swaps()), (4, []))
-        db.save_analysis_profile(deck, goal="improve")
-        co.load()
-        self.assertEqual([s["add"] for s in co.swaps()], ["Opt"])
-        # choosing a bracket to go down to, then a normal goal again
-        with mock.patch.object(co, "bracket", lambda swaps=(): (4, [])):
-            co.click("c_down", 3)
-            sc.render()
-            self.assertEqual((co.target(), co.going_down(), co.swaps()), (3, True, []))
-            hit = next(h for h in sc.render()[1] if isinstance(h[4], tuple) and h[4][0] == "goal")
-            sc.click((hit[0] + hit[2]) // 2, (hit[1] + hit[3]) // 2, sc.render()[1])
-            self.assertFalse(co.going_down())
-        db.save_analysis_profile(deck, goal="improve")
-        co.load()
-        for view in ("cards", "buy", "swaps"):
-            co.click("c_view", view)
-            sc.render()
-        # the type bar under the swaps: click it, type, send
-        hit = next(h for h in sc.render()[1] if h[4] == ("c_type", None))
-        sc.click(hit[0] + 60, hit[1] + 20, sc.render()[1])
-        for ch in "more lifelinkk":
-            self.assertTrue(sc.key(ord(ch)))
-        sc.key(8)
-        with mock.patch.object(co, "run") as run:
-            sc.key(13)
-            run.assert_called_once()
-        self.assertEqual((co.typing, advisor.load_state(db, deck)["plan_note"]), (None, "more lifelink"))
-        asked = []
-        with mock.patch.object(advisor.ask, "__defaults__", ("improve", "", "", lambda t: asked.append(t) or (review if len(asked) > 1 else answer), lambda t: None)):
-            advisor.get_swaps(db, st, deck, "improve")
-        self.assertEqual(len(asked), 2)
-        for text in asked:  # both reads get your words, and the answer they are about
-            self.assertIn("more lifelink\n(Your last answer", text)
-            self.assertIn("Ponder out, Opt in", text)
-        co.load()
-        sc.render()
-        co.click("c_type", None)
-        co.typing = ""
-        co.click("c_say", None)
-        self.assertEqual(co.state["plan_note"], "")
-        page = ("Opt", "Ponder", "Preordain", "Brainstorm", "Counterspell", "Negate", "Mana Leak", "Rapid Hybridization",
-                "Pongify", "Murmuring Mystic", "Archmage Emeritus")
-        app.clipboard_text = lambda: "Talrand, Sky Summoner\n" + "".join(f"{n}\n50% of 9 decks\n+{i}% synergy\n" for i, n in enumerate(page))
-        co.click("c_edhrec", None)
-        count = [1]
-        with mock.patch("coach_view.webbrowser.open") as opened, mock.patch("coach_view.clipboard_count", lambda: count[0]):
-            app.dialog.finish("open")
-            opened.assert_called_once()
-            co.poll()
-            self.assertIsNone(co.state.get("edhrec"))  # what was copied before is left alone
-            text, app.clipboard_text = app.clipboard_text, lambda: "something else"
-            for app.clipboard_text in (app.clipboard_text, text):
-                count[0] += 1
-                co.poll()
-                self.assertIsNone(co.state.get("edhrec"))
-                time.sleep(0.35)
-                co.poll()
-        self.assertEqual(app.dialog.title, "Got it")
-        co.poll()
-        self.assertIsNone(co._waiting)
-        self.assertEqual(co.state["edhrec"]["cards"]["Murmuring Mystic"], [50, 9])
-        facts = advisor.brief(db, st, deck, None, co.state["edhrec"])
-        self.assertEqual(facts["buy"][:2], ["Archmage Emeritus", "Murmuring Mystic"])  # best synergy first, only what isn't owned
-        self.assertIn("EDHREC in 50% of decks, synergy +0%", advisor.as_text(facts))
-        for view in ("cards", "swaps"):
-            co.click("c_view", view)
-            sc.render()
-        with mock.patch.object(advisor, "saved_scores", return_value={"Opt": 0.724}):
-            co.load()
-            self.assertEqual(co.recommander("Opt"), "")  # stats are off
-            db.meta_set("player_stats", "yes")
-            co.load()
-        self.assertEqual((co._score("Opt"), co.recommander("Ponder")), ("  (synergy +0%, Recommander 7.2/10)", ""))
-        co.click("c_wrong", "Ponder")
-        app.dialog.text = "sets up my draws"
-        app.dialog.finish(True)
-        self.assertIn("sets up my draws", co.state["notes"][-1]["said"])
-        names = lambda: {r["card_name"] for r in st.deck_cards(deck)}  # noqa: E731
-        co.click("c_yes", "Opt")
-        co.click("c_apply", None)
-        self.assertIn("Ponder", names())  # not before you confirm
-        app.dialog.finish(True)
-        self.assertTrue("Opt" in names() and "Ponder" not in names())
-        self.assertTrue(co.confirmed())
-        self.assertEqual([t["into"] for t in co.trying], ["Opt"])
-        co.click("c_bad", "Opt")
-        app.dialog.text = "too slow"
-        app.dialog.finish(True)
-        self.assertEqual(co.trying, [])
-        self.assertEqual(db.suggestion_feedback(deck)["Opt"], "not_for_deck")
-        self.assertIn(dict(card="Opt", said="tried it, didn't work: too slow"), advisor.load_state(db, deck)["notes"])
-        analyser.undo_last(db, st, deck)
-        sc.after_change()
-        self.assertEqual(co.swaps(), [])  # rejected: not offered again even though it would fit
-
     def test_saved_swaps_open_again_when_you_come_back_to_a_deck(self):
-        from analyse_view import AnalyseScreen
-        from test_analyser import FakeApp
         db, st, deck = self.make()
         other = st.create_deck("Other")
         st.commit_import(other, st.parse_decklist("Commander\n1 Azusa, Lost but Seeking\nDeck\n5 Forest"))
-        sc = AnalyseScreen(FakeApp(db), 1400, 610, store=st)
-        sc.mode, co = "coach", sc.coach
         rows = lambda: [r for r in st.deck_cards(deck) if r["role"] in ("commander", "partner", "main")]  # noqa: E731
         stamp = advisor.list_stamp(rows())
         found = dict(plan="Cast spells.", cards=[], buy=[], problems=[], swaps=[swap("Ponder", "Opt")], when="2026-12-22T20:00:00+00:00", stamps=[stamp])
         advisor.save_state(db, deck, confirmed=stamp, results={"3": found})
         db.save_analysis_profile(deck, goal="high")  # the bracket chosen last is another one than the swaps are for
-        for _ in range(2):  # look, go to another deck, come back
-            sc.select_deck(deck)
-            sc.render()
-            self.assertEqual(([s["add"] for s in co.swaps()], co.target(), co.entry()["fresh"]), (["Opt"], 3, True))
-            sc.select_deck(other)
-            self.assertEqual(co.swaps(), [])
+        now = advisor.saved_swaps(db, deck, 2, rows())[0]
+        self.assertEqual(([s["add"] for s in now["swaps"]], now["key"], now["fresh"]), (["Opt"], "3", True))
+        self.assertEqual([s for s in advisor.saved_swaps(db, other, 2, st.deck_cards(other)) if s["swaps"]], [])
         # swaps made from the app's own list keep the answer fresh; a change of your own does not
         before = stamp
         st.commit_import(deck, st.parse_decklist("Deck\n1 Island"))
@@ -479,9 +329,7 @@ class BriefTests(unittest.TestCase):
         self.assertTrue(advisor.saved_swaps(db, deck, 2, rows())[0]["fresh"])
         # from before you could choose a bracket: one answer, without a date
         advisor.save_state(db, deck, results=None, result=dict(found, when=None, stamps=None))
-        sc.select_deck(deck)
-        sc.render()
-        self.assertEqual([s["add"] for s in co.swaps()], ["Opt"])
+        self.assertEqual([s["add"] for s in advisor.saved_swaps(db, deck, 2, rows())[0]["swaps"]], ["Opt"])
         now = advisor.list_stamp(rows())
         advisor.save_state(db, deck, confirmed=now)
         undo = advisor.make_swaps(db, st, deck, [dict(cut="Ponder", add="Opt")])

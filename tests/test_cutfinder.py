@@ -9,8 +9,6 @@ import sys
 import tempfile
 import unittest
 
-import numpy as np
-
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 sys.path.insert(0, ROOT)
@@ -202,12 +200,7 @@ class PlanTests(Base):
             self.assertIn(s["tier"], ("HIGH", "GOOD", "OPTIONAL"))
             self.assertEqual(s["confidence"], cutfinder.TIER_LABEL[s["tier"]])
         order = [s["tier"] for s in res["swaps"]]
-        from analyse_view import AnalyseScreen  # grouped HIGH / GOOD / OPTIONAL on screen
-        sc = screen(self.db, self.st, res, self.deck)
-        groups = [r[1] for r in sc.swap_rows() if r[0] == "group"]
-        self.assertEqual(groups, [t for t in ("HIGH", "GOOD", "OPTIONAL") if t in order] +
-                         (["USED"] if res.get("used_elsewhere") else []))
-        self.assertTrue(AnalyseScreen)
+        self.assertTrue(order)
 
     def test_optional_swaps_are_separate_from_strong_upgrades(self):
         cf, st = self.finder()
@@ -243,72 +236,6 @@ class PlanTests(Base):
         for w in res["weakest"]:
             self.assertIn(w["flexibility"], ("HIGH", "MEDIUM", "LOW"))
             self.assertIsNotNone(w["reasons_to_keep"])
-
-
-def screen(db, st, res, deck):
-    from analyse_view import AnalyseScreen
-    app = type("A", (), {})()
-    app.settings, app.userdb, app.decks_screen, app.collection_screen, app.dialog = {"currency": "USD"}, db, None, \
-        None, None
-    app.money = lambda u: f"${u:.2f}"
-    app.toast = lambda *a: None
-    app.toast_text = lambda: None
-    app.open_dialog = lambda d: setattr(app, "dialog", d)
-    sc = AnalyseScreen(app, 1400, 650, store=st)
-    sc.deck_id, sc.result, sc.stale = deck, res, False
-    return sc
-
-
-@unittest.skipUnless(has_cards(), "needs cards.db with oracle_cards")
-class ScreenTests(Base):
-    def test_swaps_tab_renders_groups_and_both_sides(self):
-        res = analyser.analyse(self.db, self.st, self.deck, HIGH)
-        sc = screen(self.db, self.st, res, self.deck)
-        from ui import Painter
-        p = Painter(1400, 650)
-        out = []
-        orig = p.text
-        p.text = lambda xy, t, *a, **k: (out.append(str(t)), orig(xy, t, *a, **k))
-        sc._swaps(p, 372, 1384, 52)
-        sc.click(0, 0, [(0, 0, 1, 1, next(h[4] for h in p.hits if h[4] == ("why", 0)))])  # the reasons are behind Why?
-        dlg = sc.app.dialog
-        joined = " ".join(out + dlg.message)
-        for word in ("Why out", "Why in", "You lose", "You gain", "All in all"):
-            self.assertIn(word, joined)
-        self.assertIn(("pin", res["swaps"][0]["out"]), [b[1] for b in dlg.buttons])
-        self.assertNotIn("%", joined)  # no uncalibrated percentages
-        self.assertTrue(any(h[4] == ("toggle", 0) for h in p.hits))
-
-    def test_find_a_cut_dialog_with_options_and_without(self):
-        from analyse_view import FindCutDialog
-        res = analyser.analyse(self.db, self.st, self.deck, HIGH, quick=True)
-        sc = screen(self.db, self.st, res, self.deck)
-        dlg = FindCutDialog(sc, self.find("Mirkwood Bats"))
-        dlg.draw(np.zeros((650, 1400, 3), np.uint8))
-        self.assertTrue(any(h[4] == ("swap", 0) for h in dlg.hits))
-        none = FindCutDialog(sc, self.find("Gray Ogre", deck=self.make([c for c in CARDS if c != "Gray Ogre"])))
-        none.draw(np.zeros((650, 1400, 3), np.uint8))
-        self.assertFalse(any(h[4] and h[4][0] == "swap" for h in none.hits))
-
-    def test_i_want_to_add_a_card_and_choose_from_collection(self):
-        res = analyser.analyse(self.db, self.st, self.deck, HIGH, quick=True)
-        sc = screen(self.db, self.st, res, self.deck)
-        started = []
-        sc.find_cut = lambda name: started.append(name)
-        sc.add_card_dialog()
-        sc.app.dialog.finish(True) if False else sc.app.dialog.on_done(True, "Mirkwood Bats")
-        self.assertEqual(started, ["Mirkwood Bats"])
-        sc.add_card_dialog()
-        sc.app.dialog.on_done(True, "mirkwood ba")
-        if started[-1] != "Mirkwood Bats":  # several matches -> a choice list
-            sc.app.dialog.on_done("Mirkwood Bats", None)
-        self.assertEqual(started[-1], "Mirkwood Bats")
-        self.own("Village Rites")
-        sc.pick_owned_dialog()
-        sc.app.dialog.on_done(True, "village")
-        self.assertIn("Village Rites", [o[0] for o in sc.app.dialog.options])
-        sc.app.dialog.on_done("Village Rites", None)
-        self.assertEqual(started[-1], "Village Rites")
 
 
 if __name__ == "__main__":

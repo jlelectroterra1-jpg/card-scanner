@@ -5,7 +5,6 @@ Run this once, then again whenever you want fresh prices / new sets:
 """
 import os
 import sqlite3
-import subprocess
 import sys
 import time
 
@@ -139,7 +138,14 @@ def build():
                      "CREATE INDEX idx_oracle ON cards(oracle_id); CREATE INDEX idx_oracle_name ON oracle_cards(name);")
     db.commit()
     db.close()
-    os.replace(tmp, DB_PATH)
+    for wait in range(60):  # the web app reads the old list now and then; Windows only lets go of it in between
+        try:
+            os.replace(tmp, DB_PATH)
+            break
+        except PermissionError:
+            if wait == 59:
+                raise
+            time.sleep(1)
     print(f"  {len(rows):,} printings, {len({n for _, n in names}):,} unique cards -> {DB_PATH}")
 
 
@@ -152,12 +158,4 @@ def main():
 
 
 if __name__ == "__main__":
-    if "--open-app" not in sys.argv:
-        main()
-    else:  # started by the app's "Update now"
-        try:
-            main()
-        except Exception as e:  # noqa: BLE001
-            print(f"\nThe update didn't work, so the app keeps the card list it had.\n{e}")
-            input("Press Enter to open the app again.")
-        subprocess.call([sys.executable, os.path.join(HERE, "scanner.py")])
+    main()

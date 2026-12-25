@@ -280,15 +280,10 @@ class OwnershipTests(Base):
         self.assertEqual(status.get("Phyrexian Altar"), "available")
         self.assertIn("not_owned", status.values())
 
-    def test_no_collection_upgrades_message_and_explore_all(self):
+    def test_no_collection_upgrades_is_said(self):
         d = self.tokens_deck()
         res = analyser.analyse(self.db, self.st, d, dict(COLL, tags=["Tokens"]))
         self.assertTrue(res["recommendations"]["no_collection_upgrades"])
-        sc = screen(self.db, self.st, res, d)
-        p, out = texts()
-        sc._consider(p, 372, 1384, 52)
-        self.assertIn("No strong upgrades found in your cards.", out)
-        self.assertTrue(any(h[4] == ("explore_all", None) for h in p.hits))
 
 
 @unittest.skipUnless(has_cards(), "needs cards.db with oracle_cards")
@@ -376,85 +371,6 @@ class SwapAndSafetyTests(Base):
         self.assertIn("colour identity", w["reason"])
         w = recommend.why_not(self.db, self.st, d, ALL, "Secure the Wastes")
         self.assertIn("already in the deck", w["reason"])
-
-
-def screen(db, st, res, deck):
-    from analyse_view import AnalyseScreen
-    app = type("A", (), {})()
-    app.settings, app.userdb, app.decks_screen, app.collection_screen, app.dialog = {"currency": "USD"}, db, None, \
-        None, None
-    app.money = lambda u: f"${u:.2f}"
-    app.toasts = []
-    app.toast = lambda t, *a: app.toasts.append(t)
-    app.toast_text = lambda: None
-    app.open_dialog = lambda d: setattr(app, "dialog", d)
-    sc = AnalyseScreen(app, 1400, 650, store=st)
-    sc.deck_id, sc.result, sc.stale, sc.tab = deck, res, False, "consider"
-    return sc
-
-
-def texts():
-    from ui import Painter
-    p = Painter(1400, 650)
-    out = []
-    orig = p.text
-
-    def spy(xy, text, *a, **k):
-        out.append(str(text))
-        return orig(xy, text, *a, **k)
-    p.text = spy
-    return p, out
-
-
-@unittest.skipUnless(has_cards(), "needs cards.db with oracle_cards")
-class ScreenTests(Base):
-    def test_grouped_consider_screen_and_feedback_buttons(self):
-        d = self.deck("thin", "Teysa Karlov", ARCHETYPES["Aristocrats"][1] + FILLER)
-        res = analyser.analyse(self.db, self.st, d, dict(ALL, tags=["Aristocrats"]))
-        sc = screen(self.db, self.st, res, d)
-        rows = sc.consider_rows()
-        self.assertEqual(rows[0][0], "group")
-        cards = [r for r in rows if r[0] == "card"]
-        self.assertTrue(cards)
-        groups = [r for r in rows if r[0] == "group"]
-        self.assertTrue(all(len([1 for r in rows[rows.index(g) + 1:] if r[0] == "card"]) for g in groups))
-        p, out = texts()
-        sc._consider(p, 372, 1384, 52)
-        joined = " ".join(out)
-        self.assertIn("Needs:", joined)
-        self.assertNotIn("confidence", joined.lower().replace("lower-confidence", ""))  # no numeric score shown
-        idx = cards[0][1]
-        name = res["considered"][idx]["name"]
-        fb = next(h for h in p.hits if h[4] == ("fb", (name, "not_for_deck")))
-        sc.click((fb[0] + fb[2]) // 2, (fb[1] + fb[3]) // 2, p.hits)
-        self.assertEqual(self.db.suggestion_feedback(d)[name], "not_for_deck")
-        self.assertNotIn(name, [c["name"] for _, c in sc.consider_items()])  # gone straight away
-        more = [r for r in sc.consider_rows() if r[0] == "more"]
-        if more:
-            sc.click(0, 0, [(0, 0, 10, 10, ("more", more[0][1]))])
-            self.assertIn(more[0][1], sc.expanded)
-
-    def test_lower_confidence_ideas_are_hidden_until_asked(self):
-        d, _ = real_decks.build(self.db, self.st, "Atraxa Superfriends")
-        res = analyser.analyse(self.db, self.st, d, ALL)
-        sc = screen(self.db, self.st, res, d)
-        niche = [c for c in res["considered"] if c["tier"] == "NICHE"]
-        self.assertTrue(niche)
-        shown = {c["name"] for _, c in sc.consider_items()}
-        self.assertFalse(shown & {c["name"] for c in niche})
-        sc.click(0, 0, [(0, 0, 10, 10, ("lowconf", None))])
-        self.assertTrue({c["name"] for _, c in sc.consider_items()} & {c["name"] for c in niche})
-
-    def test_old_saved_analysis_without_tiers_still_renders(self):
-        d = self.tokens_deck()
-        res = analyser.analyse(self.db, self.st, d, ALL, quick=True)
-        res["considered"] = [dict(name="Viscera Seer", confidence=0.7, why=["x"], ownership=dict(status="not_owned"),
-                                  links=[], links_total=0)]
-        res.pop("recommendations", None)
-        sc = screen(self.db, self.st, res, d)
-        p, out = texts()
-        sc._consider(p, 372, 1384, 52)
-        self.assertIn("Viscera Seer", out)
 
 
 if __name__ == "__main__":

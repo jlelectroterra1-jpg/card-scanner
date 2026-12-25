@@ -7,7 +7,7 @@ artworks in data/img: shrunk to 100-230 px tall, tilted, blurred, glare, sleeve 
 a finger, colour casts, JPEG, and an imperfect crop. A MobileNetV3 learns to give
 every shot of the same artwork the same fingerprint (CosFace loss, one class per
 artwork). The result is exported to data/vis/card_embed.onnx plus a fingerprint of
-every clean card image in data/card_embed_index.npz, which visual.py uses.
+every clean card image in data/card_embed_index.npz, which web/build_data.py packs for the phone scanner.
 """
 import math
 import os
@@ -30,7 +30,7 @@ MEAN = np.array([0.485, 0.456, 0.406], np.float32)
 STD = np.array([0.229, 0.224, 0.225], np.float32)
 
 
-# ---------------------------------------------------------------- input prep (shared with visual.py)
+# ---------------------------------------------------------------- input prep (web/app.js does the same)
 
 def to_input(card_bgr):
     """Straightened card image -> model input (3, IN_H, IN_W) float32."""

@@ -3,7 +3,7 @@ deck when you press the button that makes the swap.
 
     python webapp.py            (or double-click "Start Web App.bat")
 
-Pages are in phone/. Looking (GET) opens the databases read-only; asking and swapping (POST) opens them like the PC app does.
+Pages are in phone/. Looking (GET) opens the databases read-only; asking and swapping (POST) opens them to write.
 """
 import hashlib
 import ipaddress
@@ -12,6 +12,7 @@ import os
 import re
 import socket
 import sqlite3
+import subprocess
 import sys
 import threading
 import time
@@ -27,6 +28,7 @@ import analyser
 import brackets
 import deckbuilder
 import deckrules
+import edhrec_paste
 import edits
 import phones
 import sync
@@ -35,6 +37,7 @@ from advisor import advisor_short, when
 from collection import COLOURS, CollectionStore
 from currency import money
 from decks import DeckStore
+from providers import edhrec_url
 from userdb import CARDS_DB_PATH, USER_DB_PATH, UserDB, UserDBError
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -80,7 +83,7 @@ def start_job(path, deck_id, key, work):
             db = UserDB(path)
             found = work(db, DeckStore(db), lambda text: job.update(step=text))
         except advisor.NotSignedIn:
-            found = dict(error="Sign in to Claude on the PC app first: Analyse, then Get swaps.")
+            found = dict(error="Claude is signed out. On your PC, double-click Sign In To Claude.bat, then try again.")
         except (advisor.AdviceError, UserDBError) as e:
             found = dict(error=str(e))
         except Exception:  # noqa: BLE001 - never leave the page waiting forever
@@ -162,6 +165,94 @@ def build(path, said):
         view.close()
 
 
+def check(db, store, deck_id, said):
+    """Scan your real deck again and see what differs. Only do = "save" changes the deck, and only what you ticked."""
+    cards, seen, unknown = [], {}, 0
+    for e in scanned(said):
+        card = store.card(e["id"])
+        if not card:
+            unknown += 1
+            continue
+        limit = deckrules.copy_limit(card["name"], card["type_line"], card.get("oracle_text"))
+        seen[card["name"]] = seen.get(card["name"], 0) + 1
+        if limit is None or seen[card["name"]] <= limit:  # the camera saw the same card twice
+            cards.append(e)
+    found = store.compare_scan(deck_id, cards)
+    if said.get("do") == "look":
+        return dict(matched=found["matched"], count=found["count"], unseen=found["commander_missing"], unknown=unknown,
+                    changes=[dict(id=c["scryfall_id"], decks=c["decks"], **{k: c[k] for k in ("name", "have", "now")}) for c in found["changes"]])
+    if said.get("do") != "save":
+        return None
+    here, todo = {c["name"]: c for c in found["changes"]}, {}
+    for s in said["changes"]:
+        c, came = here.get(s["name"]), s.get("from_deck")
+        if not c or [c["have"], c["now"]] != [s["have"], s["now"]]:
+            raise advisor.AdviceError("The deck has changed since. Press Refresh first.")
+        if came is not None and came not in [d for d, _ in c["decks"]]:
+            raise ValueError("not a deck it can come from")
+        todo[c["name"]] = dict(c, from_deck=came)
+    if not todo:
+        raise advisor.AdviceError("Tick at least one card.")
+    new = store.apply_check(deck_id, list(todo.values()))
+    return dict(added=store.add_to_collection(new) if said.get("own") is True else 0, undo=db.last_applied(deck_id)["id"])
+
+
+def edhrec(db, store, deck_id, said):
+    """Keep the numbers of an EDHREC page you copied yourself. Nothing here ever contacts EDHREC."""
+    if said.get("do") == "remove":
+        advisor.save_state(db, deck_id, edhrec=None)
+        return dict(ok=True)
+    leaders = [r["card_name"] for r in store.deck_cards(deck_id) if r["role"] in ("commander", "partner")]
+    if not leaders:
+        raise advisor.AdviceError("Choose this deck's commander first: tap it on the Cards page.")
+    text = str(said["text"])
+    got = edhrec_paste.read(text, [r[0] for r in db.conn.execute("SELECT name FROM scry.oracle_cards WHERE legal_commander != 'not_legal'")])
+    if not (got["cards"] or got["average"]):
+        raise advisor.AdviceError("No EDHREC numbers in that. Copy the whole page, then paste it again.")
+    if not edhrec_paste.mentions(text, leaders) and said.get("sure") is not True:
+        return dict(ask=f"This page is not about {' and '.join(leaders)}.")
+    for n in leaders:
+        got["cards"].pop(n, None)
+    old = advisor.load_state(db, deck_id).get("edhrec") or {}  # a copied average deck and the commander's page are kept side by side
+    advisor.save_state(db, deck_id, edhrec=dict(cards=got["cards"] or old.get("cards", {}), score=got["score"] if got["cards"] else old.get("score"),
+                                                average=got["average"] or old.get("average", []), when=time.strftime("%d %b").lstrip("0")))
+    return dict(cards=len(got["cards"] or got["average"]))
+
+
+PRICES = (0, "prices")  # its place in JOBS: no deck has number 0
+
+
+def prices(path):
+    """A fresh card list from Scryfall (about 80 MB), then your cards get the new prices. In a program of its own, because it needs a lot of memory."""
+    with _jobs_lock:
+        if JOBS.get(PRICES, {}).get("busy"):
+            return dict(job="prices")
+        JOBS[PRICES] = dict(busy=True, step="Getting the new prices")
+
+    def run():
+        try:
+            r = subprocess.run([sys.executable, os.path.join(HERE, "update_db.py")], capture_output=True, text=True, encoding="utf-8", errors="replace",
+                               timeout=3600, cwd=HERE, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+            if r.returncode:
+                print(r.stderr)
+                raise OSError("the update stopped")
+            db = UserDB(path)
+            try:
+                db.refresh_prices()
+            finally:
+                db.close()
+            JOBS[PRICES] = dict(done=True)
+        except Exception:  # noqa: BLE001 - never leave the page waiting forever
+            traceback.print_exc()
+            JOBS[PRICES] = dict(error="The new prices did not work. Your old ones are still there.")
+    threading.Thread(target=run, daemon=True).start()
+    return dict(job="prices")
+
+
+def prices_age():
+    return int((time.time() - os.path.getmtime(CARDS_DB_PATH)) / 86400)
+
+
 def act(path, what, deck_id, said):
     """What a button on the page does. said: its JSON. Returns the answer, or raises AdviceError/UserDBError/ValueError."""
     if what == "scan" and said.get("do") == "look":
@@ -172,6 +263,8 @@ def act(path, what, deck_id, said):
             db.close()
     if what == "build" and said.get("do") in ("look", "save"):
         return build(path, said)
+    if what == "prices":
+        return prices(path)
     db = UserDB(path)
     try:
         store = DeckStore(db)
@@ -183,6 +276,10 @@ def act(path, what, deck_id, said):
             return edits.decks(db, store, deck_id, said)
         if not db.deck(deck_id):
             raise advisor.AdviceError("That deck is not here any more.")
+        if what == "check":
+            return check(db, store, deck_id, said)
+        if what == "edhrec":
+            return edhrec(db, store, deck_id, said)
         if what == "replace":
             card = said.get("card")
             if card not in {r["card_name"] for r in store.deck_cards(deck_id) if r["role"] == "main"}:
@@ -207,7 +304,7 @@ def act(path, what, deck_id, said):
                 return dict(ok=True)
             rows = coached(store, deck_id)
             if not any(r["role"] == "commander" for r in rows):
-                raise advisor.AdviceError("Choose this deck's commander in the PC app first.")
+                raise advisor.AdviceError("Choose this deck's commander first: tap it on the Cards page.")
             goal = said_about(db, deck_id, (brackets.of_decks(db.conn, deck_id).get(deck_id) or {}).get("number") or 2, rows)
             key = f"down:{goal}" if isinstance(goal, int) else "say"
             if JOBS.get((deck_id, key), {}).get("busy"):
@@ -244,7 +341,7 @@ def act(path, what, deck_id, said):
                         JOBS.pop((d, key), None)
         elif what == "undo":
             if (db.last_applied(deck_id) or {}).get("id") != said.get("undo"):
-                raise advisor.AdviceError("The deck has changed since. Undo it in the PC app instead.")
+                raise advisor.AdviceError("The deck has changed since, so this can't be undone.")
             analyser.undo_last(db, store, deck_id)
         elif what == "delete" and said.get("do") in ("apart", "cards"):
             if db.deck(deck_id)["name"] != said.get("name"):  # numbers are used again: an old page must not delete a newer deck
@@ -306,6 +403,8 @@ def website_asks(path):
                 continue
             if not job.get("error") and (not sync.tried(path) or sync.load().get("ask")):  # the answer has to be there before it says so
                 continue
+            if a["name"] == "prices" and not job.get("error") and not sync.list_is_there():
+                continue
             tell(ask, step="Done", answer=job)
             del ASKED[ask]
             todo = [t for t in todo if t["key"] != ask]
@@ -318,7 +417,7 @@ def website_asks(path):
                 if t["note"] != note:
                     tell(t["key"], note=note)
                 continue
-            if sum(1 for j in list(JOBS.values()) if j.get("busy")) >= MAX_JOBS or t["what"] not in ("say", "weaker", "replace", "test"):
+            if sum(1 for j in list(JOBS.values()) if j.get("busy")) >= MAX_JOBS or t["what"] not in ("say", "weaker", "replace", "test", "prices"):
                 continue
             try:
                 did = act(path, t["what"], t["deck"], t["said"])
@@ -362,7 +461,7 @@ def send_combos(key, path):
 
 
 def said_about(db, deck_id, now, rows):
-    """The goal your words are for: the newest swaps you got, else what you chose in the PC app."""
+    """The goal your words are for: the newest swaps you got, else a goal you chose before."""
     saved = advisor.saved_swaps(db, deck_id, now, rows)
     return saved[0]["goal"] if saved else (db.analysis_profile(deck_id) or {}).get("goal") or "improve"
 
@@ -495,7 +594,7 @@ class Decks:
                      how=c["how"].split("\n"), cards=[dict(id=ids[n], name=n) for n in c["cards"] if n in ids]) for c in (b or {}).get("combos", [])]
 
     def combos(self):
-        """Look up the two-card combos of new or changed decks, if the owner said yes to that in the PC app."""
+        """Look up the two-card combos of new or changed decks, if the owner said yes to that."""
         allowed = self.db.meta_get("player_stats") == "yes"
         return dict(allowed=allowed, done=allowed and brackets.look_up(brackets.of_decks(self.db.conn)))
 
@@ -536,18 +635,18 @@ class Decks:
             known = (brackets.known_pairs(names) or []) + [c for c in (res or {}).get("pairs") or [] if isinstance(c, dict)]
             there = brackets.bracket(cards, known, names)[0] <= n
             out.append(dict(number=n, label=brackets.SHORT[n], steps=steps, asked=bool(res), left=[] if there else brackets.steps(cards, known, n),
-                            swaps=self.shown_swaps(swaps, ids)))
+                            swaps=self.shown_swaps(swaps, ids, advisor.load_state(self.db, deck_id).get("edhrec") or {})))
         return out
 
-    def shown_swaps(self, swaps, ids):
-        return [dict(cut=dict(id=ids[s["cut"]], name=s["cut"]), add=self.shown(s["add"]), why=s["why"], loss=s.get("loss") or "",
+    def shown_swaps(self, swaps, ids, page):
+        return [dict(cut=dict(id=ids[s["cut"]], name=s["cut"]), add=self.shown(s["add"]), why=s["why"], loss=s.get("loss") or "", seen=edhrec_paste.label(page, s["add"]),
                      short=s.get("short") or advisor_short(s["why"])) for s in swaps]
 
     def saved(self, deck_id, found, main):
-        """The swaps Claude found in the PC app (going down a bracket has its own list, in weaker)."""
-        now, ids = (found or {}).get("number") or 2, {r["name"]: r["scryfall_id"] for r in main}
+        """The swaps Claude found (going down a bracket has its own list, in weaker)."""
+        now, ids, page = (found or {}).get("number") or 2, {r["name"]: r["scryfall_id"] for r in main}, advisor.load_state(self.db, deck_id).get("edhrec") or {}
         return [dict(key=s["key"], label=f"Go up to {s['key']}" if int(s["key"]) > now else "Stronger, same bracket", fresh=s["fresh"], when=when(s["when"]),
-                     plan=s["result"].get("plan") or "", swaps=self.shown_swaps(s["swaps"], ids))
+                     plan=s["result"].get("plan") or "", swaps=self.shown_swaps(s["swaps"], ids, page))
                 for s in advisor.saved_swaps(self.db, deck_id, now, main) if s["swaps"] and not s["key"].startswith("down")]
 
     def say(self, deck_id, found, main):
@@ -593,7 +692,7 @@ class Decks:
                     value=self.money(sum(r["value"] for r in main)), art=self.art(leaders[0] if leaders else None),
                     colours=deckrules.colour_identity(*(r["color_identity"] for r in leaders)),
                     bracket=self.bracket(found), weaker=self.weaker(deck_id, found, main), saved=self.saved(deck_id, found, main), say=self.say(deck_id, found, main), jobs=self.jobs(deck_id),
-                    combos=self.shown_combos(found, main),
+                    combos=self.shown_combos(found, main), edhrec=dict(link=edhrec_url([r["name"] for r in leaders]) if leaders else "", when=(advisor.load_state(self.db, deck_id).get("edhrec") or {}).get("when")),
                     leaders=[dict(id=r["scryfall_id"], name=r["name"]) for r in leaders],
                     groups=[dict(name=g, count=sum(c["qty"] for c in groups[g]), cards=groups[g]) for g in order if g in groups],
                     **stats(main))
@@ -672,7 +771,7 @@ def deck_tokens(cards):
 
 
 GUARD = {"X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer", "X-Frame-Options": "DENY",
-         "Content-Security-Policy": "default-src 'self'; img-src 'self' https://*.scryfall.io; style-src 'self' 'unsafe-inline'; "
+         "Content-Security-Policy": "default-src 'self'; img-src 'self' https://*.scryfall.io; connect-src 'self' https://cards.scryfall.io; style-src 'self' 'unsafe-inline'; "
                                     "base-uri 'none'; form-action 'self'; frame-ancestors 'none'"}
 
 
@@ -780,7 +879,7 @@ class Handler(SimpleHTTPRequestHandler):
                     return self.picture(db, m[2])
                 deck_id = int(m[3] or 0)
                 ask = {k: v[0] for k, v in parse_qs(urlsplit(self.path).query).items()}
-                make = dict(commanders=db.commanders, collection=lambda: db.collection(ask), find=lambda: db.find(ask), versions=lambda: db.versions(ask), decks=db.list, combos=db.combos, rules=db.rules, deck=lambda: db.deck(deck_id), tokens=lambda: db.tokens(deck_id), test=lambda: db.test(deck_id), jobs=lambda: db.jobs(deck_id)).get(m[2])
+                make = dict(prices=lambda: dict(days=prices_age(), ready=True, job=JOBS.get(PRICES)), commanders=db.commanders, collection=lambda: db.collection(ask), find=lambda: db.find(ask), versions=lambda: db.versions(ask), decks=db.list, combos=db.combos, rules=db.rules, deck=lambda: db.deck(deck_id), tokens=lambda: db.tokens(deck_id), test=lambda: db.test(deck_id), jobs=lambda: db.jobs(deck_id)).get(m[2])
                 data = make and make()
             finally:
                 db.close()

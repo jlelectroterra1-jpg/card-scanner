@@ -20,8 +20,6 @@ import sys
 import tempfile
 import unittest
 
-import numpy as np
-
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 sys.path.insert(0, ROOT)
@@ -383,80 +381,6 @@ class DeckLevelTests(DBCase):
         st.cd.reprints["Bitterblossom"] = 1.0
         after = analyser.score(st.ctx, "Bitterblossom")["comp"]["quality"]
         self.assertEqual(before, after)
-
-
-@unittest.skipUnless(has_cards(), "needs cards.db with oracle_cards")
-class ScreenTests(DBCase):
-    def screen(self, res, stale=False):
-        from analyse_view import AnalyseScreen
-        app = type("A", (), {})()
-        app.settings, app.userdb, app.decks_screen, app.collection_screen, app.dialog = {"currency": "USD"}, \
-            self.db, None, None, None
-        app.money = lambda u: f"${u:.2f}"
-        app.toast = lambda *a: None
-        app.toast_text = lambda: None
-        app.open_dialog = lambda d: setattr(app, "dialog", d)
-        sc = AnalyseScreen(app, 1400, 610, store=self.st)
-        sc.result, sc.stale, sc.deck_id = res, stale, None
-        return sc
-
-    def texts(self, sc):
-        from ui import Painter
-        p = Painter(1400, 610)
-        out = []
-        orig = p.text
-
-        def spy(xy, text, *a, **k):
-            out.append(str(text))
-            return orig(xy, text, *a, **k)
-        p.text = spy
-        return p, out
-
-    def test_zero_swaps_screen(self):
-        d = self.deck("t", "Rhys the Redeemed", ARCHETYPES["Tokens"][1] + FILLER)
-        res = analyser.analyse(self.db, self.st, d, SET, quick=True)
-        res["swaps"] = []
-        res["considered"] = [dict(name="Anointed Procession", confidence=0.9, why=["x"], ownership=dict(status="not_owned"),
-                                  links=[], links_total=0)]
-        sc = self.screen(res)
-        sc.deck_id = d
-        p, out = self.texts(sc)
-        sc._swaps(p, 372, 1384, 52)
-        joined = " ".join(out)
-        self.assertIn("No change recommended.", joined)
-        self.assertNotIn("Nothing is selected", joined)
-        self.assertNotIn("tick the changes", joined)
-        self.assertTrue(any(h[4] == ("tab", "consider") for h in p.hits))  # View cards to consider (1)
-        self.assertFalse(any(h[4] == "apply" for h in p.hits))
-
-    def test_stale_analysis_disables_apply_and_says_reanalyse(self):
-        d = self.deck("t", "Rhys the Redeemed", ARCHETYPES["Tokens"][1] + FILLER)
-        res = analyser.analyse(self.db, self.st, d, SET, quick=True)
-        res["swaps"] = [dict(out="Raise the Alarm", into="Anointed Procession", ownership=dict(status="not_owned"),
-                             confidence="Worth considering", cut_confidence=0.7, replacement_confidence=0.8,
-                             why_out=["x"], why_in=["y"], in_links_total=0)]
-        sc = self.screen(res, stale=True)
-        sc.deck_id = d
-        sc.selected = {0}
-        p, out = self.texts(sc)
-        sc._swaps(p, 372, 1384, 52)
-        self.assertFalse(any(h[4] == "apply" for h in p.hits))
-        self.assertIn("OUT OF DATE", " ".join(out))
-        from ui import Painter
-        p2 = Painter(1400, 610)
-        labels = []
-        orig = p2.button
-        p2.button = lambda box, label, *a, **k: (labels.append(label), orig(box, label, *a, **k))
-        sc._left(p2)
-        self.assertIn("Check again", labels)
-
-    def test_find_cut_dialog_with_no_options(self):
-        from analyse_view import FindCutDialog
-        sc = self.screen(dict(swaps=[]))
-        dlg = FindCutDialog(sc, dict(into="Judith, the Scourge Diva", replacement_confidence=0.9, why_in=["x"],
-                                     options=[]))
-        dlg.draw(np.zeros((650, 1400, 3), np.uint8))
-        self.assertFalse(any(h[4] and h[4][0] == "swap" for h in dlg.hits))
 
 
 if __name__ == "__main__":

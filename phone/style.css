@@ -1,4 +1,3 @@
-/* The same colours as the PC app (panel.py and ui.py) */
 :root { --bg: #0e1019; --card: #191c2a; --line: #292e42; --hi: #424a6a; --text: #f0f2fa; --soft: #aab2ca; --gold: #ffc04a; --green: #4cd38a; --red: #ff7070;
   --b2: #68d68c; --b3: #ffcb5c; --b4: #ff9654; --b5: #ff7070; }
 * { box-sizing: border-box; margin: 0; }
@@ -249,3 +248,11 @@ dialog img.code { border-radius: 14px; width: 260px; margin: auto; }
 
 footer { text-align: center; color: #8f98ab; font-size: 12px; padding: 10px 16px calc(var(--bar) + 18px); }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
+
+.tools { display: grid; margin-bottom: 18px; grid-template-columns: 1.4fr 1fr 1fr; gap: 10px; } .tools .plain { padding-inline: 8px; }
+.tick { display: flex; align-items: center; gap: 10px; min-height: 44px; font-weight: 700; } .papers .tick { margin: 0; font-weight: 400; }
+.papers .choices { margin: 10px 0; } #made .busy { margin: 0 0 10px; }
+.differs label { display: block; cursor: pointer; } .differs label > span { display: flex; align-items: center; gap: 8px; min-height: 44px; font-weight: 700; }
+.differs input { width: 24px; height: 24px; accent-color: var(--green); flex: none; } .differs { align-items: stretch; text-align: center; } .differs label > span { justify-content: center; }
+.differs select { width: 100%; min-height: 46px; background: var(--card); color: inherit; font: inherit; font-size: 15px; border: 2px solid var(--gold); border-radius: 12px; }
+.edhrec { margin-top: 18px; } .edhrec .say { margin: 10px 0; }

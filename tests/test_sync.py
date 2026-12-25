@@ -138,6 +138,15 @@ class SyncTest(unittest.TestCase):
         with closing(UserDB(self.web)) as db:  # the answer was there first
             self.assertEqual(advisor.load_state(db, deck)["plan_note"], "more life")
         self.both({"Opt": 1})
+        online.change("prices", 0, {}, 1)
+        self.assertRaises(online.No, online.change, "prices", 0, {}, 2)  # everybody shares the list, so only its owner
+        with mock.patch.object(webapp, "act", return_value=dict(job="prices")):
+            go()
+        webapp.JOBS[webapp.PRICES] = dict(done=True)
+        for there in (False, True):  # done means: the website has the new list too
+            with mock.patch.object(sync, "list_is_there", return_value=there):
+                go()
+            self.assertEqual(online.asked(1, 0)["prices"].get("done"), there or None)
         ask("again")
         with mock.patch.object(webapp, "act", side_effect=advisor.AdviceError("No.")):
             go()

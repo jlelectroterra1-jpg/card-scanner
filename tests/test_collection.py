@@ -6,7 +6,6 @@ migrations, and speed with 50,000 cards.
 Everything runs on temporary databases; data/user.db and your scan list are never touched.
 """
 import csv
-import json
 import os
 import shutil
 import sqlite3
@@ -387,159 +386,8 @@ class MigrationTests(unittest.TestCase):
         b.close()
 
 
-class FakeApp:
-    """The bits of the scanner app the Collection screen uses."""
-
-    def __init__(self, db):
-        self.userdb, self.settings, self.dialog, self.toasts = db, {}, None, []
-
-    def money(self, usd):
-        return money(usd, self.settings)
-
-    def toast(self, text, colour=None):
-        self.toasts.append(text)
-
-    def toast_text(self):
-        return None
-
-    def open_dialog(self, d):
-        self.dialog = d
-
-    def export_dir(self):
-        return os.path.join(HERE, "tmp_never_used")
-
-    def ask_open_file(self, *a):
-        return None
-
-
-class ScreenTests(Base):
-    def screen(self):
-        from collection_view import CollectionScreen
-        app = FakeApp(self.db)
-        return app, CollectionScreen(app, 1400, 610, store=self.store)
-
-    def test_grid_scrolling_reaches_every_card(self):
-        """Scrolling moves whole rows of pictures, and the last (odd) card can be reached."""
-        app, sc = self.screen()
-        sc.ids, sc.store.rows = list(range(1, 38)), lambda ids: []  # 37 cards
-        cols, seen = sc.grid[0], sc.visible_cards
-        self.assertEqual(seen, 2 * cols)
-        last = -(-37 // cols) * cols - seen  # the last page, starting at a whole row
-        sc.wheel(-120)
-        self.assertEqual(sc.scroll, cols)
-        sc.key(0x230000)  # End
-        self.assertEqual(sc.scroll, last)
-        sc.wheel(-120)
-        self.assertEqual(sc.scroll, last)
-        sc.key(0x240000)  # Home
-        for i in range(37):  # Down through every card: the chosen one is always on screen
-            sc.key(0x280000)
-            self.assertEqual(sc.selected, i + 1)
-            self.assertTrue(sc.scroll <= i < sc.scroll + seen and sc.scroll % cols == 0, (i, sc.scroll))
-        for i in reversed(range(36)):
-            sc.key(0x260000)
-            self.assertTrue(sc.scroll <= i < sc.scroll + seen and sc.scroll % cols == 0, (i, sc.scroll))
-
-    def test_screen_actions(self):
-        a = self.add("bolt-m11", quantity=1)
-        self.add("crypt")
-        app, sc = self.screen()
-        img, hits = sc.render()
-        self.assertEqual(img.shape[:2], (610, 1400))
-        self.assertEqual(sc.summary_data["cards"], 2)
-        # typing goes into the search box
-        for ch in "bolt":
-            sc.key(ord(ch))
-        self.assertEqual(sc.search, "bolt")
-        self.assertEqual(len(sc.ids), 1)
-        sc.key(27)
-        self.assertEqual(sc.search, "")
-        # select a card and change its quantity with the buttons
-        sc.selected = a
-        sc.bump()
-        sc.action("qty+")
-        self.assertEqual(self.db.item(a)["quantity"], 2)
-        sc.action("qty-")
-        self.assertEqual(self.db.item(a)["quantity"], 1)
-        sc.action("qty-")  # 1 -> 0 asks first, never removes silently
-        self.assertIsNotNone(app.dialog)
-        self.assertIsNotNone(self.db.item(a))
-        app.dialog.finish(None)  # Cancel
-        self.assertIsNotNone(self.db.item(a))
-        sc.action("qty-")
-        app.dialog.finish(True)  # Remove
-        self.assertIsNone(self.db.item(a))
-        # sorting via column header
-        sc.set_sort("name")
-        self.assertEqual(sc.sort, "name")
-        sc.render()
-
-    def test_main_collection_delete_is_refused_in_the_ui(self):
-        app, sc = self.screen()
-        sc.collection_id = self.db.default_collection_id()
-        sc.manage()
-        self.assertNotIn("delete", [o[0] for o in app.dialog.options])
-        sc.delete()
-        self.assertIn("protected", app.dialog.title)
-
-
-class ScannerAddToCollectionTests(unittest.TestCase):
-    """The scanner's Add to Collection button, with the real card database."""
-
-    def test_add_to_collection_then_choose_whether_to_clear(self):
-        import cv2  # noqa: F401
-        import scanner
-        from test_background import ZONE, fake_open_camera
-        tmp = tempfile.mkdtemp(prefix="tmp_coll_scan_", dir=HERE)
-        self.addCleanup(shutil.rmtree, tmp, True)
-        saved = {k: getattr(scanner, k) for k in ("SETTINGS_PATH", "SESSION_PATH", "BACKGROUND_DIR", "USER_DB_PATH",
-                                                  "EXPORT_DIR", "DEBUG_DIR")}
-        self.addCleanup(lambda: [setattr(scanner, k, v) for k, v in saved.items()])
-        orig_open = scanner.Scanner.open_camera
-        scanner.Scanner.open_camera = fake_open_camera
-        self.addCleanup(setattr, scanner.Scanner, "open_camera", orig_open)
-        for k, name in (("SETTINGS_PATH", "settings.json"), ("SESSION_PATH", "session.json"),
-                        ("BACKGROUND_DIR", "bg"), ("USER_DB_PATH", "user.db"), ("EXPORT_DIR", "exports"),
-                        ("DEBUG_DIR", "debug")):
-            setattr(scanner, k, os.path.join(tmp, name))
-        with open(scanner.SETTINGS_PATH, "w") as f:
-            json.dump({"camera": 2, "zone": ZONE}, f)
-        from carddb import CardDB
-        cdb = CardDB()
-        ids = [r[0] for r in cdb.db.execute("SELECT MIN(id) FROM cards WHERE lang = 'en' AND usd IS NOT NULL GROUP BY name LIMIT 3")]
-        with open(scanner.SESSION_PATH, "w") as f:
-            json.dump([dict(id=ids[0], finish="nonfoil"), dict(id=ids[0], finish="nonfoil"),
-                       dict(id=ids[1], finish="nonfoil"), dict(id=ids[2], finish="nonfoil")], f)
-        s = scanner.Scanner(type("A", (), {"camera": None})())
-        self.addCleanup(lambda: s.userdb and s.userdb.close())
-        self.assertEqual(len(s.pending_entries()), 4)
-        s.add_to_collection()
-        self.assertIn("4 cards added to Main Collection", s.status)
-        self.assertIsNotNone(s.dialog)
-        self.assertEqual(s.userdb.copies_owned(cdb.by_id(ids[0])["name"]), 2)
-        s.dialog.finish(False)  # Keep list
-        self.assertEqual(len(s.entries), 4)
-        self.assertEqual(s.pending_entries(), [])
-        s.dialog = None
-        s.add_to_collection()  # nothing new: no duplicates, no dialog
-        self.assertIsNone(s.dialog)
-        self.assertEqual(sum(i["quantity"] for i in s.userdb.items()), 4)
-        with open(scanner.SESSION_PATH) as f:
-            self.assertTrue(all(e.get("in_collection") for e in json.load(f)), "the 'already added' marks must be saved")
-        s.entries.append(dict(id=ids[1], finish="nonfoil", alts=[ids[1]], alt_idx=0))
-        s.add_to_collection()
-        self.assertIn("1 card added", s.status)
-        s.dialog.finish(True)  # Clear list
-        self.assertEqual(s.entries, [])
-        self.assertTrue(os.listdir(scanner.EXPORT_DIR), "a copy of the list is exported before clearing")
-        self.assertEqual(sum(i["quantity"] for i in s.userdb.items()), 5)
-        s.switch_tab("collection")
-        self.assertEqual(s.collection_screen.summary_data["cards"], 5)
-        s.switch_tab("scanner")
-
-
 class PerformanceTests(unittest.TestCase):
-    """50,000 cards: queries and drawing must stay quick."""
+    """50,000 cards: queries must stay quick."""
 
     def test_fifty_thousand_cards(self):
         tmp = tempfile.mkdtemp(prefix="tmp_coll_perf_", dir=HERE)
@@ -576,19 +424,10 @@ class PerformanceTests(unittest.TestCase):
         timed("filter mythic + foil, by name", lambda: store.query_ids({"rarity": "mythic", "finish": "foil"}, "name"))
         timed("summary", lambda: store.summary({}))
         timed("one screen of rows", lambda: store.rows(ids[25000:25013]))
-        from collection_view import CollectionScreen
-        app = FakeApp(db)
-        sc = timed("open Collection tab", lambda: CollectionScreen(app, 1400, 610, store=store))
-        sc.collection_id = None
-        sc.refresh()
-        timed("draw screen", sc.render)
-        sc.scroll_to(30000)
-        timed("scroll + draw", sc.render)
-        timed("type a letter (search + draw)", lambda: (sc.key(ord("a")), sc.render()))
         timed("refresh prices", lambda: db.refresh_prices(real_cards))
         for k, v in timings.items():
             print(f"    {k:32} {v:7.0f} ms")
-        for k in ("search 'dragon'", "one screen of rows", "scroll + draw", "type a letter (search + draw)"):
+        for k in ("search 'dragon'", "one screen of rows"):
             self.assertLess(timings[k], 400, f"{k} is too slow")
 
 

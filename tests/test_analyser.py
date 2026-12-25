@@ -13,7 +13,6 @@ import shutil
 import sqlite3
 import sys
 import tempfile
-import time
 import unittest
 from unittest import mock
 
@@ -454,108 +453,6 @@ class ProviderTests(unittest.TestCase):
         session.post.return_value = mock.Mock(status_code=429)
         with self.assertRaises(RuntimeError):
             CommanderSpellbookProvider(session=session).combos(["Atraxa, Praetors' Voice"], [])
-
-
-# ---------------------------------------------------------------- the manual scenario, automated
-
-class FakeApp:
-    def __init__(self, db):
-        self.userdb, self.settings = db, {"currency": "ZAR", "usd_zar": 17.25}
-        self.dialog, self.toasts = None, []
-        self.decks_screen = self.collection_screen = None
-
-    def toast(self, text, colour=None):
-        self.toasts.append(text)
-
-    def toast_text(self):
-        return None
-
-    def open_dialog(self, d):
-        self.dialog = d
-
-
-@needs_cards_db
-class ScenarioTest(TempDB, unittest.TestCase):
-    """Choose a deck, analyse it from My Collection, apply some suggestions, check the
-    allocation, undo, then switch to All Cards with a R500 budget and analyse again."""
-
-    @classmethod
-    def setUpClass(cls):
-        cls.make_tmp()
-        cls.db, cls.st, cls.deck, cls.other = build(cls.tmp)
-
-    @classmethod
-    def tearDownClass(cls):
-        cls.drop_tmp()
-
-    def wait(self, screen):
-        t0 = time.time()
-        while screen.running and time.time() - t0 < 120:
-            time.sleep(0.1)
-            screen.poll()
-        self.assertIsNone(screen.running)
-
-    def test_scenario(self):
-        from analyse_view import AnalyseScreen, TagDialog
-        app = FakeApp(self.db)
-        sc = AnalyseScreen(app, 1400, 610, store=self.st)
-        sc.select_deck(self.deck)
-        self.assertIsNone(sc.result)
-        sc.render()
-        sc.run()
-        self.wait(sc)
-        self.assertTrue(sc.result["swaps"])
-        self.assertFalse(sc.stale)
-        self.assertEqual(sc.selected, set())  # nothing is ticked until you choose
-        for tab in ("overview", "swaps", "consider", "review", "combos"):
-            sc.tab = tab
-            sc.bump()
-            img, hits = sc.render()
-            self.assertEqual(img.shape[:2], (610, 1400))
-        # a re-opened screen shows the cached analysis without re-running
-        sc2 = AnalyseScreen(app, 1400, 610, store=self.st)
-        sc2.select_deck(self.deck)
-        self.assertEqual(sc2.analysis_id, sc.analysis_id)
-        self.assertFalse(sc2.stale)
-        # deselect all but two, apply (with confirmation)
-        sc.selected = {0, 1}
-        chosen = [sc.result["swaps"][i] for i in (0, 1)]
-        before = sorted(r[0] for r in self.db.conn.execute("SELECT card_name FROM deck_cards WHERE deck_id = ?",
-                                                           (self.deck,)))
-        sc.confirm_apply()
-        self.assertIsNotNone(app.dialog)
-        self.assertEqual(before, sorted(r[0] for r in self.db.conn.execute(
-            "SELECT card_name FROM deck_cards WHERE deck_id = ?", (self.deck,))))  # nothing until confirmed
-        app.dialog.finish(True)
-        names = {r[0] for r in self.db.conn.execute("SELECT card_name FROM deck_cards WHERE deck_id = ?", (self.deck,))}
-        for s in chosen:
-            self.assertIn(s["into"], names)
-            self.assertNotIn(s["out"], names)
-        self.assertTrue(sc.stale)  # deck changed: the analysis is marked out of date
-        # undo
-        sc.confirm_undo()
-        app.dialog.finish(True)
-        self.assertEqual(before, sorted(r[0] for r in self.db.conn.execute(
-            "SELECT card_name FROM deck_cards WHERE deck_id = ?", (self.deck,))))
-        # strategy tags
-        td = TagDialog(sc)
-        td.tags = {"Counters", "Lifegain"}
-        td.finish("save")
-        self.assertEqual(self.db.analysis_profile(self.deck)["tags"], ["Counters", "Lifegain"])
-        TagDialog(sc).finish("detected")
-        self.assertIsNone(self.db.analysis_profile(self.deck)["tags"])
-        # All Cards with a R500 budget
-        sc.click(0, 0, [(0, 0, 10, 10, ("mode", "all"))])
-        sc.click(0, 0, [(0, 0, 10, 10, ("budget", round(500 / 17.25, 4)))])
-        self.assertTrue(sc.stale)
-        sc.render()
-        sc.run()
-        self.wait(sc)
-        self.assertEqual(sc.result["settings"]["mode"], "all")
-        self.assertLessEqual(sc.result["cost"], 500 / 17.25 + 1e-6)
-        sc.tab = "swaps"
-        sc.bump()
-        sc.render()
 
 
 if __name__ == "__main__":

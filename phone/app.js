@@ -1,4 +1,4 @@
-// Pages: #/ (all decks), #/cards (your collection), #/build (pick a commander), #/build/Name (the deck you could make), #/brackets, #/deck/7 (overview), #/deck/7/swaps, #/deck/7/cards, #/deck/7/test, #/scan, #/add (a card to your collection), #/deck/7/add (to a deck), #/new-deck, #/website (matching with the website), #/phone (on the PC: let a phone in), #/join (on a phone that is not in yet). As a website (online.py): #/in signs you in, #/new/code makes your account, and what needs the PC (Claude, test games) is left out. The PC answers /api/...; a deck only changes when you press a button that says Swap.
+// Pages: #/ (all decks), #/cards (your collection), #/build (pick a commander), #/build/Name (the deck you could make), #/brackets, #/deck/7 (overview), #/deck/7/swaps, #/deck/7/cards, #/deck/7/test, #/deck/7/check (scan your real deck again), #/deck/7/print, #/scan, #/add (a card to your collection), #/deck/7/add (to a deck), #/new-deck, #/website (matching with the website), #/phone (on the PC: let a phone in), #/join (on a phone that is not in yet). As a website (online.py): #/in signs you in, #/new/code makes your account, and what needs the PC (Claude, test games) is left out. The PC answers /api/...; a deck only changes when you press a button that says Swap.
 const app = document.getElementById("app"), big = document.getElementById("big");
 const ONLINE = document.documentElement.classList.contains("online");  // the website: no PC behind it
 const pictureOf = (id) => !id ? "" : ONLINE ? `https://cards.scryfall.io/normal/front/${id[0]}/${id[1]}/${id}.jpg` : `/img/${id}`;
@@ -7,7 +7,7 @@ const TYPES = { Land: ["Lands", "#b89b6c"], Creature: ["Creatures", "#4fb477"], 
   Artifact: ["Artifacts", "#9aa3b5"], Enchantment: ["Enchantments", "#d9b8f0"], Planeswalker: ["Planeswalkers", "#ffc857"],
   Battle: ["Battles", "#ff9d5c"], Other: ["Other", "#5b6478"] };
 
-// Simple line pictures, like the ones in the PC app.
+// Simple line pictures.
 const ICONS = { decks: "M12 3 3 8l9 5 9-5zM3 12l9 5 9-5M3 16l9 5 9-5", star: "m12 3 2.8 5.8 6.2.9-4.5 4.4 1 6.3L12 17.4 6.5 20.4l1-6.3L3 9.7l6.2-.9z",
   swap: "M4 8h15l-4-4M20 16H5l4 4", yes: "m4 12.5 5.5 5.5L20 7", no: "M5 5l14 14M19 5 5 19", right: "M4 12h16m-6-6 6 6-6 6", back: "M20 12H4m6-6-6 6 6 6",
   why: "M8.5 8.5a3.5 3.5 0 1 1 5 3.2c-1 .6-1.5 1.3-1.5 2.8M12 18.5v.2", saved: "M4 4h13l3 3v13H4zM8 4v5h7V4M8 20v-6h8v6", phone: "M7 2h10v20H7zM11 18.5h2",
@@ -18,6 +18,7 @@ const ICONS = { decks: "M12 3 3 8l9 5 9-5zM3 12l9 5 9-5M3 16l9 5 9-5", star: "m1
   scan: "M4 8V4h4M16 4h4v4M20 16v4h-4M8 20H4v-4M8 8h8v8H8z",
   refresh: "M20 11a8 8 0 1 0-2 6M20 4v7h-7",
   build: "M14 4a5 5 0 0 0-1 6l-9 8 2 2 8-9a5 5 0 0 0 6-6l-3 3-3-1-1-3z", lock: "M5 11h14v10H5zM8 11V7a4 4 0 0 1 8 0v4", home: "M3 11 12 4l9 7M6 9v11h12V9",
+  print: "M7 9V3h10v6M7 17H4V9h16v8h-3M7 14h10v7H7z", copy: "M8 8h12v12H8zM16 8V4H4v12h4",
   plus: "M12 5v14M5 12h14", minus: "M5 12h14", undo: "M4 9h10a6 6 0 0 1 0 12H8M4 9l5-5M4 9l5 5" };
 const icon = (name) => `<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="${ICONS[name]}"/></svg>`;
 const refresh = `<button class="refresh" data-refresh aria-label="Refresh">${icon("refresh")}</button>`;
@@ -157,29 +158,113 @@ const moment = (c) => c.split(".")[2];
 function takeScans() {
   const sent = (location.hash.match(/^#\/scan\/(.+)/) || [])[1];
   if (!sent) return;
-  const cards = sent.split(",").filter((c) => /^[0-9a-f-]{36}\.[nfe]\.[0-9a-z]{1,12}$/.test(c)), have = new Set(kept("scans").map(moment));
-  kept("scans", [...kept("scans"), ...cards.filter((c) => !have.has(moment(c)))]);
+  const checking = localStorage.getItem("checking"), pile = checking ? "checked" : "scans";  // you came from Check my deck: these cards are for that
+  const cards = sent.split(",").filter((c) => /^[0-9a-f-]{36}\.[nfe]\.[0-9a-z]{1,12}$/.test(c)), have = new Set(kept(pile).map(moment));
+  kept(pile, [...kept(pile), ...cards.filter((c) => !have.has(moment(c)))]);
   if (cards.length) kept("lastscan", moment(cards[cards.length - 1]));
-  history.replaceState(null, "", "#/scan");
+  history.replaceState(null, "", checking ? `#/deck/${checking}/check` : "#/scan");
 }
+const camera = () => { const last = localStorage.getItem("lastscan"); return esc(`${SCANNER}#pc=${location.origin}${last ? `&done=${JSON.parse(last)}` : ""}`); };
 
 const HAVE = { new: ["New", "chip"], spare: ["You have it", "chip old"], deck: ["Only in a deck", "chip"] };
 async function scan() {
+  localStorage.removeItem("checking");
   const cards = kept("scans").length ? (await askScan("look", kept("scans"))).cards : [], known = cards.filter((c) => c.name), spare = known.filter((c) => c.have === "spare").length;
-  const code = (c) => `${c.id}.${c.finish[0]}.${c.key}`, n = known.length, last = localStorage.getItem("lastscan");
+  const code = (c) => `${c.id}.${c.finish[0]}.${c.key}`, n = known.length;
   kept("scans", cards.map(code));
-  const open = `${SCANNER}#pc=${location.origin}${last ? `&done=${JSON.parse(last)}` : ""}`;
   return `<div class="top"><h1>Scan</h1>${refresh}</div>
     ${cards.length ? `<h2 class="group">${n} card${n === 1 ? "" : "s"} to add</h2>
       ${spare ? `<p class="gap"><button class="pill" data-scan="spare">${icon("no")}Take out the ${spare} I have</button></p>` : ""}
       <div class="cards">${cards.map((c) => `<div class="scanned">${c.name ? picture(pictureOf(c.id), c.name, `${esc(c.name.split(" // ")[0])}<br><span class="soft">${esc(c.set)}</span> ${esc(c.price)}`,
-        c.finish === "nonfoil" ? "" : `<span class="badge gc">${c.finish === "foil" ? "Foil" : "Etched"}</span>`) : `<p class="soft">${ONLINE ? "This card is too new. Try again later." : "This PC does not know this card yet. Run Update Prices."}</p>`}
+        c.finish === "nonfoil" ? "" : `<span class="badge gc">${c.finish === "foil" ? "Foil" : "Etched"}</span>`) : `<p class="soft">${ONLINE ? "This card is too new. Try again later." : "This PC does not know this card yet. Get the new prices first (on the Decks page)."}</p>`}
         ${c.name ? `<span class="${HAVE[c.have][1]}">${HAVE[c.have][0]}</span>` : ""}<button class="plain" data-scan="out" data-card="${esc(code(c))}">${icon("no")}Take out</button></div>`).join("")}</div>
       <button class="go sticky" data-scan="add" ${n ? "" : "disabled"}>${icon("yes")}Add ${n} to my collection</button>
-      <a class="plain" href="${esc(open)}">${icon("scan")}Scan more</a>`
+      <a class="plain" href="${camera()}">${icon("scan")}Scan more</a>`
     : `<div class="empty">${icon("scan")}<b>Scan cards with your phone</b><ol class="rules steps"><li>Press Open camera</li><li>Hold each card in the box</li><li>Press Send to my ${ONLINE ? "cards" : "PC"}</li></ol>
-      <a class="go" href="${esc(open)}">${icon("scan")}Open camera</a>${["localhost", "127.0.0.1"].includes(location.hostname)
+      <a class="go" href="${camera()}">${icon("scan")}Open camera</a>${["localhost", "127.0.0.1"].includes(location.hostname)
         ? `<a class="pill" href="#/phone">${icon("phone")}On my phone</a>` : ""}</div>`}`;
+}
+
+// ---- check my deck: scan the real deck again, see what differs, and change only what you tick
+async function checkPage(d) {
+  if (localStorage.getItem("checking") !== String(d.id)) { localStorage.setItem("checking", d.id); kept("checked", []); }  // another deck's scans are not this one's
+  const back = `<div class="top"><a class="refresh" href="#/deck/${d.id}/cards" aria-label="Back">${icon("back")}</a><h1>Check ${esc(d.name)}</h1></div>`, scans = kept("checked");
+  if (!scans.length) return `${back}<div class="empty">${icon("scan")}<b>Scan the whole deck</b><ol class="rules steps"><li>Press Open camera</li><li>Scan every card</li><li>Press Send to my ${ONLINE ? "cards" : "PC"}</li></ol>
+    <a class="go" href="${camera()}">${icon("scan")}Open camera</a><p class="soft">Nothing changes until you say so.</p></div>`;
+  const r = await post("check", { do: "look", cards: scans }), kind = (c) => !c.have ? "in" : !c.now ? "gone" : "count";
+  const row = (c) => `<div class="scanned differs"><label>${picture(pictureOf(c.id), c.name)}<span><input type="checkbox" data-differs='${esc(JSON.stringify({ name: c.name, have: c.have, now: c.now }))}' ${c.now > c.have ? "checked" : ""}>
+    ${{ in: "Put in", gone: "Take out", count: `${c.have} → ${c.now}` }[kind(c)]}</span></label>${esc(c.name.split(" // ")[0])}
+    ${c.decks.length ? `<select aria-label="Where ${esc(c.name)} came from"><option value="">Where is it from?</option>${c.decks.map(([id, name]) => `<option value="${id}">From ${esc(name)}</option>`).join("")}<option value="0">Another copy</option></select>` : ""}</div>`;
+  const group = (title, says, of) => { const some = r.changes.filter((c) => kind(c) === of); return some.length ? `<h2 class="group">${title} (${some.length})</h2>${says ? `<p class="soft gap">${says}</p>` : ""}<div class="cards">${some.map(row).join("")}</div>` : ""; };
+  return `${back}<p class="count"><b class="have">${r.matched} cards match</b></p>
+    ${r.unseen.length ? `<p class="soft gap">Not scanned: ${esc(r.unseen.join(", "))}. It stays.</p>` : ""}${r.unknown ? `<p class="strong gap">${r.unknown} scanned card${r.unknown === 1 ? " is" : "s are"} too new to know.</p>` : ""}
+    ${r.changes.length ? "" : `<div class="empty">${icon("yes")}<b>The app has it right</b></div>`}
+    ${group("Only in your real deck", "", "in")}${group("Another number", "", "count")}${group("Only in the app", "Tick the ones you really took out.", "gone")}
+    ${r.changes.length ? `<label class="tick"><input type="checkbox" id="checkown" checked> New cards join my collection</label><button class="go sticky" data-check="save">${icon("yes")}Change the deck</button>` : ""}
+    <a class="plain" href="${camera()}">${icon("scan")}Scan more</a><button class="plain quiet" data-check="again">${icon("no")}Throw this scan away</button>`;
+}
+async function pressCheck(b) {
+  const id = deckId(), name = document.title;
+  if (b.dataset.check === "again") { kept("checked", []); return show(true); }
+  const changes = [...app.querySelectorAll("[data-differs]:checked")].map((x) => {
+    const from = x.closest(".differs").querySelector("select");
+    if (from && !from.value) { from.focus(); throw Error("Say where each card is from first."); }
+    return { ...JSON.parse(x.dataset.differs), from_deck: +from?.value || null };
+  });
+  if (!changes.length) throw Error("Tick at least one card, or go back.");
+  const { undo } = await post("check", { do: "save", cards: kept("checked"), changes, own: document.getElementById("checkown").checked });
+  kept("checked", []);
+  localStorage.removeItem("checking");
+  location.replace(`#/deck/${id}/cards`);
+  toast(`${name.replace("Check ", "")} is updated`, "Undo", () => change("undo", id, { undo }).then(() => { toast("Undone"); if (id === deckId()) return show(true); }).catch(fail));
+}
+
+// ---- print: a Word file with every card at its real size, made here (print.js); or the list as text
+const BASIC = /^(Snow-Covered )?(Plains|Island|Swamp|Mountain|Forest|Wastes)$/, LEAD = (g) => g.name === "Commander";
+const papers = { lead: true, lands: true, backs: false, gap: 3, lines: "outline" };
+const toPrint = (d) => d.groups.filter((g) => !["Companion", "Sideboard", "Maybe"].includes(g.name) && (papers.lead || !LEAD(g))).flatMap((g) => g.cards).filter((c) => papers.lands || !BASIC.test(c.name));
+let printed = null, file2 = "";
+const printPage = (d) => { printed = d;
+  const tick = (key, says) => `<label class="tick"><input type="checkbox" data-paper="${key}" ${papers[key] ? "checked" : ""}> ${says}</label>`;
+  const pick = (key, name, of) => `<select data-paper="${key}" aria-label="${name}">${of.map(([v, says]) => `<option value="${v}" ${papers[key] === v ? "selected" : ""}>${says}</option>`).join("")}</select>`;
+  return `<div class="top"><a class="refresh" href="#/deck/${d.id}/cards" aria-label="Back">${icon("back")}</a><h1>Print ${esc(d.name)}</h1></div>
+    <section class="panel say papers">${tick("lead", "Commander")}${tick("lands", "Basic lands")}${tick("backs", "Backs of double cards")}
+      <div class="choices">${pick("gap", "Space between cards", [[3, "3 mm apart"], [2, "2 mm apart"], [0, "No space"]])}${pick("lines", "Cutting lines", [["outline", "Cutting lines"], ["corners", "Corner marks"], ["", "No lines"]])}</div>
+      <p class="count" id="sheets"></p><section id="made" role="status"><button class="go" data-print="make">${icon("print")}Make the Word file</button></section>
+      <p class="soft">Real card size, 9 on an A4 page. To play with yourself, not to sell.</p></section>
+    <button class="plain" data-print="copy">${icon("copy")}Copy the card list</button>`; };
+function drawSheets() {
+  const n = toPrint(printed).reduce((t, c) => t + c.qty, 0), p = Math.ceil(n / 9);
+  document.getElementById("sheets").innerHTML = `<b>${n} cards</b><br>${p} page${p === 1 ? "" : "s"}${papers.backs ? ", plus the backs" : ""}`;
+}
+app.addEventListener("change", (e) => {
+  const key = e.target.dataset.paper;
+  if (!key) return;
+  papers[key] = e.target.type === "checkbox" ? e.target.checked : key === "gap" ? +e.target.value : e.target.value;
+  document.getElementById("made").innerHTML = `<button class="go" data-print="make">${icon("print")}Make the Word file</button>`;  // the file made before is another one
+  drawSheets();
+});
+async function pressPrint(b) {
+  const d = printed, box = document.getElementById("made");
+  if (b.dataset.print === "copy") {
+    await navigator.clipboard.writeText(d.groups.filter((g) => g.name !== "Maybe").flatMap((g) => g.cards.map((c) => `${c.qty} ${c.name}`)).join("\n"));
+    b.disabled = false;
+    return toast("Copied. Paste it anywhere.");
+  }
+  const all = app.querySelectorAll("[data-paper]"), some = toPrint(d);
+  if (!some.length) throw Error("Nothing to print.");
+  all.forEach((x) => { x.disabled = true; });
+  box.innerHTML = '<p class="busy">Getting the pictures…</p>';
+  try {
+    const { make } = await import("/print.js");
+    const r = await make(some, papers, (n, of) => { if (box.isConnected) box.innerHTML = `<p class="busy">Getting the pictures…</p><div class="score"><i class="won" style="width:${n / of * 100}%"></i></div>`; });
+    if (!box.isConnected) return;
+    URL.revokeObjectURL(file2);
+    file2 = URL.createObjectURL(r.file);
+    box.innerHTML = `${r.missing.length ? `<p class="strong">No picture for: ${esc(r.missing.join(", "))}</p>` : ""}
+      <a class="go" href="${file2}" download="${esc(d.name.replace(/[^\p{L}\p{N} _-]/gu, "_"))}.docx">${icon("down")}Save the Word file</a><p><b>Print at 100% on A4.</b> Never "Fit to page".</p>`;
+  } catch (err) { if (box.isConnected) box.innerHTML = `<button class="go" data-print="make">${icon("print")}Make the Word file</button>`; throw err;
+  } finally { all.forEach((x) => { x.disabled = false; }); }
 }
 
 async function pressScan(b) {
@@ -325,6 +410,25 @@ app.addEventListener("click", async (e) => {
   } catch (err) { b.disabled = false; fail(err); }
 });
 
+let priceTimer = 0;
+function watchPrices() {  // while the new ones are coming
+  clearTimeout(priceTimer);
+  if (!app.querySelector("[data-prices]")) return;
+  priceTimer = setTimeout(async () => {
+    const now = await get("/api/prices").catch(() => ({ job: { busy: true } }));
+    if (!app.querySelector("[data-prices]")) return;
+    if (now.job?.busy) return watchPrices();
+    await show(true);
+    if (now.job?.done) toast("New prices and sets are in");
+  }, ONLINE ? 20000 : 5000);
+}
+app.addEventListener("click", async (e) => {
+  const b = e.target.closest("[data-newprices]");
+  if (!b) return;
+  b.disabled = true;
+  try { await change("prices", 0, {}); await show(true); } catch (err) { b.disabled = false; fail(err); }
+});
+
 let asked = false;  // two-card combos are looked up once per visit, for new or changed decks
 async function home() {
   const decks = await get("/api/decks"), order = [2, 3, 4, 5, 0];
@@ -336,9 +440,12 @@ async function home() {
   const here = !ONLINE && ["localhost", "127.0.0.1"].includes(location.hostname);
   const web = ONLINE ? {} : await askWebsite({ do: "state" }).catch(() => ({}));
   const make = `<a class="${decks.length ? "plain" : "go"}" href="#/new-deck">${icon("plus")}New deck</a>`;
+  const old = await get("/api/prices").catch(() => null), job = old?.job || {}, weeks = Math.round((old?.days || 0) / 7);
+  const prices = !old?.ready ? "" : job.busy ? `<section class="panel prices" data-prices><p class="busy">Getting new prices and sets…</p><p class="soft">${job.waiting ? "Your PC does this. If it is off, it waits." : "A few minutes. You can look around."}</p></section>`
+    : old.days > 30 ? `<section class="panel prices">${job.error ? `<p class="strong">${esc(job.error)}</p>` : ""}<p><b>Prices are ${weeks} weeks old</b></p><button class="plain" data-newprices>${icon("refresh")}Get new prices and sets</button></section>` : "";
   return `<div class="top"><h1>My decks</h1>${here ? `<a class="pill" href="#/phone">${icon("phone")}On my phone</a>` : ""}${refresh}</div>
     ${web.ask ? `<section class="panel"><p class="strong">The PC and the website are different.</p><a class="go" href="#/website">Choose which one is right</a></section>` : web.error ? `<p class="strong gap">Website: ${esc(web.error)}</p>` : ""}
-    ${missing ? `<p class="soft gap">Still checking some decks for combos.</p>` : ""}
+    ${prices}${missing ? `<p class="soft gap">Still checking some decks for combos.</p>` : ""}
     ${decks.length ? "" : `<div class="empty">${icon("decks")}<b>No decks yet</b>${make}<a class="plain" href="#/add">${icon("cards")}Add my cards first</a></div>`}
     ${order.map((n) => decks.filter((d) => d.bracket.number === n)).filter((g) => g.length).map((g) => `<h2 class="group b${g[0].bracket.number}-text">${badge(g[0].bracket)}${esc(g[0].bracket.group)}</h2><div class="decks">${g.map(tile).join("")}</div>`).join("")}
     ${decks.length ? `${make}<a class="plain quiet" href="#/brackets">${icon("why")}What do the brackets mean?</a>` : ""}${here || web.on ? `<a class="plain quiet" href="#/website">${icon(web.on && !web.error && !web.ask ? "yes" : "swap")}Website</a>` : ""}${ONLINE ? `${matchMedia("(pointer: fine)").matches ? `<button class="plain quiet" data-match>${icon("swap")}Match with my PC</button>` : ""}<button class="plain quiet" data-out>${icon("lock")}Sign out</button>` : ""}`;
@@ -454,7 +561,7 @@ const swapTile = (n, s) => `<article class="swap"><label><input type="checkbox" 
     picture(pictureOf(s.add.id), s.add.name, "", `<i class="mark in">${icon("yes")}</i>`)}</span>
   <span class="says">${esc(s.short)}</span><span class="two"><span class="plain yes">${icon("yes")}Yes</span><button type="button" class="plain" data-no>${icon("no")}No</button></span></label>
   <details class="why"><summary>Why?</summary><p><b class="have">In:</b> ${esc(s.add.name)}</p><p><b class="strong">Out:</b> ${esc(s.cut.name)}</p>
-  <p>${esc(s.why)}</p>${s.loss ? `<p><b class="strong">You lose:</b> ${esc(s.loss)}</p>` : ""}</details></article>`;
+  <p>${esc(s.why)}</p>${s.loss ? `<p><b class="strong">You lose:</b> ${esc(s.loss)}</p>` : ""}${s.seen ? `<p class="soft">EDHREC: ${esc(s.seen)}</p>` : ""}</details></article>`;
 const whyNot = (cut, add) => `<form class="whynot" data-cut="${esc(cut)}" data-add="${esc(add)}"><b>Why not?</b>
   <button type="button" class="plain" data-why="keep">Keep ${esc(cut)}</button>
   <button type="button" class="plain" data-why="fit">Doesn't fit this deck</button>
@@ -483,7 +590,34 @@ const swapsTab = (d) => `${able() ? sayBar(d) : ""}${d.saved.map((s, i) => `<h2 
       ${job.error ? `<p class="strong">${esc(job.error)}</p>` : ""}
       ${job.waiting ? waiting(job.note, `down:${w.number}`) : job.busy ? `<p class="busy" data-step="down:${w.number}">${esc(job.step)}…</p><p class="soft">A few minutes. You can look around.</p>`
         : ask(w.asked ? "Look again" : "Get swaps", w.swaps.length ? "plain" : "go")}</details>`;
-  }).join("")}`;
+  }).join("")}${edhrecPanel(d)}`;
+
+// ---- the numbers of an EDHREC page: you open and copy it yourself, this only reads what you paste
+let pasted = "";
+const edhrecPanel = (d) => !d.edhrec.link ? "" : `<details class="panel weaker edhrec"><summary>${icon("chart")}<b>EDHREC numbers</b>${d.edhrec.when ? `<span class="chip">${icon("saved")}${esc(d.edhrec.when)}</span>` : ""}</summary>
+  <ol class="rules steps"><li><a class="more" href="${esc(d.edhrec.link)}" target="_blank" rel="noopener noreferrer">Open the page</a></li><li>Select all, copy</li><li>Paste it here</li></ol>
+  <form id="edhrec" class="say"><textarea name="page" rows="3" aria-label="Paste the page here" placeholder="Paste here"></textarea><button class="go">${icon("saved")}Save</button></form>
+  <p class="soft">Claude uses them for the next swaps.</p>${d.edhrec.when ? `<button class="plain quiet" data-edhrec="remove">${icon("no")}Remove the numbers</button>` : ""}</details>`;
+async function saveEdhrec(sure) {
+  const r = await post("edhrec", { text: pasted, sure });
+  if (r.ask) return toast(r.ask, "Use it anyway", () => saveEdhrec(true).catch(fail));
+  pasted = "";
+  await show(true);
+  toast(`Got the numbers of ${r.cards} cards`);
+}
+app.addEventListener("submit", async (e) => {
+  if (e.target.id !== "edhrec") return;
+  e.preventDefault();
+  const b = e.target.querySelector("button");
+  pasted = e.target.elements.page.value;
+  b.disabled = true;
+  await saveEdhrec().catch(fail);
+  b.disabled = false;
+});
+app.addEventListener("click", (e) => {
+  const b = e.target.closest("[data-edhrec]");
+  if (b) { b.disabled = true; post("edhrec", { do: "remove" }).then(() => show(true)).catch((err) => { b.disabled = false; fail(err); }); }
+});
 
 function toast(text, button, then) {
   const t = document.getElementById("toast");
@@ -541,7 +675,7 @@ async function makeSwaps(swaps) {
   if (id !== deckId()) return;
   await show(true);
   toast(swaps.length === 1 ? `${swaps[0].cut} is out, ${swaps[0].add} is in` : `${swaps.length} swaps made`, "Undo", () =>
-    id === deckId() ? post("undo", { undo }).then(() => show(true)).then(() => toast("Undone. The deck is as it was."), fail) : toast("Open the deck again in the PC app to undo"));
+    id === deckId() ? post("undo", { undo }).then(() => show(true)).then(() => toast("Undone. The deck is as it was."), fail) : toast("Open the deck again first"));
 }
 
 async function sayNo(form, why) {
@@ -606,7 +740,7 @@ const statsTab = (d) => {
   </div>${deletePanel(d)}`;
 };
 
-const cardsTab = (d) => `<a class="plain" href="#/deck/${d.id}/add">${icon("plus")}Add cards</a>` + d.groups.map((g) => `<h2>${esc((TYPES[g.name] || [g.name])[0])} (${g.count})</h2><div class="cards">${g.cards.map((c) =>
+const cardsTab = (d) => `<div class="tools"><a class="plain" href="#/deck/${d.id}/add">${icon("plus")}Add cards</a><a class="plain" href="#/deck/${d.id}/check">${icon("scan")}Check</a><a class="plain" href="#/deck/${d.id}/print">${icon("print")}Print</a></div>` + d.groups.map((g) => `<h2>${esc((TYPES[g.name] || [g.name])[0])} (${g.count})</h2><div class="cards">${g.cards.map((c) =>
   picture(pictureOf(c.id), c.name, `<span class="soft">${esc(c.price)}${c.foil ? " foil" : ""}${c.missing ? " · not owned" : ""}</span>`,
     (c.qty > 1 ? `<span class="badge">×${c.qty}</span>` : "") + (c.changer ? '<span class="badge gc">Game Changer</span>' : "")).replace("data-name=", `data-in="${c.id}" ${c.lead ? "data-lead" : ""} data-name=`)).join("")}</div>`).join("");
 
@@ -720,11 +854,11 @@ const loading = `<div class="top"><i class="ghost line1"></i></div><div class="d
 let place = 0;  // how far down the decks page was
 addEventListener("scroll", () => { if (/^(#\/)?$/.test(location.hash) && app.querySelector(".decks a")) place = scrollY; }, { passive: true });
 async function show(stay) {
+  takeScans();  // first: it may change the address
   const now = ++shown, [, id, tab] = location.hash.match(/^#\/deck\/(\d+)(?:\/(\w+))?/) || [];
   if (big.open && stay !== true) big.close();
   if (ONLINE && /^#\/(phone|join|website)\b/.test(location.hash)) return location.replace("#/");  // not on the website yet
   let html, title = "My decks";
-  takeScans();
   drawBar();
   const page = location.hash.split("/").slice(0, 3).join("/"), wait = stay !== true && setTimeout(() => now === shown && (app.innerHTML = loading), 250);  // quick answers show no loading page
   try {
@@ -738,6 +872,8 @@ async function show(stay) {
     else if (location.hash === "#/add") [html, title] = [addPage(), "Add cards"];
     else if (location.hash === "#/new-deck") [html, title] = [newDeckPage(), "New deck"];
     else if (id && tab === "add") [html, title] = [addPage((await get(`/api/deck/${id}`)).name), "Add cards"];
+    else if (id && tab === "check") { const d = await get(`/api/deck/${id}`); [html, title] = [await checkPage(d), `Check ${d.name}`]; }
+    else if (id && tab === "print") { const d = await get(`/api/deck/${id}`); [html, title] = [printPage(d), `Print ${d.name}`]; }
     else if (location.hash === "#/build") [html, title] = [await leadersPage(), "What can I build?"];
     else if (onBuild()) [html, title] = [ideaPage(decodeURIComponent(location.hash.slice(8))), "What can I build?"];
     else if (!id) html = await home();
@@ -764,6 +900,8 @@ async function show(stay) {
   if (stay !== true) scrollTo(0, page === "#/" || !page ? place : 0);  // back to the deck you were looking at
   if (id && (!ONLINE || Object.values(jobs).some((j) => j.busy))) poll();
   if (document.getElementById("hits")) hunt().catch(fail);
+  if (document.getElementById("sheets")) drawSheets();
+  watchPrices();
   if (location.hash === "#/cards") look().catch(fail);
   if (document.getElementById("leaders")) drawLeaders();
   if (document.getElementById("idea")) loadIdea().catch((e) => {
@@ -824,6 +962,8 @@ app.addEventListener("click", async (e) => {
     return again().then(() => make.disabled = false);
   }
   if (more) { more.disabled = true; return look(true).catch(fail).finally(() => more.disabled = false); }
+  const k = e.target.closest("[data-check], [data-print]");
+  if (k) { k.disabled = true; return (k.dataset.check ? pressCheck(k) : pressPrint(k)).catch((err) => { k.disabled = false; fail(err); }); }
   if (s) { s.disabled = true; return pressScan(s).catch((err) => { s.disabled = false; fail(err); }); }
   if (t) { t.disabled = true; return pressTest(t).catch(fail).finally(() => { if (t.isConnected) t.disabled = false; }); }
   if (pic) {

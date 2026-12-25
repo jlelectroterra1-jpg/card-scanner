@@ -492,7 +492,7 @@ def find_replacement(udb, store, deck_id, cut):
 
 
 def get_swaps(udb, store, deck_id, goal, step=lambda text: None):
-    """The whole Get swaps job for one deck. The answer is saved per bracket, so the PC app and the web app share it."""
+    """The whole Get swaps job for one deck. The answer is saved per bracket, and every page shows it."""
     rows = [r for r in store.deck_cards(deck_id) if r["role"] in ("commander", "partner", "main")]
     state, stats_on = load_state(udb, deck_id), udb.meta_get("player_stats") == "yes"
     step("Getting player stats" if stats_on else "Reading your deck")

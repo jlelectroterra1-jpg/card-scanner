@@ -1,10 +1,6 @@
-"""Build the picture-recognition index: a fingerprint of every distinct card artwork.
+"""The pictures train_model.py learns from: Scryfall's small image of one printing per artwork, in data/img.
 
-    python build_visual_index.py            (downloads ~50k small images the first time)
-
-Downloads Scryfall's small image of one printing per artwork into data/img, then
-stores a compact fingerprint of each in data/visual_index.npz, which scanner.py uses
-to recognise cards by their picture when the name is too small to read."""
+    python build_visual_index.py            (downloads ~50k small images the first time)"""
 import gzip
 import json
 import os
@@ -80,20 +76,5 @@ def download_images(cards, workers=12):
         list(pool.map(fetch, todo))
 
 
-def all_printings():
-    """Every English paper printing in cards.db, for telling reprints/frames apart."""
-    import sqlite3
-    db = sqlite3.connect(os.path.join(DATA, "cards.db"))
-    rows = db.execute("SELECT id, name, image_small FROM cards WHERE image_small IS NOT NULL AND lang = 'en'")
-    return [dict(id=r[0], name=r[1], img=r[2]) for r in rows]
-
-
 if __name__ == "__main__":
-    if "--all-printings" in sys.argv:
-        download_images(all_printings())
-        sys.exit()
-    cards = artwork_list(refresh="--refresh" in sys.argv)
-    download_images(cards)
-    if "--download-only" not in sys.argv:
-        from visual import build_index
-        build_index(cards)
+    download_images(artwork_list(refresh="--refresh" in sys.argv))

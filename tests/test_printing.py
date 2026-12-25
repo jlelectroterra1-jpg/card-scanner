@@ -1,6 +1,5 @@
-"""Correcting a collection lot's printing / finish (Collection card detail panel):
-finishes offered, exact prices, what is kept, deck links, merging identical lots, and the
-picker / panel workflow.
+"""Correcting a collection lot's printing / finish:
+finishes offered, exact prices, what is kept, deck links, and merging identical lots.
 
     python -m unittest tests.test_printing -v
 
@@ -257,87 +256,6 @@ class MergeTests(PrintingBase):
         self.assertEqual(self.store.merge_check(b, finish="nonfoil")["conflicts"], [])
         self.store.change_finish(b, "nonfoil")
         self.assertEqual((self.item(a)["purchase_price"], self.item(a)["purchase_currency"]), (4.0, "ZAR"))
-
-
-class FakeApp:
-    def __init__(self, db):
-        self.userdb, self.settings, self.dialog, self.toasts = db, {"currency": "USD"}, None, []
-
-    def money(self, usd):
-        return money(usd, self.settings)
-
-    def toast(self, text, colour=None):
-        self.toasts.append(text)
-
-    def toast_text(self):
-        return None
-
-    def open_dialog(self, d):
-        self.dialog = d
-
-
-class PanelWorkflowTests(PrintingBase):
-    def screen(self):
-        from collection_view import CollectionScreen
-        app = FakeApp(self.db)
-        return app, CollectionScreen(app, 1400, 610, store=self.store)
-
-    def test_change_printing_via_picker(self):
-        from collection_view import PrintingPicker
-        lot = self.add(self.both, "foil", quantity=2)
-        app, sc = self.screen()
-        sc.selected = lot
-        sc.render()
-        sc.action("printing")
-        picker = app.dialog
-        self.assertIsInstance(picker, PrintingPicker)
-        self.assertEqual(picker.sel, self.both["id"])  # starts on the current printing
-        picker.draw(__import__("numpy").zeros((650, 1400, 3), "uint8"))
-        for ch in f"{self.both2['set_code']} {self.both2['collector_number']}":
-            picker.key(ord(ch))
-        self.assertTrue(any(c["id"] == self.both2["id"] for c in picker.shown))
-        self.assertLess(len(picker.shown), len(picker.all))
-        picker.select(self.both2["id"])
-        picker.finish = "nonfoil"
-        picker.use()
-        it = self.item(lot)
-        self.assertEqual((it["scryfall_id"], it["finish"], it["quantity"]), (self.both2["id"], "nonfoil", 2))
-        self.assertEqual(sc.selected, lot)
-        sc.render()
-
-    def test_filter_with_no_match_changes_nothing(self):
-        lot = self.add(self.both, "foil")
-        app, sc = self.screen()
-        sc.selected = lot
-        sc.action("printing")
-        picker = app.dialog
-        for ch in "zzzz999":
-            picker.key(ord(ch))
-        self.assertEqual(picker.shown, [])
-        picker.key(13)
-        self.assertEqual(self.item(lot)["scryfall_id"], self.both["id"])
-
-    def test_finish_button_and_merge_question(self):
-        a = self.add(self.both, "nonfoil", purchase_price=1.0, purchase_currency="USD")
-        b = self.add(self.both, "foil", purchase_price=9.0, purchase_currency="USD")
-        app, sc = self.screen()
-        sc.selected = b
-        sc.action(("finish", "nonfoil"))
-        self.assertIsNotNone(app.dialog)  # prices differ: asks first
-        self.assertIsNotNone(self.item(b))
-        app.dialog.finish(True)
-        self.assertIsNone(self.item(b))
-        self.assertEqual(self.item(a)["quantity"], 2)
-        self.assertEqual(sc.selected, a)
-        self.assertIn("Merged", app.toasts[-1])
-
-    def test_finish_switch_is_immediate(self):
-        lot = self.add(self.both, "nonfoil")
-        app, sc = self.screen()
-        sc.selected = lot
-        sc.action(("finish", "foil"))
-        self.assertIsNone(app.dialog)
-        self.assertEqual(self.item(lot)["finish"], "foil")
 
 
 if __name__ == "__main__":
