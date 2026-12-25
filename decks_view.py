@@ -4,7 +4,6 @@ Scanning a deck itself happens on the Scanner tab (Scan Deck mode, see deckscan.
 import os
 import threading
 import webbrowser
-from datetime import datetime, timezone
 
 import cv2
 import requests
@@ -12,6 +11,7 @@ import requests
 import brackets
 import deckrules
 import manabox_link
+from advisor import advisor_short, when  # noqa: F401 - the other views take them from here
 from collection import CONDITION_LABELS, finish_label
 from decks import OWNERSHIP_LABELS, DeckStore
 from ui import (BRACKET, card_grid, over, design_size, fit_picture, px, SmoothDraw, BG, BUTTON, BUTTON_HI, CARD_BG, EDGE, GOLD, GREEN, MUTED, RED, ROW_SEL, TEXT, YELLOW, Dialog,
@@ -38,25 +38,8 @@ WHEEL_LINES = 1  # lines of cards per mouse-wheel step in the deck card list
 SB_W = 8         # deck list scrollbar width
 
 
-def when(ts):
-    """'2026-10-01T10:00:00Z' -> 'today' / 'yesterday' / '3 days ago' / '12 Sep'."""
-    if not ts:
-        return ""
-    try:
-        t = datetime.fromisoformat(ts.replace("Z", "+00:00"))
-    except ValueError:
-        return ts[:10]
-    days = (datetime.now(timezone.utc).date() - t.date()).days
-    return "today" if days <= 0 else "yesterday" if days == 1 else f"{days} days ago" if days < 14 else t.strftime("%d %b")
-
-
 def num(cn):
     return str(cn or "").replace("★", "*")
-
-
-def advisor_short(why):
-    """The first sentence of a longer reason, for answers from before Claude gave a short one."""
-    return why.split(". ")[0].rstrip(".")
 
 
 def confirm_undo(app, store, deck_id, after):

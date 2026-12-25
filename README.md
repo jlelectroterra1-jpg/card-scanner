@@ -421,6 +421,11 @@ both, then double-click **Use Anywhere.bat** once. **On my phone** then shows a 
 Only devices signed in to your Tailscale can reach that address, and they still need to be connected. Don't use Tailscale *Funnel*, router port forwarding or another public
 tunnel for this app. The PC must be on and awake. The plain home address is not encrypted, so use the https one once you have it, at home too.
 
+**As a website, without your PC (online.py, not online yet):** everybody signs in with a name and password and sees only their own decks
+and cards. For now you can only look: no scanning, swaps, building or tests. `python online.py invite Sam` makes a link with which Sam picks a
+password (again for the same name: a new password); `python online.py load Sam` copies this PC's decks and cards into that account;
+`python online.py` tries it on http://localhost:8780. Accounts and everybody's cards are in data/online (never in Git); passwords are kept scrambled.
+
 - A combo that just happens to be in a deck is listed with what it does but does not make it a 4 (the rule is about combos you
   mean to play); a strong one makes it at least a 3. Strong or mild is Commander Spellbook's own grade.
 - Decks are grouped by bracket, here and on the PC app's Decks tab. The **Brackets** page has the rules of 14 December 2026 (typed

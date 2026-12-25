@@ -17,6 +17,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from datetime import datetime, timezone
 
 import analyser
 import brackets
@@ -100,6 +101,23 @@ Plain English for a player. Answer with ONLY this JSON:
 {"picks": [{"add": "name copied exactly from OWNED AND FREE", "why": "what it does in this deck, at most 35 words",
             "loss": "what the deck gives up without the old card, at most 14 words", "with": ["1 to 3 cards in the deck it works with"]}]}"""
 COUNTED = ("Ramp", "Card Draw", "Removal", "Board Wipe", "Counterspell", "Protection", "Tutor", "Finisher")
+
+
+def when(ts):
+    """'2026-10-01T10:00:00Z' -> 'today' / 'yesterday' / '3 days ago' / '12 Sep'."""
+    if not ts:
+        return ""
+    try:
+        t = datetime.fromisoformat(ts.replace("Z", "+00:00"))
+    except ValueError:
+        return ts[:10]
+    days = (datetime.now(timezone.utc).date() - t.date()).days
+    return "today" if days <= 0 else "yesterday" if days == 1 else f"{days} days ago" if days < 14 else t.strftime("%d %b")
+
+
+def advisor_short(why):
+    """The first sentence of a longer reason, for answers from before Claude gave a short one."""
+    return why.split(". ")[0].rstrip(".")
 
 
 def saved_scores(rows):

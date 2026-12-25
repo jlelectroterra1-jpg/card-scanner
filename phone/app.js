@@ -1,5 +1,7 @@
-// Pages: #/ (all decks), #/cards (your collection), #/build (pick a commander), #/build/Name (the deck you could make), #/brackets, #/deck/7 (overview), #/deck/7/swaps, #/deck/7/cards, #/deck/7/test, #/scan, #/phone (on the PC: let a phone in), #/join (on a phone that is not in yet). The PC answers /api/...; a deck only changes when you press a button that says Swap.
+// Pages: #/ (all decks), #/cards (your collection), #/build (pick a commander), #/build/Name (the deck you could make), #/brackets, #/deck/7 (overview), #/deck/7/swaps, #/deck/7/cards, #/deck/7/test, #/scan, #/phone (on the PC: let a phone in), #/join (on a phone that is not in yet). As a website (online.py) you only look: #/in signs you in, #/new/code makes your account. The PC answers /api/...; a deck only changes when you press a button that says Swap.
 const app = document.getElementById("app"), big = document.getElementById("big");
+const ONLINE = document.documentElement.classList.contains("online");  // the website: no PC behind it, only looking
+const pictureOf = (id) => !id ? "" : ONLINE ? `https://cards.scryfall.io/normal/front/${id[0]}/${id[1]}/${id}.jpg` : `/img/${id}`;
 const COLOURS = { W: ["White", "#f5ecca"], U: ["Blue", "#64a5f0"], B: ["Black", "#96829b"], R: ["Red", "#f06e5a"], G: ["Green", "#5fc37d"] };
 const TYPES = { Land: ["Lands", "#b89b6c"], Creature: ["Creatures", "#4fb477"], Sorcery: ["Sorceries", "#e8604c"], Instant: ["Instants", "#4d9be6"],
   Artifact: ["Artifacts", "#9aa3b5"], Enchantment: ["Enchantments", "#d9b8f0"], Planeswalker: ["Planeswalkers", "#ffc857"],
@@ -23,9 +25,9 @@ const badge = (b) => b.number ? `<i class="level b${b.number}">${b.label}</i>` :
 
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 const get = async (url, options) => {
-  const r = await fetch(url, options).catch(() => { throw Error("Can't reach your PC. Is it on, with the web app open?"); });
+  const r = await fetch(url, options).catch(() => { throw Error(ONLINE ? "No internet. Try again in a minute." : "Can't reach your PC. Is it on, with the web app open?"); });
   const data = await r.json();
-  if (r.status === 401) location.hash = "#/join";
+  if (r.status === 401) location.hash = ONLINE ? "#/in" : "#/join";
   if (!r.ok) throw Error(data.error);
   return data;
 };
@@ -47,14 +49,15 @@ function donut(parts, middle, under) {
 
 const nav = (links, on) => `<nav class="tabs">${links.map(([href, name, pic]) =>
   `<a href="${href}" ${href === on ? 'aria-current="page"' : ""}>${icon(pic)}${name}</a>`).join("")}</nav>`;
-const PAGES = [["#/", "Decks", "decks"], ["#/cards", "Cards", "cards"], ["#/scan", "Scan", "scan"], ["#/build", "Build", "build"]];
+const PAGES = [["#/", "Decks", "decks"], ["#/cards", "Cards", "cards"], ["#/scan", "Scan", "scan"], ["#/build", "Build", "build"]].slice(0, ONLINE ? 2 : 4);
+const outside = () => /^#\/(join|in|new)\b/.test(location.hash);  // not signed in or connected yet
 function drawBar() {
   const at = location.hash, on = PAGES.slice(1).find(([href]) => at.startsWith(href)) || PAGES[0], bar = document.getElementById("bar");
-  bar.hidden = at.startsWith("#/join");
+  bar.hidden = outside();
   bar.innerHTML = PAGES.map((p) => `<a href="${p[0]}" ${p === on ? 'aria-current="page"' : ""}>${icon(p[2])}${p[1]}</a>`).join("");
 }
 const tile = (d) => `<a class="art" href="#/deck/${d.id}" style="${art(d.art)}">
-  ${d.swaps ? `<span class="chip" title="${d.swaps} swaps saved">${icon("saved")}${d.swaps}</span>` : ""}
+  ${d.swaps && !ONLINE ? `<span class="chip" title="${d.swaps} swaps saved">${icon("saved")}${d.swaps}</span>` : ""}
   <b>${esc(d.name)}</b><span class="line"><span class="gold">${esc(d.value)}</span>${dots(d.colours)}</span></a>`;
 
 async function brackets() {
@@ -65,7 +68,7 @@ async function brackets() {
     <div class="panels">${r.brackets.map((b) => `<section class="panel bracket"><b class="b${Math.max(2, b.number)}">${b.number}</b><div><h2>${esc(b.name)}</h2>
       <ul class="rules">${b.rules.map((x) => `<li>${esc(x)}</li>`).join("")}</ul></div></section>`).join("")}</div>
     <h2 class="group">Game Changers <span class="soft">${r.changers.length}</span></h2><p class="soft gap">Extra-strong cards. Green = you have one free.</p>
-    <div class="cards">${r.changers.map((c) => picture(`/img/${c.id}`, c.name, `${esc(c.name.split(" // ")[0])}<br>${mine(c)}`,
+    <div class="cards">${r.changers.map((c) => picture(pictureOf(c.id), c.name, `${esc(c.name.split(" // ")[0])}<br>${mine(c)}`,
       c.fast ? '<span class="badge gc">Fast mana</span>' : "")).join("")}</div>
     <p class="soft gap">From Wizards, ${esc(r.date)}. List updated ${esc(r.updated)}.</p>`;
 }
@@ -85,7 +88,7 @@ const cardsPage = () => `<div class="top"><h1>My cards</h1>${refresh}</div>
   <p class="count" id="found" role="status"></p><div class="cards" id="mine"></div><button class="plain" id="more" hidden>${icon("down")}Show more</button>`;
 const ownTile = (c) => {
   const where = c.decks.length ? `In ${c.decks.join(", ")}${c.free ? ` · ${c.free} free` : ""}` : "Free";
-  return picture(`/img/${c.id}`, c.name, `${esc(c.name.split(" // ")[0])}<br><span class="gold">${esc(c.price)}</span><br><span class="${c.free ? "have" : "soft"}">${esc(where)}</span>`,
+  return picture(pictureOf(c.id), c.name, `${esc(c.name.split(" // ")[0])}<br><span class="gold">${esc(c.price)}</span><br><span class="${c.free ? "have" : "soft"}">${esc(where)}</span>`,
     (c.qty > 1 ? `<span class="badge">×${c.qty}</span>` : "") + (c.finish === "nonfoil" ? "" : `<span class="badge gc">${c.finish === "foil" ? "Foil" : "Etched"}</span>`))
     .replace("data-name=", `data-where="${esc(`${c.set}. ${where}`)}" data-name=`);
 };
@@ -113,7 +116,7 @@ function drawLeaders() {
   const words = pick.search.toLowerCase().split(/\s+/), c = pick.colour;
   const some = leaders.filter((x) => words.every((w) => x.name.toLowerCase().includes(w)) && (!c || (c === "M" ? x.colours.length > 1 : c === "C" ? !x.colours : x.colours === c)));
   document.getElementById("found").textContent = some.length ? `${some.length} commander${some.length === 1 ? "" : "s"}` : "No commanders found";
-  document.getElementById("leaders").innerHTML = some.map((x) => `<a class="pic" href="#/build/${encodeURIComponent(x.name)}"><img loading="lazy" src="/img/${x.id}" alt="">${esc(x.name.split(" // ")[0])}<br>${whose(x)}</a>`).join("");
+  document.getElementById("leaders").innerHTML = some.map((x) => `<a class="pic" href="#/build/${encodeURIComponent(x.name)}"><img loading="lazy" src="${pictureOf(x.id)}" alt="">${esc(x.name.split(" // ")[0])}<br>${whose(x)}</a>`).join("");
 }
 const seek = () => onBuild() ? drawLeaders() : look().catch(fail);
 
@@ -139,7 +142,7 @@ async function loadIdea() {
       `<option value="${v}" ${idea.style === v ? "selected" : ""}>${says}</option>`).join("")}</select><button data-build="mix">${icon("swap")}Another mix</button></div>
     ${r.complete ? `<form id="keep"><label class="find">${icon("edit")}<input name="title" maxlength="60" value="${esc(idea.name)}" aria-label="Name of the deck" autocomplete="off" required></label><button class="go">${icon("saved")}Save as a new deck</button></form>
       <p class="soft">Nothing is saved until you press Save.</p>` : ""}</section>
-    ${r.groups.map((g) => `<h2>${esc(g.name)} (${g.count})</h2><div class="cards">${g.cards.map((c) => picture(`/img/${c.id}`, c.name, `<span class="soft">${esc(c.price)}</span>`,
+    ${r.groups.map((g) => `<h2>${esc(g.name)} (${g.count})</h2><div class="cards">${g.cards.map((c) => picture(pictureOf(c.id), c.name, `<span class="soft">${esc(c.price)}</span>`,
       c.qty > 1 ? `<span class="badge">×${c.qty}</span>` : "").replace("data-name=", `data-where="${esc(c.why)}" data-name=`)).join("")}</div>`).join("")}`;
 }
 const again = () => { document.getElementById("idea").setAttribute("aria-busy", "true"); return loadIdea().catch(fail).finally(() => document.getElementById("idea")?.removeAttribute("aria-busy")); };
@@ -169,7 +172,7 @@ async function scan() {
   return `<div class="top"><h1>Scan</h1>${refresh}</div>
     ${cards.length ? `<h2 class="group">${n} card${n === 1 ? "" : "s"} to add</h2>
       ${spare ? `<p class="gap"><button class="pill" data-scan="spare">${icon("no")}Take out the ${spare} I have</button></p>` : ""}
-      <div class="cards">${cards.map((c) => `<div class="scanned">${c.name ? picture(`/img/${c.id}`, c.name, `${esc(c.name.split(" // ")[0])}<br><span class="soft">${esc(c.set)}</span> ${esc(c.price)}`,
+      <div class="cards">${cards.map((c) => `<div class="scanned">${c.name ? picture(pictureOf(c.id), c.name, `${esc(c.name.split(" // ")[0])}<br><span class="soft">${esc(c.set)}</span> ${esc(c.price)}`,
         c.finish === "nonfoil" ? "" : `<span class="badge gc">${c.finish === "foil" ? "Foil" : "Etched"}</span>`) : '<p class="soft">This PC does not know this card yet. Run Update Prices.</p>'}
         ${c.name ? `<span class="${HAVE[c.have][1]}">${HAVE[c.have][0]}</span>` : ""}<button class="plain" data-scan="out" data-card="${esc(code(c))}">${icon("no")}Take out</button></div>`).join("")}</div>
       <button class="go sticky" data-scan="add" ${n ? "" : "disabled"}>${icon("yes")}Add ${n} to my collection</button>
@@ -195,17 +198,17 @@ async function pressScan(b) {
 let asked = false;  // two-card combos are looked up once per visit, for new or changed decks
 async function home() {
   const decks = await get("/api/decks"), order = [2, 3, 4, 5, 0];
-  const missing = decks.some((d) => d.bracket.number && !d.bracket.checked);
+  const missing = !ONLINE && decks.some((d) => d.bracket.number && !d.bracket.checked);
   if (missing && !asked) {
     asked = true;
     get("/api/combos").then((c) => c.allowed && /^(#\/)?$/.test(location.hash) && show(true)).catch(() => {});
   }
-  const here = ["localhost", "127.0.0.1"].includes(location.hostname);
+  const here = !ONLINE && ["localhost", "127.0.0.1"].includes(location.hostname);
   return `<div class="top"><h1>My decks</h1>${here ? `<a class="pill" href="#/phone">${icon("phone")}On my phone</a>` : ""}${refresh}</div>
     ${missing ? `<p class="soft gap">Still checking some decks for combos.</p>` : ""}
-    ${decks.length ? "" : `<div class="empty">${icon("decks")}<b>No decks yet</b><a class="go" href="#/build">${icon("build")}Build one</a></div>`}
+    ${decks.length ? "" : `<div class="empty">${icon("decks")}<b>No decks yet</b>${ONLINE ? '<span class="soft">Soon you can add your own cards here.</span>' : `<a class="go" href="#/build">${icon("build")}Build one</a>`}</div>`}
     ${order.map((n) => decks.filter((d) => d.bracket.number === n)).filter((g) => g.length).map((g) => `<h2 class="group b${g[0].bracket.number}-text">${badge(g[0].bracket)}${esc(g[0].bracket.group)}</h2><div class="decks">${g.map(tile).join("")}</div>`).join("")}
-    ${decks.length ? `<a class="plain quiet" href="#/brackets">${icon("why")}What do the brackets mean?</a>` : ""}`;
+    ${decks.length ? `<a class="plain quiet" href="#/brackets">${icon("why")}What do the brackets mean?</a>` : ""}${ONLINE ? `<button class="plain quiet" data-out>${icon("lock")}Sign out</button>` : ""}`;
 }
 
 // ---- letting a phone in: the PC shows a number, the phone types it (or scans the square, which holds it)
@@ -239,16 +242,35 @@ app.addEventListener("submit", async (e) => {
   } catch (err) { b.disabled = false; e.target.querySelector("[role=alert]").textContent = err.message; }
 });
 
+// ---- the website: sign in, or pick a password with the link you were sent
+const inPage = (fresh) => `<form class="empty join words" id="in">${icon("lock")}<h1>${fresh ? "Welcome!" : "Sign in"}</h1>
+  ${fresh ? '<p class="soft">Pick a password. At least 10 letters.</p>' : '<input name="name" autocomplete="username" autocapitalize="words" autocorrect="off" spellcheck="false" maxlength="30" placeholder="Name" aria-label="Name" required>'}
+  <input name="password" type="password" autocomplete="${fresh ? "new" : "current"}-password" ${fresh ? 'minlength="10"' : ""} maxlength="200" placeholder="Password" aria-label="Password" required>
+  <label class="soft"><input type="checkbox" data-see> Show password</label>
+  <button class="go">${icon("yes")}${fresh ? "Start" : "Sign in"}</button><p class="strong" role="alert"></p></form>`;
+app.addEventListener("change", (e) => { if ("see" in e.target.dataset) e.target.form.elements.password.type = e.target.checked ? "text" : "password"; });
+app.addEventListener("submit", async (e) => {
+  if (e.target.id !== "in") return;
+  e.preventDefault();
+  const b = e.target.querySelector("button"), { name, password } = e.target.elements, code = location.hash.split("/")[2];
+  b.disabled = true;
+  try {
+    await get(name ? "/api/in" : "/api/new", { method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(name ? { name: name.value, password: password.value } : { code, password: password.value }) });
+    location.replace("#/");
+  } catch (err) { b.disabled = false; e.target.querySelector("[role=alert]").textContent = err.message; }
+});
+
 const bracketPanel = (d) => {
   const b = d.bracket, strong = d.groups.filter((g) => !["Sideboard", "Maybe", "Companion"].includes(g.name)).flatMap((g) => g.cards).filter((c) => c.changer);
   return `<section class="panel"><div class="bracket"><b class="b${b.number}">${b.label}</b><div><h2 class="b${b.number}-text">${esc(b.group)}</h2>
     ${b.checked ? '<p class="soft">Bracket</p>' : `<p class="soft">Combos not checked yet</p>`}</div></div>
     <details class="why"><summary>${icon("why")}Why?</summary>${b.explain.map(([h, said]) =>
       `<h3>${esc(h)}</h3>${said.map((x) => `<p>${esc(x)}</p>`).join("")}`).join("")}</details>
-    ${strong.length ? `<h3>Game Changers</h3><div class="tokens">${strong.map((c) => picture(`/img/${c.id}`, c.name, esc(c.name))).join("")}</div>` : ""}
+    ${strong.length ? `<h3>Game Changers</h3><div class="tokens">${strong.map((c) => picture(pictureOf(c.id), c.name, esc(c.name))).join("")}</div>` : ""}
     ${d.combos.length ? `<h3>Combos (${d.combos.length})</h3>${d.combos.map((c) => `<details class="combo">
       <summary><b>${esc(c.title)}</b><span class="${c.strong ? "strong" : "have"}">${esc(c.grade)}</span><span class="soft">${esc(c.does.join(", "))}</span></summary>
-      <div class="tokens">${c.cards.map((x) => picture(`/img/${x.id}`, x.name)).join("")}</div>${c.needs ? `<p class="soft"><b>You need:</b> ${esc(c.needs)}</p>` : ""}
+      <div class="tokens">${c.cards.map((x) => picture(pictureOf(x.id), x.name)).join("")}</div>${c.needs ? `<p class="soft"><b>You need:</b> ${esc(c.needs)}</p>` : ""}
       <ol class="rules">${c.how.map((x) => `<li>${esc(x)}</li>`).join("")}</ol></details>`).join("")}` : ""}
     <details><summary>The rules of bracket ${b.label}</summary><ul class="rules">${b.rules.map((r) => `<li>${esc(r)}</li>`).join("")}</ul>
     <a class="more" href="#/brackets">All brackets</a></details></section>`;
@@ -258,8 +280,8 @@ const bracketPanel = (d) => {
 let jobs = {}, cuts = new Set(), opened = "", card = "", at = 0, timer = 0;
 
 const swapTile = (n, s) => `<article class="swap"><label><input type="checkbox" data-of="${n}" data-cut="${esc(s.cut.name)}" data-add="${esc(s.add.name)}">
-  <span class="pair">${picture(`/img/${s.cut.id}`, s.cut.name, "", `<i class="mark out">${icon("no")}</i>`)}${icon("right")}${
-    picture(`/img/${s.add.id}`, s.add.name, "", `<i class="mark in">${icon("yes")}</i>`)}</span>
+  <span class="pair">${picture(pictureOf(s.cut.id), s.cut.name, "", `<i class="mark out">${icon("no")}</i>`)}${icon("right")}${
+    picture(pictureOf(s.add.id), s.add.name, "", `<i class="mark in">${icon("yes")}</i>`)}</span>
   <span class="says">${esc(s.short)}</span><span class="plain yes">${icon("yes")}Yes</span></label>
   <details class="why"><summary>Why?</summary><p><b class="have">In:</b> ${esc(s.add.name)}</p><p><b class="strong">Out:</b> ${esc(s.cut.name)}</p>
   <p>${esc(s.why)}</p>${s.loss ? `<p><b class="strong">You lose:</b> ${esc(s.loss)}</p>` : ""}</details></article>`;
@@ -293,7 +315,7 @@ function toast(text, button, then) {
   t.hidden = false;
   t.onclick = (e) => { const b = e.target.closest("button"); if (!b) return; t.hidden = true; if (b.textContent === button) then(); };
 }
-const fail = (e) => location.hash.startsWith("#/join") ? 0 : (big.open ? document.getElementById("swap").insertAdjacentHTML("afterbegin", `<p class="strong">${esc(e.message)}</p>`) : toast(e.message));
+const fail = (e) => outside() ? 0 : (big.open ? document.getElementById("swap").insertAdjacentHTML("afterbegin", `<p class="strong">${esc(e.message)}</p>`) : toast(e.message));
 
 async function poll() {
   clearTimeout(timer);
@@ -326,7 +348,7 @@ function replacement() {  // the part under the big picture
   else if (job.busy) box.innerHTML = '<p class="busy">Finding a card you own…</p><p class="soft">About a minute. You can close this.</p>';
   else if (!s) box.innerHTML = `${job.error ? `<p class="strong">${esc(job.error)}</p>` : ""}<button class="go" data-do="find">${icon("swap")}Find a replacement</button>`;
   else {
-    img.src = `/img/${s.id}`;
+    img.src = pictureOf(s.id);
     img.alt = s.name;
     big.querySelector("p").innerHTML = `<span class="soft">Take out ${esc(card)}, put in</span><br><b class="have">${esc(s.name)}</b>`;
     box.innerHTML = `<details class="why"><summary>Why?</summary><p>${esc(s.why)}</p>${s.loss ? `<p class="soft">You lose: ${esc(s.loss)}</p>` : ""}</details>
@@ -351,7 +373,7 @@ const deletePanel = (d) => `<details class="why bin"><summary class="strong">${i
 
 const statsTab = (d) => {
   const most = Math.max(1, ...d.curve);
-  return `${d.saved.length ? `<a class="plain see" href="#/deck/${d.id}/swaps">${icon("saved")}See ${d.saved[0].swaps.length} saved swaps</a>` : ""}<div class="panels">
+  return `${d.saved.length && !ONLINE ? `<a class="plain see" href="#/deck/${d.id}/swaps">${icon("saved")}See ${d.saved[0].swaps.length} saved swaps</a>` : ""}<div class="panels">
     ${d.bracket.number ? bracketPanel(d) : ""}
     <section class="panel"><h2>Mana cost</h2><div class="bars">${d.curve.map((n, i) =>
       `<div>${n}<i style="height:${n / most * 110}px"></i>${i === 7 ? "7+" : i}</div>`).join("")}</div>
@@ -361,12 +383,12 @@ const statsTab = (d) => {
       d.pips.reduce((t, p) => t + p[1], 0), "symbols")}</section>` : ""}
     <section class="panel" id="tokens"><h2>Tokens to bring</h2><p class="soft">Looking them up…</p></section>
     ${d.leaders.length ? `<section class="panel"><h2>Commander</h2><div class="commander">${d.leaders.map((c) =>
-      picture(`/img/${c.id}`, c.name)).join("")}</div></section>` : ""}
-  </div>${deletePanel(d)}`;
+      picture(pictureOf(c.id), c.name)).join("")}</div></section>` : ""}
+  </div>${ONLINE ? "" : deletePanel(d)}`;
 };
 
 const cardsTab = (d) => d.groups.map((g) => `<h2>${esc((TYPES[g.name] || [g.name])[0])} (${g.count})</h2><div class="cards">${g.cards.map((c) =>
-  picture(`/img/${c.id}`, c.name, `<span class="soft">${esc(c.price)}${c.foil ? " foil" : ""}${c.missing ? " · not owned" : ""}</span>`,
+  picture(pictureOf(c.id), c.name, `<span class="soft">${esc(c.price)}${c.foil ? " foil" : ""}${c.missing ? " · not owned" : ""}</span>`,
     (c.qty > 1 ? `<span class="badge">×${c.qty}</span>` : "") + (c.changer ? '<span class="badge gc">Game Changer</span>' : ""))).join("")}</div>`).join("");
 
 function fillTokens(x) {
@@ -395,7 +417,7 @@ function handPanel() {
   const lands = hand.filter((c) => c.land).length;
   const said = back ? `Tap ${back} to put back` : turn ? `Turn ${turn}` : !taken ? "" : taken === 1 ? "Free new hand" : `Keep it and put ${taken - 1} back`;
   return `<h2 class="group">${icon("hand")}Opening hand</h2><p class="deal"><b>${icon("land")}${lands} land${lands === 1 ? "" : "s"}</b><b class="gold">${said}</b></p>
-    <div class="cards hand">${hand.map((c, i) => back ? `<button class="pic" data-test="back" data-n="${i}"><img src="/img/${c.id}" alt="Put back ${esc(c.name)}"></button>` : picture(`/img/${c.id}`, c.name)).join("")}</div>
+    <div class="cards hand">${hand.map((c, i) => back ? `<button class="pic" data-test="back" data-n="${i}"><img src="${pictureOf(c.id)}" alt="Put back ${esc(c.name)}"></button>` : picture(pictureOf(c.id), c.name)).join("")}</div>
     <div class="pair-of">${turn ? `<button class="go" data-test="draw" ${back || !pile.length ? "disabled" : ""}>Draw a card</button><button class="plain" data-test="restart">${icon("undo")}Start again</button>`
       : `<button class="go" data-test="keep">${icon("yes")}Keep</button><button class="plain" data-test="new">${icon("undo")}New hand</button>`}</div>`;
 }
@@ -412,7 +434,7 @@ function soloPanel(r) {
       <button class="plain" data-test="solo">${icon("undo")}Test again</button></section></div>
     <h2 class="group">${icon("combo")}Combos</h2>${!r.combos.length ? `<p class="soft">${r.checked ? "No combos in this deck" : "Combos not looked up yet"}</p>` : `
     <section class="panel"><p>How often you have all the pieces</p>${(r.combos.length > 1 ? [{ cards: [], by: r.any_combo }] : []).concat(r.combos).map((c, i, all) => `${i === 4 ? `<details class="why"><summary>${all.length - 4} more</summary>` : ""}<div class="odds">
-      ${c.cards.length ? `<span class="tokens">${c.cards.map((n) => picture(`/img/${trial.ids[n]}`, n)).join("")}</span>` : "<b>Any of them</b>"}
+      ${c.cards.length ? `<span class="tokens">${c.cards.map((n) => picture(pictureOf(trial.ids[n]), n)).join("")}</span>` : "<b>Any of them</b>"}
       <span class="by">${c.by.map((n, i) => `<span><b class="${n >= 25 ? "have" : n >= 10 ? "gold" : ""}">${n}%</b>turn ${trial.turns[i]}</span>`).join("")}</span></div>${i > 3 && i === all.length - 1 ? "</details>" : ""}`).join("")}
       <p class="soft">Tutors count. It does not check if the combo then works.</p></section>`}`;
 }
@@ -480,12 +502,14 @@ addEventListener("scroll", () => { if (/^(#\/)?$/.test(location.hash) && app.que
 async function show(stay) {
   const now = ++shown, [, id, tab] = location.hash.match(/^#\/deck\/(\d+)(?:\/(\w+))?/) || [];
   if (big.open && stay !== true) big.close();
+  if (ONLINE && /^#\/(scan|build|phone|join|deck\/\d+\/(swaps|test))\b/.test(location.hash)) return location.replace("#/");  // not on the website yet
   let html, title = "My decks";
   takeScans();
   drawBar();
   const page = location.hash.split("/").slice(0, 3).join("/"), wait = stay !== true && setTimeout(() => now === shown && (app.innerHTML = loading), 250);  // quick answers show no loading page
   try {
-    if (location.hash.startsWith("#/join")) [html, title] = [joinPage(), "Connect this phone"];
+    if (/^#\/(in|new)\b/.test(location.hash)) [html, title] = [inPage(location.hash.startsWith("#/new")), "Sign in"];
+    else if (location.hash.startsWith("#/join")) [html, title] = [joinPage(), "Connect this phone"];
     else if (location.hash === "#/phone") [html, title] = [await phonePage(), "On my phone"];
     else if (location.hash === "#/brackets") [html, title] = [await brackets(), "Brackets"];
     else if (location.hash === "#/scan") [html, title] = [await scan(), "Scan"];
@@ -501,7 +525,7 @@ async function show(stay) {
       title = d.name;
       html = `<header class="art hero ${tab ? "low" : ""}" style="${art(d.art)}"><a class="back" href="#/" aria-label="All decks">${icon("back")}</a>${refresh}${badge(d.bracket)}<h1>${esc(d.name)}</h1>
         <span class="line"><span>${d.count} cards <b class="gold">${esc(d.value)}</b></span>${dots(d.colours)}</span></header>
-        ${nav([[`#/deck/${id}`, "Deck", "chart"], [`#/deck/${id}/swaps`, "Swaps", "swap"], [`#/deck/${id}/cards`, "Cards", "cards"], [`#/deck/${id}/test`, "Test", "play"]],
+        ${nav([[`#/deck/${id}`, "Deck", "chart"], [`#/deck/${id}/swaps`, "Swaps", "swap"], [`#/deck/${id}/cards`, "Cards", "cards"], [`#/deck/${id}/test`, "Test", "play"]].filter(([, name]) => !ONLINE || name === "Deck" || name === "Cards"),
           `#/deck/${id}${cards ? "/cards" : swaps ? "/swaps" : test ? "/test" : ""}`)}${cards ? cardsTab(d) : swaps ? swapsTab(d) : test ? '<div id="test"><p class="busy">Shuffling…</p></div>' : statsTab(d)}`;
       if (!cards && !swaps && !test) get(`/api/tokens/${id}`).catch(() => ({ tokens: null })).then((x) => now === shown && fillTokens(x));
     }
@@ -513,7 +537,7 @@ async function show(stay) {
   document.title = title;
   app.innerHTML = html;
   if (stay !== true) scrollTo(0, page === "#/" || !page ? place : 0);  // back to the deck you were looking at
-  if (id) poll();
+  if (id && !ONLINE) poll();
   if (location.hash === "#/cards") look().catch(fail);
   if (document.getElementById("leaders")) drawLeaders();
   if (document.getElementById("idea")) loadIdea().catch((e) => {
@@ -539,7 +563,7 @@ app.addEventListener("click", async (e) => {
   const r = e.target.closest("[data-refresh]");
   if (r) {  // only when the PC answers: a home-screen app has no way back from a browser error page
     r.disabled = true;
-    return get("/api/address").then(() => location.reload()).catch((err) => { r.disabled = false; fail(err); });
+    return get(ONLINE ? "/api/me" : "/api/address").then(() => location.reload()).catch((err) => { r.disabled = false; fail(err); });
   }
   const c = e.target.closest("[data-colour]"), more = e.target.closest("#more");
   if (c) {
@@ -549,6 +573,7 @@ app.addEventListener("click", async (e) => {
     return seek();
   }
   if (e.target.closest("[data-again]")) return show();
+  if (e.target.closest("[data-out]")) return get("/api/out", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" }).then(() => { location.hash = "#/in"; }).catch(fail);
   const p = e.target.closest("[data-phone]");
   if (p) {
     p.disabled = true;
@@ -576,7 +601,7 @@ app.addEventListener("click", async (e) => {
   if (t) { t.disabled = true; return pressTest(t).catch(fail).finally(() => { if (t.isConnected) t.disabled = false; }); }
   if (pic) {
     e.preventDefault();  // a picture inside a swap's label must not tick it
-    const mine = deckId() && !pic.dataset.by && !pic.closest(".swap") && cuts.has(pic.dataset.name);
+    const mine = !ONLINE && deckId() && !pic.dataset.by && !pic.closest(".swap") && cuts.has(pic.dataset.name);
     enlarge(pic.dataset.big, pic.dataset.by ? `${pic.dataset.name}, made by ${pic.dataset.by}` : pic.dataset.where ? `${pic.dataset.name}. ${pic.dataset.where}` : pic.dataset.name, false, mine ? pic.dataset.name : "");
   } else if (b) {
     b.disabled = true;

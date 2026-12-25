@@ -1,0 +1,249 @@
+"""The web app without your PC: a small website where each person signs in and sees their own decks and cards.
+Looking only for now. It does not ask Claude and changes no deck or collection.
+
+    python online.py invite Sam   a link with which Sam picks a password (again for the same name: a new password)
+    python online.py load John    put a copy of this PC's decks and cards in John's account
+    python online.py              try it here, on http://localhost:8780
+
+A Python host runs `application`. Everybody's own file is data/online/<number>.db; the accounts are in data/online/people.db.
+"""
+import hashlib
+import hmac
+import json
+import os
+import re
+import secrets
+import sqlite3
+import sys
+import time
+import traceback
+from contextlib import closing
+from urllib.parse import parse_qs
+
+import webapp
+from userdb import USER_DB_PATH, UserDB
+
+HOME = os.environ.get("CARDS_ONLINE") or os.path.join(webapp.DATA, "online")
+PORT = 8780
+DAY = 86400
+INVITE_DAYS, STAY_DAYS = 7, 90  # how long a link works; how long you stay signed in without a visit
+SHORTEST = 10  # letters in a password
+TRIES, TRY_SECONDS = 10, 900  # wrong passwords for one name before it must wait
+MAX_SAID = 2000
+FILES = {"/": ("index.html", "text/html; charset=utf-8"), "/app.js": ("app.js", "text/javascript; charset=utf-8"),
+         "/style.css": ("style.css", "text/css; charset=utf-8"), "/icon.png": (os.path.join("..", "web", "icon-192.png"), "image/png")}
+SAYS = {200: "200 OK", 400: "400 Bad Request", 401: "401 Unauthorized", 403: "403 Forbidden", 404: "404 Not Found",
+        409: "409 Conflict", 500: "500 Internal Server Error"}
+
+
+class No(Exception):
+    """Something the person can fix; the page shows the text."""
+
+
+def people():
+    os.makedirs(HOME, exist_ok=True)
+    c = sqlite3.connect(os.path.join(HOME, "people.db"), timeout=10, isolation_level=None)
+    c.executescript("""
+        CREATE TABLE IF NOT EXISTS people(id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL UNIQUE COLLATE NOCASE, password TEXT NOT NULL);
+        CREATE TABLE IF NOT EXISTS invites(name TEXT PRIMARY KEY COLLATE NOCASE, code TEXT NOT NULL, until REAL NOT NULL);
+        CREATE TABLE IF NOT EXISTS visits(key TEXT PRIMARY KEY, person INTEGER NOT NULL, seen REAL NOT NULL);
+        CREATE TABLE IF NOT EXISTS wrong(name TEXT NOT NULL COLLATE NOCASE, at REAL NOT NULL);""")
+    return closing(c)
+
+
+def mark(key):
+    return hashlib.sha256(key.encode()).hexdigest()
+
+
+def scramble(password, salt=None):
+    salt = salt or secrets.token_hex(16)
+    return salt + ":" + hashlib.scrypt(password.encode(), salt=salt.encode(), n=2**14, r=8, p=5).hex()
+
+
+NOBODY = scramble(secrets.token_hex(16))  # checked when the name is unknown, so both answers take as long
+
+
+def cards_of(person):
+    return os.path.join(HOME, f"{int(person)}.db")
+
+
+def invite(name):
+    """The secret part of the link for this name. An older link for the same name stops working."""
+    name = " ".join(name.split())
+    if not 1 <= len(name) <= 30:
+        raise No("A name has 1 to 30 letters.")
+    code = secrets.token_urlsafe(24)
+    with people() as c:
+        c.execute("INSERT OR REPLACE INTO invites VALUES (?, ?, ?)", (name, mark(code), time.time() + INVITE_DAYS * DAY))
+    return code
+
+
+def _come_in(c, person):
+    key = secrets.token_urlsafe(32)
+    c.execute("DELETE FROM visits WHERE seen < ?", (time.time() - STAY_DAYS * DAY,))
+    c.execute("INSERT INTO visits VALUES (?, ?, ?)", (mark(key), person, time.time()))
+    return key
+
+
+def start(code, password):
+    """Use an invite: make the account, or give an account you have a new password. Returns the key for the cookie."""
+    if not isinstance(password, str) or not SHORTEST <= len(password) <= 200:
+        raise No(f"Use at least {SHORTEST} letters.")
+    scrambled = scramble(password)
+    with people() as c:
+        c.execute("BEGIN IMMEDIATE")
+        try:
+            row = c.execute("DELETE FROM invites WHERE code = ? AND until > ? RETURNING name", (mark(str(code)), time.time())).fetchone()
+            if not row:
+                raise No("This link is old or was used already. Ask for a new one.")
+            c.execute("INSERT INTO people(name, password) VALUES (?, ?) ON CONFLICT(name) DO UPDATE SET password = excluded.password", (row[0], scrambled))
+            person = c.execute("SELECT id FROM people WHERE name = ?", row).fetchone()[0]
+            c.execute("DELETE FROM visits WHERE person = ?", (person,))  # a new password signs out every phone
+            c.execute("DELETE FROM wrong WHERE name = ?", row)
+            if not os.path.exists(cards_of(person)):
+                UserDB(cards_of(person)).close()
+                plain_file(cards_of(person))
+            key = _come_in(c, person)
+            c.execute("COMMIT")
+            return key
+        except BaseException:
+            c.execute("ROLLBACK")
+            raise
+
+
+def sign_in(name, password):
+    name, now = " ".join(str(name).split())[:30], time.time()
+    with people() as c:
+        c.execute("DELETE FROM wrong WHERE at < ?", (now - TRY_SECONDS,))
+        # counted before the password is checked, so many guesses at once don't slip through
+        if not c.execute("INSERT INTO wrong SELECT ?, ? WHERE (SELECT COUNT(*) FROM wrong WHERE name = ?) < ?", (name, now, name, TRIES)).rowcount:
+            raise No("Too many tries. Wait 15 minutes.")
+        person, kept = c.execute("SELECT id, password FROM people WHERE name = ?", (name,)).fetchone() or (None, NOBODY)
+        right = hmac.compare_digest(scramble(str(password)[:200], kept.split(":")[0]), kept)
+        if not (person and right):
+            raise No("That name or password is wrong.")
+        c.execute("DELETE FROM wrong WHERE name = ?", (name,))
+        return _come_in(c, person)
+
+
+def who(environ):
+    """(id, name) of the person this browser belongs to, or None."""
+    found = re.search(r"(?:^|; )in=([\w-]+)", environ.get("HTTP_COOKIE") or "")
+    if not found:
+        return None
+    with people() as c:
+        now, key = time.time(), mark(found[1])
+        row = c.execute("SELECT p.id, p.name, v.seen FROM visits v JOIN people p ON p.id = v.person WHERE v.key = ? AND v.seen > ?",
+                        (key, now - STAY_DAYS * DAY)).fetchone()
+        if row and row[2] < now - DAY:
+            c.execute("UPDATE visits SET seen = ? WHERE key = ?", (now, key))
+        return row and row[:2]
+
+
+def plain_file(path):
+    """No side files (WAL): those need a real local disk, and a website's disk is often a shared one."""
+    with closing(sqlite3.connect(path)) as c:
+        c.execute("PRAGMA journal_mode = DELETE")
+
+
+def load(name, source=USER_DB_PATH):
+    """Copy this PC's decks and cards into somebody's account. shortcut: replaces what is there; fine while online is only for looking."""
+    with people() as c:
+        row = c.execute("SELECT id FROM people WHERE name = ?", (name,)).fetchone()
+    if not row:
+        raise No(f"There is no account called {name} yet. Make a link first: python online.py invite {name}")
+    part = cards_of(row[0]) + ".part"
+    if os.path.exists(part):
+        os.remove(part)
+    with closing(sqlite3.connect(f"file:{source}?mode=ro", uri=True)) as a, closing(sqlite3.connect(part)) as b:
+        a.backup(b)
+    plain_file(part)
+    os.replace(part, cards_of(row[0]))
+
+
+def look(what, number, ask, person):
+    db = webapp.Decks(cards_of(person))
+    try:
+        make = dict(decks=db.list, deck=lambda: db.deck(number), collection=lambda: db.collection(ask), rules=db.rules, tokens=lambda: db.tokens(number)).get(what)
+        return make and make()
+    finally:
+        db.close()
+
+
+def answer(environ):
+    """(status, kind, body, cookie or None)"""
+    path, host = environ.get("PATH_INFO") or "/", environ.get("HTTP_HOST") or ""
+    here = re.sub(r":\d+$", "", host) in ("localhost", "127.0.0.1")
+    page = lambda data, status=200, cookie=None: (status, "application/json", json.dumps(data).encode(), cookie)  # noqa: E731
+    cookie = lambda key, days: f"in={key}; Path=/; Max-Age={days * DAY}; HttpOnly; SameSite=Strict{'' if here else '; Secure'}"  # noqa: E731
+    if environ["REQUEST_METHOD"] == "POST":
+        size = environ.get("CONTENT_LENGTH") or ""
+        if (environ.get("HTTP_ORIGIN") != f"http{'' if here else 's'}://{host}" or environ.get("CONTENT_TYPE") != "application/json"
+                or not size.isdigit() or int(size) > MAX_SAID):
+            return page(dict(error="That did not come from this website."), 403)
+        said = json.loads(environ["wsgi.input"].read(int(size)))
+        if not isinstance(said, dict):
+            raise ValueError("not an answer from our page")
+        if path == "/api/in":
+            return page({}, cookie=cookie(sign_in(said.get("name"), said.get("password")), 400))
+        if path == "/api/new":
+            return page({}, cookie=cookie(start(said.get("code"), said.get("password")), 400))
+        if path == "/api/out":
+            found = re.search(r"(?:^|; )in=([\w-]+)", environ.get("HTTP_COOKIE") or "")
+            if found:
+                with people() as c:
+                    c.execute("DELETE FROM visits WHERE key = ?", (mark(found[1]),))
+            return page({}, cookie=cookie("", 0))
+        return page(dict(error="You can only look here for now."), 404)
+    if environ["REQUEST_METHOD"] not in ("GET", "HEAD"):
+        return page(dict(error="You can only look here for now."), 404)
+    if path in FILES:
+        name, kind = FILES[path]
+        with open(os.path.join(webapp.PAGES, name), "rb") as f:
+            body = f.read()
+        return 200, kind, body.replace(b"<html ", b'<html class="online" ', 1) if path == "/" else body, None
+    m = re.fullmatch(r"/api/([a-z]+)(?:/(\d{1,9}))?", path)
+    if not m:
+        return page(dict(error="There is no such page."), 404)
+    person = who(environ)
+    if not person:
+        return page(dict(error="Sign in first."), 401)
+    ask = {k: v[0] for k, v in parse_qs(environ.get("QUERY_STRING") or "").items()}
+    data = dict(name=person[1]) if m[1] == "me" else look(m[1], int(m[2] or 0), ask, person[0])
+    return page(dict(error="That is not here."), 404) if data is None else page(data)
+
+
+def application(environ, start_response):
+    try:
+        status, kind, body, cookie = answer(environ)
+    except No as e:
+        status, kind, body, cookie = 409, "application/json", json.dumps(dict(error=str(e))).encode(), None
+    except (ValueError, KeyError, TypeError):
+        traceback.print_exc()
+        status, kind, body, cookie = 400, "application/json", b'{"error": "That did not work. Reload the page and try again."}', None
+    except Exception:  # noqa: BLE001
+        traceback.print_exc()
+        status, kind, body, cookie = 500, "application/json", b'{"error": "Something went wrong. Try again in a minute."}', None
+    headers = [("Content-Type", kind), ("Content-Length", str(len(body))), ("Cache-Control", "no-store" if kind == "application/json" else "no-cache"),
+               ("Strict-Transport-Security", "max-age=31536000"), *webapp.GUARD.items()]
+    if cookie:
+        headers.append(("Set-Cookie", cookie))
+    start_response(SAYS[status], headers)
+    return [b"" if environ["REQUEST_METHOD"] == "HEAD" else body]
+
+
+if __name__ == "__main__":
+    try:
+        if len(sys.argv) == 3 and sys.argv[1] == "invite":
+            print(f"Send this to {sys.argv[2]}. It works once, for {INVITE_DAYS} days. Put your website's address in front:\n\n  /#/new/{invite(sys.argv[2])}\n")
+        elif len(sys.argv) == 3 and sys.argv[1] == "load":
+            load(sys.argv[2])
+            print(f"{sys.argv[2]}'s account now has a copy of this PC's decks and cards.")
+        elif len(sys.argv) == 1:
+            from wsgiref.simple_server import make_server
+            print(f"Try it on http://localhost:{PORT}")
+            make_server("127.0.0.1", PORT, application).serve_forever()
+        else:
+            sys.exit(__doc__)
+    except No as e:
+        sys.exit(str(e))

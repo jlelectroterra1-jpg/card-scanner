@@ -29,10 +29,10 @@ import deckbuilder
 import deckrules
 import phones
 import playtest
+from advisor import advisor_short, when
 from collection import COLOURS, CollectionStore
 from currency import money
 from decks import DeckStore
-from decks_view import advisor_short, when
 from userdb import CARDS_DB_PATH, USER_DB_PATH, UserDB, UserDBError
 
 HERE = os.path.dirname(os.path.abspath(__file__))

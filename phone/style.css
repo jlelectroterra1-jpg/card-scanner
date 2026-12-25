@@ -46,6 +46,9 @@ button { font: inherit; color: inherit; background: none; border: 0; cursor: poi
 .join .code { width: min(230px, 70%); border-radius: 14px; margin: 14px auto; display: block; }
 .number { font-size: 38px; font-weight: 700; letter-spacing: .08em; color: var(--gold); }
 .join input { width: min(100%, 280px); min-height: 68px; text-align: center; font: inherit; font-size: 34px; font-weight: 700; letter-spacing: .08em; color: var(--text); background: var(--card); border: 2px solid var(--hi); border-radius: 16px; }
+.words input { min-height: 56px; font-size: 20px; font-weight: 400; letter-spacing: 0; text-align: left; padding: 0 16px; }
+.words label { display: flex; align-items: center; gap: 10px; min-height: 44px; }
+.words [type=checkbox] { width: 24px; min-height: 24px; accent-color: var(--gold); }
 .address { overflow-wrap: anywhere; margin-top: 8px; }
 .own { display: flex; align-items: center; gap: 12px; padding: 10px 0; }
 .own .pill { margin-left: auto; background: var(--line); }
