@@ -1,4 +1,4 @@
-// Pages: #/ (all decks), #/cards (your collection), #/build (pick a commander), #/build/Name (the deck you could make), #/brackets, #/deck/7 (overview), #/deck/7/swaps, #/deck/7/cards, #/deck/7/test, #/scan, #/add (a card to your collection), #/deck/7/add (to a deck), #/new-deck, #/phone (on the PC: let a phone in), #/join (on a phone that is not in yet). As a website (online.py): #/in signs you in, #/new/code makes your account, and what needs the PC (Claude, test games) is left out. The PC answers /api/...; a deck only changes when you press a button that says Swap.
+// Pages: #/ (all decks), #/cards (your collection), #/build (pick a commander), #/build/Name (the deck you could make), #/brackets, #/deck/7 (overview), #/deck/7/swaps, #/deck/7/cards, #/deck/7/test, #/scan, #/add (a card to your collection), #/deck/7/add (to a deck), #/new-deck, #/website (matching with the website), #/phone (on the PC: let a phone in), #/join (on a phone that is not in yet). As a website (online.py): #/in signs you in, #/new/code makes your account, and what needs the PC (Claude, test games) is left out. The PC answers /api/...; a deck only changes when you press a button that says Swap.
 const app = document.getElementById("app"), big = document.getElementById("big");
 const ONLINE = document.documentElement.classList.contains("online");  // the website: no PC behind it
 const pictureOf = (id) => !id ? "" : ONLINE ? `https://cards.scryfall.io/normal/front/${id[0]}/${id[1]}/${id}.jpg` : `/img/${id}`;
@@ -334,13 +334,47 @@ async function home() {
     get("/api/combos").then((c) => c.allowed && /^(#\/)?$/.test(location.hash) && show(true)).catch(() => {});
   }
   const here = !ONLINE && ["localhost", "127.0.0.1"].includes(location.hostname);
+  const web = ONLINE ? {} : await askWebsite({ do: "state" }).catch(() => ({}));
   const make = `<a class="${decks.length ? "plain" : "go"}" href="#/new-deck">${icon("plus")}New deck</a>`;
   return `<div class="top"><h1>My decks</h1>${here ? `<a class="pill" href="#/phone">${icon("phone")}On my phone</a>` : ""}${refresh}</div>
+    ${web.ask ? `<section class="panel"><p class="strong">The PC and the website are different.</p><a class="go" href="#/website">Choose which one is right</a></section>` : web.error ? `<p class="strong gap">Website: ${esc(web.error)}</p>` : ""}
     ${missing ? `<p class="soft gap">Still checking some decks for combos.</p>` : ""}
     ${decks.length ? "" : `<div class="empty">${icon("decks")}<b>No decks yet</b>${make}<a class="plain" href="#/add">${icon("cards")}Add my cards first</a></div>`}
     ${order.map((n) => decks.filter((d) => d.bracket.number === n)).filter((g) => g.length).map((g) => `<h2 class="group b${g[0].bracket.number}-text">${badge(g[0].bracket)}${esc(g[0].bracket.group)}</h2><div class="decks">${g.map(tile).join("")}</div>`).join("")}
-    ${decks.length ? `${make}<a class="plain quiet" href="#/brackets">${icon("why")}What do the brackets mean?</a>` : ""}${ONLINE ? `<button class="plain quiet" data-out>${icon("lock")}Sign out</button>` : ""}`;
+    ${decks.length ? `${make}<a class="plain quiet" href="#/brackets">${icon("why")}What do the brackets mean?</a>` : ""}${here || web.on ? `<a class="plain quiet" href="#/website">${icon(web.on && !web.error && !web.ask ? "yes" : "swap")}Website</a>` : ""}${ONLINE ? `${matchMedia("(pointer: fine)").matches ? `<button class="plain quiet" data-match>${icon("swap")}Match with my PC</button>` : ""}<button class="plain quiet" data-out>${icon("lock")}Sign out</button>` : ""}`;
 }
+
+// ---- the PC and the website the same (sync.py). The website makes a key and hands it to the web app on this PC: #/website/<key>
+const askWebsite = (body) => get("/api/website/0", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+let pcKey = "";
+async function websitePage() {
+  const given = location.hash.split("/")[2];
+  if (given) { pcKey = given; history.replaceState(null, "", "#/website"); }
+  const top = `<div class="top"><a class="refresh" href="#/" aria-label="All decks">${icon("back")}</a><h1>Website</h1></div>`;
+  if (pcKey) return `${top}<section class="panel match"><h2>Match this PC with ${esc((await askWebsite({ do: "who", key: pcKey })).name)}'s cards?</h2>
+    <p class="soft">Changes on one side then show on the other.</p><button class="go" data-web="connect">${icon("yes")}Match them</button><button class="plain" data-web="no">No</button></section>`;
+  const w = await askWebsite({ do: "state" });
+  if (!w.on) return `${top}<section class="panel match"><h2>Not matched yet</h2><ol class="rules steps"><li>Open the website on this PC</li><li>Press Match with my PC</li></ol>
+    <a class="go" href="${esc(w.site)}">Open the website</a></section>`;
+  const side = (name, pic, s, text) => `<button class="go" data-web="keep" data-side="${name}">${icon(pic)}${text}</button><p class="soft">${s.cards.toLocaleString("en")} cards, ${s.decks} decks</p>${s.only.length ? `<p>Only here: ${esc(s.only.join(", "))}</p>` : ""}`;
+  if (w.ask) return `${top}<section class="panel match"><h2>Which one is right?</h2>${side("pc", "home", w.ask.pc, "The PC")}${side("website", "phone", w.ask.website, "The website")}
+    <p class="soft">The other one becomes the same. A backup is made first.</p></section>`;
+  return `${top}<section class="panel match"><h2>${w.error ? "Not matched right now" : `${icon("yes")} The same`}</h2><p class="${w.error ? "strong" : "soft"}">${w.error ? esc(w.error) : `${esc(w.name)}'s cards, here and on the website`}</p>
+    ${w.at ? `<p class="soft">Last matched ${esc(new Date(w.at * 1000).toLocaleString([], { weekday: "short", hour: "2-digit", minute: "2-digit" }))}</p>` : ""}
+    <button class="plain" data-web="now">${icon("refresh")}Match now</button>${["localhost", "127.0.0.1"].includes(location.hostname) ? '<button class="plain quiet" data-web="stop">Stop matching</button>' : ""}</section>`;
+}
+app.addEventListener("click", async (e) => {
+  const b = e.target.closest("[data-web], [data-match]");
+  if (!b) return;
+  const all = app.querySelectorAll("[data-web], [data-match]");
+  all.forEach((x) => { x.disabled = true; });
+  try {
+    if ("match" in b.dataset) return location.assign(`http://localhost:8770/#/website/${(await change("match", 0, {})).key}`);
+    if (b.dataset.web !== "no") await askWebsite({ do: b.dataset.web, key: pcKey || undefined, side: b.dataset.side });
+    pcKey = "";
+    await show(true);
+  } catch (err) { all.forEach((x) => { x.disabled = false; }); fail(err); }
+});
 
 // ---- letting a phone in: the PC shows a number, the phone types it (or scans the square, which holds it)
 const askPhones = (body) => get("/api/phones/0", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
@@ -633,7 +667,7 @@ addEventListener("scroll", () => { if (/^(#\/)?$/.test(location.hash) && app.que
 async function show(stay) {
   const now = ++shown, [, id, tab] = location.hash.match(/^#\/deck\/(\d+)(?:\/(\w+))?/) || [];
   if (big.open && stay !== true) big.close();
-  if (ONLINE && /^#\/(phone|join|deck\/\d+\/test)\b/.test(location.hash)) return location.replace("#/");  // not on the website yet
+  if (ONLINE && /^#\/(phone|join|website|deck\/\d+\/test)\b/.test(location.hash)) return location.replace("#/");  // not on the website yet
   let html, title = "My decks";
   takeScans();
   drawBar();
@@ -642,6 +676,7 @@ async function show(stay) {
     if (/^#\/(in$|new\/)/.test(location.hash)) [html, title] = [inPage(location.hash.startsWith("#/new/")), "Sign in"];
     else if (location.hash.startsWith("#/join")) [html, title] = [joinPage(), "Connect this phone"];
     else if (location.hash === "#/phone") [html, title] = [await phonePage(), "On my phone"];
+    else if (/^#\/website(\/[\w-]+)?$/.test(location.hash)) [html, title] = [await websitePage(), "Website"];
     else if (location.hash === "#/brackets") [html, title] = [await brackets(), "Brackets"];
     else if (location.hash === "#/scan") [html, title] = [await scan(), "Scan"];
     else if (location.hash === "#/cards") [html, title] = [cardsPage(), "My cards"];

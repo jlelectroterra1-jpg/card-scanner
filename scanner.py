@@ -190,6 +190,7 @@ class Scanner:
         self.panel_buttons = []
         self.tab = "scanner"
         self.updating = False       # "Update now" was pressed: close, update the card list, open again
+        self.looked, self.data_seen = 0, None  # see changed_elsewhere
         self.dialog = None          # pop-up (ui.Dialog) shown over everything
         self._toast = None
         self.collection_screen = None
@@ -714,6 +715,17 @@ class Scanner:
             else:
                 self.brackets_screen.refresh()
         self.tab = tab
+
+    def changed_elsewhere(self):
+        """The web app or the website (sync.py) changed the cards: show them now. Looked at every two seconds."""
+        if self.userdb is None or self.dialog is not None or time.time() - self.looked < 2:
+            return
+        self.looked = time.time()
+        now = self.userdb.conn.execute("PRAGMA data_version").fetchone()[0]  # goes up only for changes by others
+        if now != self.data_seen:
+            first, self.data_seen = self.data_seen is None, now
+            if not first and self.tab != "scanner":
+                self.switch_tab(self.tab)
 
     def draw_nav(self, width):
         from ui import GOLD, MUTED as UI_MUTED, Painter
@@ -1732,6 +1744,7 @@ class Scanner:
                             self.update_trigger(frame)
             while not self.results.empty():
                 self.handle_result(self.results.get())
+            self.changed_elsewhere()
             self.show(frame)
             key = cv2.waitKeyEx(1)
             if self.updating or (key != -1 and not self.on_key(key)):

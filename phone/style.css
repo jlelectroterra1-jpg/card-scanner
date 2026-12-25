@@ -207,6 +207,7 @@ dialog img.code { border-radius: 14px; width: 260px; margin: auto; }
 .say input:not([type=checkbox]) { width: 100%; min-height: 52px; font: inherit; color: var(--text); background: var(--bg); border: 2px solid var(--line); border-radius: 12px; padding: 0 12px; margin-bottom: 16px; }
 .say .tick { margin: 16px 0 0; min-height: 44px; } .tick input { width: 24px; height: 24px; accent-color: var(--green); }
 #newdeck .go { width: 100%; margin-top: 18px; }
+.match .go + p { margin: 6px 0; } .match .go { margin-top: 18px; }
 #ways { margin-top: 10px; } #ways label { cursor: pointer; } #filed .panel { margin-top: 14px; }
 [hidden] { display: none !important; }
 #swap p { padding: 4px 8px; }

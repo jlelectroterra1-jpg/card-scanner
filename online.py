@@ -1,5 +1,5 @@
 """The web app without your PC: a small website where each person signs in and has their own decks and cards.
-It does not ask Claude and plays no test games; those need the PC.
+It does not ask Claude and plays no test games; those need the PC. sync.py on the PC keeps both copies the same.
 
     python online.py invite Sam   a link with which Sam picks a password (again for the same name: a new password)
     python online.py load John    put a copy of this PC's decks and cards in John's empty account
@@ -21,6 +21,7 @@ from contextlib import closing
 from urllib.parse import parse_qs
 
 import advisor
+import sync
 import userdb
 import webapp
 from userdb import USER_DB_PATH, UserDB, UserDBError
@@ -31,6 +32,7 @@ DAY = 86400
 INVITE_DAYS, STAY_DAYS = 7, 90  # how long a link works; how long you stay signed in without a visit
 SHORTEST = 10  # letters in a password
 TRIES, TRY_SECONDS = 10, 900  # wrong passwords for one name before it must wait
+MAX_COPY = 20_000_000  # bytes, a packed copy from somebody's PC
 MAX_SAID = 2000  # bytes, from somebody who is not signed in
 DOES = ("scan", "build", "cards", "decks", "swap", "undo", "delete")  # the buttons that work without the PC
 BACKUPS = 3  # kept for each person
@@ -58,6 +60,7 @@ def people():
         CREATE TABLE IF NOT EXISTS people(id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL UNIQUE COLLATE NOCASE, password TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS invites(name TEXT PRIMARY KEY COLLATE NOCASE, code TEXT NOT NULL, until REAL NOT NULL);
         CREATE TABLE IF NOT EXISTS visits(key TEXT PRIMARY KEY, person INTEGER NOT NULL, seen REAL NOT NULL);
+        CREATE TABLE IF NOT EXISTS pcs(person INTEGER PRIMARY KEY, key TEXT NOT NULL UNIQUE);
         CREATE TABLE IF NOT EXISTS wrong(name TEXT NOT NULL COLLATE NOCASE, at REAL NOT NULL);""")
     return closing(c)
 
@@ -110,6 +113,7 @@ def start(code, password):
             c.execute("INSERT INTO people(name, password) VALUES (?, ?) ON CONFLICT(name) DO UPDATE SET password = excluded.password", (row[0], scrambled))
             person = c.execute("SELECT id FROM people WHERE name = ?", row).fetchone()[0]
             c.execute("DELETE FROM visits WHERE person = ?", (person,))  # a new password signs out every phone
+            c.execute("DELETE FROM pcs WHERE person = ?", (person,))
             c.execute("DELETE FROM wrong WHERE name = ?", row)
             if not os.path.exists(cards_of(person)):
                 UserDB(cards_of(person)).close()
@@ -181,11 +185,56 @@ def look(what, number, ask, person):
 def change(what, number, said, person):
     """A button. Backups are made by the same code as on the PC, in a folder of this website."""
     data = webapp.act(cards_of(person), what, number, said)
+    tidy(person)
+    return data
+
+
+def tidy(person):
     folder = userdb.BACKUP_DIR
     mine = sorted(f for f in (os.listdir(folder) if os.path.isdir(folder) else []) if f.startswith(f"{int(person)}-"))
     for old in mine[:-BACKUPS]:
         os.remove(os.path.join(folder, old))
-    return data
+
+
+def pc_key(person):
+    """The key with which this person's PC may read and replace their cards. An older PC stops matching."""
+    key = secrets.token_urlsafe(32)
+    with people() as c:
+        c.execute("INSERT OR REPLACE INTO pcs VALUES (?, ?)", (person, mark(key)))
+    return key
+
+
+SEEN = {}  # person -> (their file's time and size, what /api/match/0 says): the PC asks every minute
+
+
+def match(environ, number):
+    """The PC's side of sync.py: 0 = what is here, 1 = all of it (GET) or replace it (POST). (body, kind), or None: unknown key."""
+    with people() as c:
+        row = c.execute("SELECT p.id, p.name FROM pcs JOIN people p ON p.id = pcs.person WHERE pcs.key = ?", (mark(environ["HTTP_X_KEY"]),)).fetchone()
+    if not row:
+        return None
+    person, path = row[0], cards_of(row[0])
+    if environ["REQUEST_METHOD"] == "POST":
+        size = environ.get("CONTENT_LENGTH") or ""
+        if number != 1 or not size.isdigit() or int(size) > MAX_COPY:
+            raise ValueError("not a copy")
+        said = json.loads(sync.unpack(environ["wsgi.input"].read(int(size))))
+        with closing(UserDB(path)) as db:
+            if said["keep"]:  # there were changes here that the PC never had
+                db.backup("before-pc")
+                tidy(person)
+            sync.write(db, said["was"], said["text"])
+        return b"{}", "application/json"
+    st = os.stat(path)
+    if number == 0 and SEEN.get(person, (0,))[0] == (st.st_mtime_ns, st.st_size):
+        return json.dumps(dict(SEEN[person][1], name=row[1])).encode(), "application/json"
+    with closing(UserDB(path)) as db:
+        now, text = sync.read(db)
+        version = db.version
+    if number == 1:
+        return sync.pack(text), "application/octet-stream"
+    SEEN[person] = (st.st_mtime_ns, st.st_size), dict(mark=now, version=version, **sync.about(text))
+    return json.dumps(dict(SEEN[person][1], name=row[1])).encode(), "application/json"
 
 
 def answer(environ):
@@ -194,6 +243,10 @@ def answer(environ):
     here = re.sub(r":\d+$", "", host) in ("localhost", "127.0.0.1")
     page = lambda data, status=200, cookie=None: (status, "application/json", json.dumps(data).encode(), cookie)  # noqa: E731
     cookie = lambda key, days: f"in={key}; Path=/; Max-Age={days * DAY}; HttpOnly; SameSite=Strict{'' if here else '; Secure'}"  # noqa: E731
+    m = re.fullmatch(r"/api/match/([01])", path)
+    if m and environ.get("HTTP_X_KEY"):  # a PC, not a browser: no cookie, so no page elsewhere can do this for you
+        found = match(environ, int(m[1]))
+        return (200, found[1], found[0], None) if found else page(dict(error="This PC is not known here."), 401)
     if environ["REQUEST_METHOD"] == "POST":
         size = environ.get("CONTENT_LENGTH") or ""
         if (environ.get("HTTP_ORIGIN") != f"http{'' if here else 's'}://{host}" or environ.get("CONTENT_TYPE") != "application/json"
@@ -216,6 +269,8 @@ def answer(environ):
                 with people() as c:
                     c.execute("DELETE FROM visits WHERE key = ?", (mark(found[1]),))
             return page({}, cookie=cookie("", 0))
+        if path == "/api/match/0":
+            return page(dict(key=pc_key(person[0])))
         data = change(m[1], int(m[2]), said, person[0]) if m and m[1] in DOES else None
         return page(dict(error="That only works with the web app on your PC."), 404) if data is None else page(data)
     if environ["REQUEST_METHOD"] not in ("GET", "HEAD"):

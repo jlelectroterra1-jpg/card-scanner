@@ -29,6 +29,7 @@ import deckbuilder
 import deckrules
 import edits
 import phones
+import sync
 import playtest
 from advisor import advisor_short, when
 from collection import COLOURS, CollectionStore
@@ -697,7 +698,9 @@ class Handler(SimpleHTTPRequestHandler):
                 return self.join(said)
             if not self.may_enter():
                 return self.ask_phone()
-            if m and m[1] == "phones":
+            if m and m[1] == "website":  # phones may look, and say which side is right; the key is for the PC itself
+                data = sync.page(self.user_db, said) if isinstance(said, dict) and (self.on_this_pc() or said.get("do") in ("state", "keep", "now")) else None
+            elif m and m[1] == "phones":
                 data = self.phones(said) if isinstance(said, dict) and self.on_this_pc() else None
             else:
                 data = act(self.user_db, m[1], int(m[2]), said) if m and isinstance(said, dict) else None
@@ -767,6 +770,7 @@ if __name__ == "__main__":
         sys.exit()
     print(f"Your decks are open.\n\n  On this PC:     {here}\n  On your phone:  press 'On my phone' on that page\n\n"
           "Keep this window open while you use it. Close it to stop.")
+    sync.start(Handler.user_db)
     if not quiet:
         webbrowser.open(here)
     try:
