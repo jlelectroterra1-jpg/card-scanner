@@ -8,9 +8,10 @@ const CARD_RATIO = 63 / 88;
 
 // Auto-scan tuning (on a 32x44 grey thumbnail of the guide box).
 const CLOSE_CALL = 0.15;  // picture model less sure than this: the name must agree, or it asks
-const SAMPLE_MS = 150;
+const SAMPLE_MS = 100;
 const STILL_LEVEL = 11;   // mean pixel change between samples below this = steady enough (hand-held is fine)
-const STILL_SAMPLES = 2;  // ~0.3 s
+const STILL_SAMPLES = 2;  // ~0.2 s
+const SETTLE_MS = 1000;   // the same card seen again this soon is still being put down or taken away, not a second copy
 const REARM_FRAC = 0.30;  // after a card is added, this much of the box must change before the next one
 
 const $ = id => document.getElementById(id);
@@ -21,6 +22,8 @@ const store = {
 
 const state = {
   entries: store.get("entries", []),     // one per physical card
+  waiting: store.get("waiting", []),     // counted, but which version is not known yet: { name, id, t }
+  added: null,                           // { name, t } of the card counted last
   lastAlts: store.get("lastAlts", null), // printings of the most recent card, best first
   settings: Object.assign({ lockSet: "", defaultFoil: false, sound: true, auto: true }, store.get("settings", {})),
   busy: false,
@@ -45,7 +48,9 @@ const state = {
   }
   if (location.hash) history.replaceState(null, "", location.pathname + location.search);
 }
-function sendToPC() {
+async function sendToPC() {
+  if (state.waiting.length) status("One moment…", "busy");
+  while (state.waiting.length) await looking;
   const cards = state.entries.map(e => `${e.id}.${e.finish[0]}.${e.t.toString(36)}`);
   location.href = `${store.get("pc")}/#/scan/${cards.join(",")}`; // the list stays here until the PC says it has them
 }
@@ -238,7 +243,7 @@ async function scanNow(auto = false) {
   setGuide("busy");
   try {
     const outcome = await identify(findCards(grabGuide()), auto);
-    if (outcome === "retry") state.notBefore = Date.now() + 500; // an empty mat: no need to look non-stop
+    if (outcome === "retry") state.notBefore = Date.now() + 250; // an empty mat: no need to look non-stop
     else {
       // Added, or asked the user: don't scan this same card again until the view changes.
       state.armed = false;
@@ -276,12 +281,13 @@ async function identify(cards, auto) {
     pic = await recogniseBest(cards);
     if (pic.sure && pic.gap >= CLOSE_CALL) {
       state.unsure = 0;
+      if (auto && settling(pic.hits[0].name)) return "same";
       state.lastHow = "picture";
-      await addByName(pic.hits[0].name, pic.card, pic.hits[0].id);
+      addByName(pic.hits[0].name, pic.card, pic.hits[0].id);
       return "added";
     }
   }
-  const res = await readName(pic ? pic.card : cards[0], matchName);
+  const res = await readName(pic ? pic.card : [...cards][0], matchName);
   const top = res.candidates[0]?.[1] || 0;
   if (auto && top < 60 && pic && !pic.sure && pic.hits[0].score < 0.6) { status(""); setGuide(""); return "retry"; } // most likely just the mat
   if (pic && pic.hits.length) {
@@ -305,38 +311,77 @@ async function identify(cards, auto) {
   }
   if (res.confident) {
     state.unsure = 0;
+    if (auto && settling(res.candidates[0][0])) return "same";
     state.lastHow = "name";
-    await addByName(res.candidates[0][0], res.card, pic?.hits.find(h => h.name === res.candidates[0][0])?.id);
+    addByName(res.candidates[0][0], res.card, pic?.hits.find(h => h.name === res.candidates[0][0])?.id);
     return "added";
   }
   // In auto mode a shaky or half-in-view frame often reads badly; try a few more
   // frames before bothering the user with a question.
-  if (auto && ++state.unsure < 3) { status(""); setGuide(""); return "retry"; }
+  if (auto && ++state.unsure < 5) { status(""); setGuide(""); return "retry"; }
   state.unsure = 0;
   openReview(res);
   return "asked";
 }
 
-async function addByName(name, cardCanvas, preferId = null) {
-  status(`Finding ${name}…`);
-  let prints = await fetchPrintings(name);
-  if (!prints.length) { status(`Couldn't load ${name} from Scryfall`, "bad"); beep(false); return; }
+const settling = name => name === state.added?.name && Date.now() - state.added.t < SETTLE_MS;
+
+// The card counts straight away and the camera is free for the next one. Which version it is gets looked up behind
+// it, one card at a time and in order. A card still waiting survives closing the page.
+let looking = Promise.resolve();
+function addByName(name, cardCanvas, preferId = null) {
+  const card = { name, id: preferId, t: Date.now() };
+  state.added = { name, t: card.t };
+  state.waiting.push(card);
+  lookUp(card, cardCanvas);
+  save();
+  renderAll();
+  setGuide("ok");
+  status(`+ ${name}`, "ok");
+  beep(true);
+  setTimeout(() => { if (!state.busy) setGuide(""); }, 700);
+}
+
+const isWaiting = card => state.waiting.includes(card); // Undo and Clear take it out
+function lookUp(card, cardCanvas) {
+  looking = looking.then(async () => {
+    for (let wait = 1000; isWaiting(card); wait = Math.min(wait * 2, 15000)) {
+      try { await findVersion(card, cardCanvas); } catch (e) { // the card keeps its place
+        console.error(e);
+        status("No internet. Your cards are kept", "bad");
+        await new Promise(r => setTimeout(r, wait));
+      }
+    }
+  });
+}
+
+async function findVersion(card, cardCanvas) {
+  let prints = await fetchPrintings(card.name);
+  if (!isWaiting(card)) return;
+  if (!prints.length) {
+    state.waiting.shift();
+    save();
+    renderAll();
+    status(`Scryfall does not know ${card.name}`, "bad");
+    beep(false);
+    return;
+  }
   const lock = state.settings.lockSet.trim().toLowerCase();
   if (lock) {
     const inSet = prints.filter(p => p.set === lock);
     if (inSet.length) prints = inSet;
   }
-  if (cardCanvas) prints = await rankPrintings(cardCanvas, prints, 40, preferId);
+  if (cardCanvas) prints = await rankPrintings(cardCanvas, prints, 40, card.id);
+  else prints = [...prints].sort((a, b) => (b.id === card.id) - (a.id === card.id)); // the photo is gone after a restart
+  if (!isWaiting(card)) return;
+  state.waiting.shift();
   const p = prints[0];
   const finish = pickFinish(p, state.settings.defaultFoil ? "foil" : "nonfoil");
-  state.entries.push({ ...p, finish, t: Date.now() });
+  state.entries.push({ ...p, finish, t: card.t });
   state.lastAlts = { idx: 0, list: prints.slice(0, 60) };
   save();
   renderAll();
-  setGuide("ok");
-  status(`+ ${p.name}`, "ok");
-  beep(true);
-  setTimeout(() => setGuide(""), 700);
+  if (!$("list").classList.contains("hidden")) renderList();
 }
 
 function pickFinish(p, wanted) {
@@ -354,28 +399,24 @@ async function scryfall(url) {
   if (wait > 0) await new Promise(r => setTimeout(r, wait));
   lastScryfall = Date.now();
   const res = await fetch(url, { headers: { Accept: "application/json" } });
+  if (res.status >= 400 && res.status < 500 && res.status !== 429) return null; // asking again would not help
   if (!res.ok) throw new Error(`Scryfall ${res.status}`);
   return res.json();
 }
 
 async function fetchPrintings(name) {
   if (printCache.has(name)) return printCache.get(name);
-  try {
-    const card = await scryfall(`https://api.scryfall.com/cards/named?exact=${encodeURIComponent(name)}`);
-    let url = `${card.prints_search_uri}&order=released&dir=desc`;
-    const out = [];
-    for (let page = 0; url && page < 3; page++) {
-      const r = await scryfall(url);
-      out.push(...r.data);
-      url = r.has_more ? r.next_page : null;
-    }
-    const prints = out.filter(c => !c.digital).map(compact).filter(p => p.img_small);
-    printCache.set(name, prints);
-    return prints;
-  } catch (e) {
-    console.error(e);
-    return [];
+  const card = await scryfall(`https://api.scryfall.com/cards/named?exact=${encodeURIComponent(name)}`);
+  let url = card && `${card.prints_search_uri}&order=released&dir=desc`;
+  const out = [];
+  for (let page = 0; url && page < 3; page++) {
+    const r = await scryfall(url);
+    out.push(...(r?.data || []));
+    url = r?.has_more ? r.next_page : null;
   }
+  const prints = out.filter(c => !c.digital).map(compact).filter(p => p.img_small);
+  printCache.set(name, prints);
+  return prints;
 }
 
 function compact(c) {
@@ -417,10 +458,10 @@ function renderChoices(cands) {
   if (!cands.length) list.innerHTML = `<p class="muted small">Type the name below.</p>`;
 }
 
-async function chooseReview(name) {
+function chooseReview(name) {
   const res = state.review;
   closeReview();
-  await addByName(name, res?.card);
+  addByName(name, res?.card);
 }
 
 function closeReview() {
@@ -433,18 +474,30 @@ function closeReview() {
 
 function save() {
   store.set("entries", state.entries);
+  store.set("waiting", state.waiting);
   store.set("lastAlts", state.lastAlts);
 }
 
 function renderAll() {
   const total = state.entries.reduce((s, e) => s + priceOf(e), 0);
-  $("count").textContent = $("list-count").textContent = state.entries.length;
+  const next = state.waiting[state.waiting.length - 1], n = state.entries.length + state.waiting.length;
+  $("count").textContent = $("list-count").textContent = n;
+  $("export-csv").disabled = $("export-text").disabled = !!next;
   $("total").textContent = $("list-total").textContent = money(total);
   const e = state.entries[state.entries.length - 1];
-  $("last").classList.toggle("hidden", !e);
+  $("last").classList.toggle("hidden", !n);
   $("send-btn").classList.toggle("hidden", !e || !store.get("pc"));
-  $("send-btn").textContent = `Send ${state.entries.length} to my ${store.get("pc")?.endsWith(".pythonanywhere.com") ? "cards" : "PC"}`;
+  $("send-btn").textContent = `Send ${n} to my ${store.get("pc")?.endsWith(".pythonanywhere.com") ? "cards" : "PC"}`;
   if (video.videoWidth) layoutGuide(); // the button makes the picture a little smaller
+  if (next) {
+    $("prev-print").disabled = $("next-print").disabled = $("foil-btn").disabled = true;
+    if (next.id) $("last-img").src = `https://cards.scryfall.io/small/front/${next.id[0]}/${next.id[1]}/${next.id}.jpg`;
+    else $("last-img").removeAttribute("src");
+    $("last-name").textContent = next.name;
+    $("last-set").textContent = "Finding the version…";
+    $("last-price").textContent = $("last-finish").textContent = $("print-idx").textContent = "";
+    return;
+  }
   if (!e) return;
   $("last-img").src = e.img_small;
   $("last-name").textContent = e.name;
@@ -479,8 +532,8 @@ function cycleFinish() {
 }
 
 function removeLast() {
-  const e = state.entries.pop();
-  state.lastAlts = null;
+  const e = state.waiting.pop() || state.entries.pop();
+  if (!state.waiting.length) state.lastAlts = null;
   save(); renderAll();
   if (e) status(`Removed ${e.name}`);
 }
@@ -488,7 +541,13 @@ function removeLast() {
 function renderList() {
   const ul = $("list-items");
   ul.innerHTML = "";
-  if (!state.entries.length) { ul.innerHTML = `<li class="empty">No cards yet</li>`; return; }
+  if (!state.entries.length && !state.waiting.length) { ul.innerHTML = `<li class="empty">No cards yet</li>`; return; }
+  for (const { name } of [...state.waiting].reverse()) {
+    const li = document.createElement("li");
+    li.className = "muted";
+    li.textContent = `${name}: finding the version…`;
+    ul.appendChild(li);
+  }
   state.entries.map((e, i) => [e, i]).reverse().forEach(([e, i]) => {
     const li = document.createElement("li");
     li.innerHTML = `<img loading="lazy" alt=""><div class="meta"><div></div><div class="muted small"></div></div><span></span><button class="x" aria-label="Remove">✕</button>`;
@@ -584,7 +643,7 @@ function saveSettings() { store.set("settings", state.settings); }
 $("start-btn").onclick = startCamera;
 $("photo-start").onchange = e => { unlockAudio(); scanPhoto(e.target.files[0]); e.target.value = ""; };
 $("photo-input").onchange = e => { scanPhoto(e.target.files[0]); e.target.value = ""; };
-$("scan-btn").onclick = () => { state.armed = true; state.unsure = 3; scanNow(false); };
+$("scan-btn").onclick = () => { state.armed = true; state.unsure = 5; scanNow(false); };
 $("search-btn").onclick = () => openReview({ candidates: [], card: document.createElement("canvas"), text: "" });
 $("prev-print").onclick = () => cyclePrinting(-1);
 $("next-print").onclick = () => cyclePrinting(1);
@@ -603,8 +662,9 @@ $("list-close").onclick = () => $("list").classList.add("hidden");
 $("export-csv").onclick = exportCSV;
 $("export-text").onclick = exportText;
 $("clear-list").onclick = () => {
-  if (state.entries.length && confirm(`Remove all ${state.entries.length} cards from the list?`)) {
-    state.entries = []; state.lastAlts = null; save(); renderAll(); renderList();
+  const n = state.entries.length + state.waiting.length;
+  if (n && confirm(`Remove all ${n} cards from the list?`)) {
+    state.entries = []; state.waiting = []; state.lastAlts = null; save(); renderAll(); renderList();
   }
 };
 $("settings-btn").onclick = () => $("settings").classList.remove("hidden");
@@ -630,6 +690,7 @@ window.cardScanner = {
   async scanUrl(url) {
     const blob = await (await fetch(url)).blob();
     await scanPhoto(blob);
+    await looking;
     return state.entries[state.entries.length - 1];
   },
   state,
@@ -637,4 +698,5 @@ window.cardScanner = {
   CARD_W, CARD_H,
 };
 
+for (const card of state.waiting) lookUp(card, null); // left over from last time
 boot();

@@ -22,8 +22,9 @@ export async function initVision(cvModule, ortModule, modelBytes, dict) {
 // artwork, a sleeve or glare can break the outline, so it looks at several edge strengths and at outlines
 // inside other outlines; recogniseBest() then picks the guess that really is a card. The last guess is the
 // guide box itself (.guess = true): only worth something when the card in it is recognised.
+// A generator: straightening is slow, and the first guess is mostly the right one.
 const MAX_TRIES = 6;
-export function findCards(srcCanvas) {
+export function* findCards(srcCanvas) {
   const src = cv.imread(srcCanvas), W = src.cols, H = src.rows;
   const gray = new cv.Mat(), edges = new cv.Mat(), hierarchy = new cv.Mat();
   const quads = [];
@@ -58,11 +59,11 @@ export function findCards(srcCanvas) {
       const pts = portrait(q.pts);
       if (picked.length < MAX_TRIES - 1 && !picked.some(o => o.every((p, i) => dist(p, pts[i]) < 0.02 * H))) picked.push(pts);
     }
-    const cards = picked.map(pts => straighten(src, pts));
+    for (const pts of picked) yield straighten(src, pts);
     const h = Math.min(H, (W * CARD_H) / CARD_W) / 1.2, w = (h * CARD_W) / CARD_H, x = (W - w) / 2, y = (H - h) / 2;
     const box = straighten(src, [{ x, y }, { x: x + w, y }, { x: x + w, y: y + h }, { x, y: y + h }]);
     box.guess = true;
-    return [...cards, box];
+    yield box;
   } finally {
     [src, gray, edges, hierarchy].forEach(m => m.delete());
   }

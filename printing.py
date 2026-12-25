@@ -134,18 +134,19 @@ class PrintingMatcher:
         # Group identical-looking printings, best-matching first.
         order = sorted(prints, key=lambda p: -(sim[p["id"]] if sim[p["id"]] is not None else -9))
         groups = []
-        for p in order:
-            e = emb[p["id"]]
-            if e is None:
-                groups.append([p])  # no picture: its own group, ranked last
-                continue
-            for g in groups:
-                lead = emb[g[0]["id"]]
-                if lead is not None and float(lead @ e) >= SAME_LOOK:
-                    g.append(p)
-                    break
-            else:
-                groups.append([p])
+        seen = [p for p in order if emb[p["id"]] is not None]
+        if seen:
+            clean = np.stack([emb[p["id"]] for p in seen])
+            alike = clean @ clean.T >= SAME_LOOK  # all pairs at once: basic lands have hundreds of printings
+            leads = []
+            for i, p in enumerate(seen):
+                g = next((g for g, lead in enumerate(leads) if alike[lead, i]), None)
+                if g is None:
+                    leads.append(i)
+                    groups.append([p])
+                else:
+                    groups[g].append(p)
+        groups += [[p] for p in order if emb[p["id"]] is None]  # no picture: its own group, ranked last
         gscore = [max((sim[p["id"]] for p in g if sim[p["id"]] is not None), default=-9) for g in groups]
         group_of = {p["id"]: gi for gi, g in enumerate(groups) for p in g}
         best = groups[0]
