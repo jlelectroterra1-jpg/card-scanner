@@ -121,6 +121,18 @@ class BrowseTests(Base):
         self.add("atraxa", "etched", collection_id=self.trade)
         self.add("goblin", collection_id=self.trade)
 
+    def test_the_free_cards_that_could_go_in_a_deck(self):
+        deck = self.db.create_deck("Red")
+        names = lambda **f: {r["card_name"] for r in self.store.rows(self.store.query_ids(f))}  # noqa: E731
+        every = names()
+        self.db.add_deck_card(deck, "Lightning Bolt")
+        self.assertEqual(names(not_in=deck), every - {"Lightning Bolt"})
+        self.assertEqual(names(not_in=deck + 1), every)
+        colours = {r["card_name"]: set(r["color_identity"] or "") for r in self.store.rows(self.store.query_ids({}))}
+        self.assertEqual(names(within="R"), {n for n, c in colours.items() if c <= {"R"}})
+        self.assertEqual(names(within=""), {n for n, c in colours.items() if not c})
+        self.assertTrue(names(within="") < names(within="R") < every)
+
     def test_summary(self):
         s = self.store.summary({})
         self.assertEqual(s["cards"], 20)

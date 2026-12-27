@@ -54,7 +54,7 @@ class CollectionStore:
     def _where(self, f):
         """SQL WHERE clause + args for a filter dict:
         collection_id, search, set_code, finish, condition, rarity, colour, type, no_lands, spare (at least one copy is in no deck),
-        in_decks (at least one copy is in a deck)."""
+        in_decks (at least one copy is in a deck), not_in (a deck: only cards it does not have), within (only these colours)."""
         where, args = ["ci.quantity > 0"], []
         if f.get("collection_id"):
             where.append("ci.collection_id = ?")
@@ -67,7 +67,7 @@ class CollectionStore:
             if f.get(key):
                 where.append(f"{col} = ?")
                 args.append(f[key].lower() if key == "set_code" else f[key])
-        self._needs_join = bool(f.get("rarity") or f.get("colour") or f.get("type") or f.get("no_lands"))
+        self._needs_join = bool(f.get("rarity") or f.get("colour") or f.get("type") or f.get("no_lands") or f.get("within") is not None)
         if f.get("rarity") and self.has_cards_db:
             where.append("s.rarity = ?")
             args.append(f["rarity"])
@@ -83,6 +83,11 @@ class CollectionStore:
         if f.get("type") and self.has_type:
             where.append("s.type_line LIKE ?")
             args.append(f"%{f['type']}%")
+        if f.get("within") is not None and self.has_colour:
+            where += [f"COALESCE(s.color_identity, '') NOT LIKE '%{c}%'" for c in "WUBRG" if c not in f["within"]]
+        if f.get("not_in"):
+            where.append("ci.card_name NOT IN (SELECT card_name FROM deck_cards WHERE deck_id = ? AND role IN ('commander', 'partner', 'main'))")
+            args.append(f["not_in"])
         if f.get("spare"):
             where.append("ci.quantity > (SELECT COALESCE(SUM(dc.quantity), 0) FROM deck_cards dc WHERE dc.collection_item_id = ci.id)")
         if f.get("in_decks"):

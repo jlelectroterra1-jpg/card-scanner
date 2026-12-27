@@ -533,10 +533,13 @@ class Decks:
         return out
 
     def _filter(self, ask, binders):
-        """What the My cards page asks for, as a filter for CollectionStore."""
-        return dict(collection_id=next((b["id"] for b in binders if str(b["id"]) == ask.get("binder")), None), search=ask.get("search", "")[:100],
+        """What the My cards page asks for, as a filter for CollectionStore. fits: a deck, for the free cards that could go in it."""
+        deck = int(ask["fits"]) if re.fullmatch(r"[0-9]{1,9}", ask.get("fits", "")) else None
+        leaders = [r for r in self.store.deck_cards(deck) if r["role"] in ("commander", "partner")] if deck else []
+        return dict(not_in=deck, within="".join(deckrules.colour_identity(*(r["color_identity"] for r in leaders))) if leaders else None,
+                    collection_id=next((b["id"] for b in binders if str(b["id"]) == ask.get("binder")), None), search=ask.get("search", "")[:100],
                     colour=ask.get("colour") if ask.get("colour") in COLOURS else None, type=ask.get("type") if ask.get("type") in TYPES else None,
-                    spare=ask.get("show") == "spare", in_decks=ask.get("show") == "decks")
+                    spare=bool(deck) or ask.get("show") == "spare", in_decks=ask.get("show") == "decks")
 
     def download(self, ask):
         """The cards that the My cards page shows, all of them, as a ManaBox CSV file."""

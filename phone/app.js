@@ -460,19 +460,36 @@ let hits = [], hunted = 0, hunting = "", chosen = null, file = "";
 const change = (what, id, body) => get(`/api/${what}/${id}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
 const outOf = () => decodeURIComponent((location.hash.match(/^#\/deck\/\d+\/add\/(.+)/) || [])[1] || "");  // the card that makes room
 const addPage = (deck) => `<div class="top"><a class="refresh" href="${deck ? `#/deck/${deckId()}/cards` : pileOf() ? "#/trade" : wishing() ? "#/wishlist" : "#/cards"}" aria-label="Back">${icon("back")}</a><h1>${outOf() ? `Swap ${esc(outOf())} for` : deck ? `Add to ${esc(deck)}` : PILES[pileOf()] || (wishing() ? "I want" : "Add cards")}</h1></div>
-  <label class="find">${icon("search")}<input type="search" id="hunt" value="${esc(hunting)}" placeholder="Type a card name" aria-label="Type a card name" autocomplete="off" autocorrect="off" enterkeyhint="search"></label>
-  <p class="count" id="found" role="status"></p><div class="cards" id="hits"></div>
+  <label class="find">${icon("search")}<input type="search" id="hunt" value="${esc(hunting)}" placeholder="${outOf() ? "Find a card" : "Type a card name"}" aria-label="Type a card name" autocomplete="off" autocorrect="off" enterkeyhint="search"></label>
+  <p class="count" id="found" role="status"></p><div class="cards" id="hits"></div>${outOf() ? `<button class="plain" id="morehits" hidden>${icon("down")}Show more</button>` : ""}
   ${deck || pileOf() || wishing() ? "" : `<div id="ways"><a class="plain" href="#/scan">${icon("scan")}Scan them</a>
     <label class="plain">${icon("down")}From ManaBox (CSV file)<input type="file" id="file" accept=".csv,text/csv" hidden></label><div id="filed"></div></div>`}`;
+let shownLots = 0;
+async function huntMine(more) {  // for a swap: your own free cards that fit the deck come first, then the other cards you typed
+  const now = ++hunted, words = hunting.trim(), box = document.getElementById("hits"), from = more ? shownLots : 0;
+  const r = await get(`/api/collection?${new URLSearchParams({ fits: deckId(), search: words, from })}`);
+  if (now !== hunted || !box.isConnected) return;
+  shownLots = from + r.cards.length;
+  if (!more) hits = [];
+  const put = (cards) => { for (const c of cards) if (!hits.some((h) => h.name === c.name)) hits.push(c); box.innerHTML = hits.map(hitTile).join(""); };
+  put(r.cards.map((x) => ({ name: x.name, id: x.id, mine: x.price || "Yours" })));
+  document.getElementById("found").innerHTML = r.count ? `<b>${r.count.toLocaleString("en")}</b> free card${r.count === 1 ? "" : "s"} of yours` : "No free card of yours fits";
+  document.getElementById("morehits").hidden = shownLots >= r.lots;
+  if (words.length < 2 || shownLots < r.lots) return;  // the other cards come after the last one of yours
+  const others = await get(`/api/find?${new URLSearchParams({ search: words })}`);
+  if (now === hunted && box.isConnected) put(others);
+}
+const hitTile = (c, i) => picture(pictureOf(c.id), c.name, `${esc(c.name.split(" // ")[0])}<br><span class="${c.mine || c.free ? "have" : "soft"}">${esc(c.mine || (c.owned ? `You have ${c.owned}${c.free ? `, ${c.free} free` : ""}` : "Not owned"))}</span>`)
+  .replace("data-name=", `data-hit="${i}" data-name=`);
 async function hunt() {
+  if (outOf()) return huntMine();
   const now = ++hunted, words = hunting.trim(), box = document.getElementById("hits");
   const found = words.length > 1 ? await get(`/api/find?${new URLSearchParams({ search: words })}`) : [];
   if (now !== hunted || !box.isConnected) return;
   hits = found;
   document.getElementById("found").textContent = words.length > 1 && !hits.length ? "No cards found" : "";
   document.getElementById("ways")?.toggleAttribute("hidden", !!hits.length);
-  box.innerHTML = hits.map((c, i) => picture(pictureOf(c.id), c.name, `${esc(c.name.split(" // ")[0])}<br><span class="${c.free ? "have" : "soft"}">${c.owned ? `You have ${c.owned}${c.free ? `, ${c.free} free` : ""}` : "Not owned"}</span>`)
-    .replace("data-name=", `data-hit="${i}" data-name=`)).join("");
+  box.innerHTML = hits.map(hitTile).join("");
 }
 const FOILS = { nonfoil: "Normal", foil: "Foil", etched: "Etched" };
 const editBox = (html) => { document.getElementById("edit").innerHTML = html; };
@@ -517,7 +534,7 @@ function editBar(card) {  // under a card you have, or one in a deck
     editBox(`<p class="soft">How many do you have?</p>${stepper(card.qty)}<button class="go" data-edit="set" disabled>${icon("yes")}Save</button>${card.box ? `<div class="choices"><select id="box" aria-label="Binder">${binderList(binders.find((b) => b.name === card.box)?.id)}</select></div>` : ""}`);
   } else if (card.in) {
     chosen = { id: card.in, name: card.name };
-    editBox((cuts.has(card.name) ? editButton("mine", "search", "Choose the new card myself") : "") + ("lead" in card ? editButton("lead", "star", "Make it the commander") : "") + editButton("out", "no", "Take out of the deck"));
+    editBox((cuts.has(card.name) ? editButton("mine", "cards", "Swap with my own card") : "") + ("lead" in card ? editButton("lead", "star", "Make it the commander") : "") + editButton("out", "no", "Take out of the deck"));
   }
 }
 async function pressEdit(b) {
@@ -1208,6 +1225,8 @@ app.addEventListener("click", async (e) => {
     if (make.dataset.build === "mix") idea.seed = idea.seed % 999 + 1; else idea.weaker = true;
     return again().then(() => make.disabled = false);
   }
+  const moreHits = e.target.closest("#morehits");
+  if (moreHits) { moreHits.disabled = true; return huntMine(true).catch(fail).finally(() => moreHits.disabled = false); }
   if (more) { more.disabled = true; return look(true).catch(fail).finally(() => more.disabled = false); }
   const k = e.target.closest("[data-check], [data-print]");
   if (k) { k.disabled = true; return (k.dataset.check ? pressCheck(k) : pressPrint(k)).catch((err) => { k.disabled = false; fail(err); }); }
