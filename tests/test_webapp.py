@@ -86,13 +86,17 @@ class WebAppTests(unittest.TestCase):
         self.assertEqual(got["pips"], [("U", 3), ("G", 6)])
 
     def test_tokens_are_looked_up_once(self):
-        maker = dict(oracle_id="A", all_parts=[dict(id="t1", component="token"), dict(id="A", component="combo_piece")])
+        maker = dict(oracle_id="A", all_parts=[dict(id="t1", component="token"), dict(id="A", component="combo_piece", type_line="Creature"),
+                                                dict(id="e1", component="combo_piece", type_line="Emblem — Elspeth")])
+        emblem = dict(id="e1", name="Elspeth Emblem", type_line="Emblem — Elspeth", image_uris=dict(normal="y"))
         token = dict(id="t1", oracle_id="beast", name="Beast", power="4", toughness="4", image_uris=dict(normal="x"))
         with tempfile.TemporaryDirectory() as d, mock.patch.object(webapp, "TOKENS_PATH", os.path.join(d, "t.json")), \
-                mock.patch.object(webapp, "scryfall", side_effect=[[maker], [token]]) as ask:
+                mock.patch.object(webapp, "scryfall", side_effect=[[maker], [token, emblem]]) as ask:
+            with open(webapp.TOKENS_PATH, "w", encoding="utf-8") as f:
+                f.write('{"A": []}')  # from before emblems were kept
             for _ in range(2):
                 got = webapp.deck_tokens([card("A"), card("A")])
-                self.assertEqual([(t["name"], t["pt"], t["made_by"]) for t in got], [("Beast", "4/4", ["A"])])
+                self.assertEqual([(t["name"], t["pt"], t["made_by"]) for t in got], [("Beast", "4/4", ["A"]), ("Elspeth Emblem", "", ["A"])])
             self.assertEqual(ask.call_count, 2)
 
     def test_buttons_only_work_from_our_own_page(self):

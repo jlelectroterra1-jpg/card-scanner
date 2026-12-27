@@ -747,12 +747,11 @@ const cardsTab = (d) => `<div class="tools"><a class="plain" href="#/deck/${d.id
 function fillTokens(x) {
   const tokens = document.getElementById("tokens");
   if (!tokens) return;  // you moved to another page
-  tokens.innerHTML = `<h2>Tokens to bring${x.tokens?.length ? ` (${x.tokens.length})` : ""}</h2>` + (!x.tokens
-    ? '<p class="soft">Couldn\'t look them up just now. Press refresh to try again.</p>'
-    : !x.tokens.length ? '<p class="soft">This deck makes no tokens.</p>'
-    : `<div class="cards">${x.tokens.map((t) => picture(t.image || "", `${t.name} ${t.pt}`,
-        `<b>${esc(t.name)} ${esc(t.pt)}</b>`,
-        ).replace("data-name=", `data-by="${esc(t.made_by.join(", "))}" data-name=`)).join("")}</div>`);
+  const group = (title, some) => !some.length ? "" : `<h2>${title} (${some.length})</h2><div class="cards">${some.map((t) => picture(t.image || "", `${t.name} ${t.pt}`,
+    `<b>${esc(t.name)} ${esc(t.pt)}</b>`).replace("data-name=", `data-by="${esc(t.made_by.join(", "))}" data-name=`)).join("")}</div>`;
+  const emblem = (t) => t.type.startsWith("Emblem");
+  tokens.innerHTML = !x.tokens ? '<p class="soft">Couldn\'t look them up just now. Press refresh to try again.</p>'
+    : group("Tokens to bring", x.tokens.filter((t) => !emblem(t))) + group("Emblems", x.tokens.filter(emblem)) || '<p class="soft">This deck makes no tokens or emblems.</p>';
 }
 
 // ---- Test: hands are dealt here, the games are played on the PC

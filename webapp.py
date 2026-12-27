@@ -738,19 +738,21 @@ def scryfall(ids):
 
 
 def deck_tokens(cards):
-    """[dict(name, pt, image, made_by)] - the tokens these cards make. Each card is looked up once and remembered."""
+    """[dict(name, pt, image, made_by)] - the tokens and emblems these cards make. Each card is looked up once and remembered."""
     with _token_lock:
         try:
             with open(TOKENS_PATH, encoding="utf-8") as f:
                 known = json.load(f)
         except (OSError, ValueError):
             known = {}
+        if "emblems" not in known:  # remembered before emblems were kept: look everything up once more
+            known = dict(emblems=[])
         new = sorted({c["oracle_id"] for c in cards if c["oracle_id"]} - set(known))
         if new:
             parts = {o: [] for o in new}
             for c in scryfall([dict(oracle_id=o) for o in new]):
                 oid = c.get("oracle_id") or (c.get("card_faces") or [{}])[0].get("oracle_id")
-                parts[oid] = [p["id"] for p in c.get("all_parts") or [] if p["component"] == "token"]
+                parts[oid] = [p["id"] for p in c.get("all_parts") or [] if p["component"] == "token" or (p.get("type_line") or "").startswith("Emblem")]
             looks = {}
             for t in scryfall([dict(id=i) for i in sorted({i for p in parts.values() for i in p})]):
                 face = t if "image_uris" in t else (t.get("card_faces") or [{}])[0]
