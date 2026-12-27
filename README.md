@@ -23,7 +23,7 @@ If Claude is signed out, double-click **Sign In To Claude.bat**. It uses your ow
   - **Copy the card list** is on the Print page, for ManaBox, Moxfield and others.
 - **EDHREC numbers** (bottom of Swaps): open the page yourself, copy all of it and paste it there. The numbers show next to swaps and go to Claude as
   hints. The app never contacts EDHREC.
-- **Cards**, **Scan** and **Build:** your collection (press a binder to see only its cards; press it again for all; **Download** saves the cards you see as a ManaBox CSV file; **Sets** shows how much of each set you have and which cards are missing, each card counted once; **Trade** puts what you give against what you get at today's prices), the phone scanner, and decks made from your free cards.
+- **Cards**, **Scan** and **Build:** your collection (press a binder to see only its cards; press it again for all; **Download** saves the cards you see as a ManaBox CSV file; **Sets** shows how much of each set you have and which cards are missing, each card counted once; **Trade** puts what you give against what you get at today's prices; **Wishlist** keeps the cards you want and what they cost), the phone scanner, and decks made from your free cards.
 
 ## Test my deck (playtest.py)
 Press **Test** on a deck. No AI and no internet needed. The real games run on the PC.

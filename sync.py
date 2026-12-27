@@ -75,6 +75,8 @@ def _seen(db_columns, text):
         out["deck", name, i] += 1
     for r in of("deck_cards"):
         out["deck", names[r["deck_id"]], r["deck_id"], r["card_name"], r["scryfall_id"], r["finish"], r["role"]] += r["quantity"]
+    for card, finish, n in json.loads(dict(rows["meta"]).get("wishlist") or "[]"):
+        out["wish", card, finish] += n
     return out
 
 
@@ -86,6 +88,8 @@ def only_in(columns, a, b):
         if k[0] == "card":
             cards[k[1]] += n
     out = [f"{n} × {name}" for name, n in sorted(cards.items())] + [f"deck {name}" for name in decks]
+    wishes = sum(n for k, n in more.items() if k[0] == "wish")
+    out += [f"{wishes} on the wishlist"] if wishes else []
     return out[:6] + ([f"{len(out) - 6} more"] if len(out) > 6 else [])
 
 

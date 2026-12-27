@@ -96,6 +96,36 @@ def cards(db, store, said):
     return None
 
 
+WISHES = 500  # different cards on a wishlist
+
+
+def wishlist(db):
+    """The cards you want: [[card id, finish, how many]], the newest last. Kept in meta, so sync.py and backups carry it along."""
+    return json.loads(db.meta_get("wishlist") or "[]")
+
+
+def wish(db, store, said):
+    """Your wishlist: add a card, or set how many you want (0 takes it off)."""
+    if said.get("do") not in ("add", "set"):
+        return None
+    adding = said["do"] == "add"
+    card, finish = _card(store, said)
+    n = _count(said.get("qty"), 1 if adding else 0)
+    with db.transaction() as c:
+        now = wishlist(db)
+        old = next((w for w in now if w[:2] == [card["id"], finish]), None)
+        if not adding and (not old or old[2] != said.get("was")):
+            raise UserDBError("this page is old. Press Refresh first")
+        if old:
+            old[2] = min(999, old[2] + n) if adding else n
+        elif len(now) >= WISHES:
+            raise UserDBError(f"your wishlist is full: {WISHES} different cards is the most")
+        else:
+            now.append([card["id"], finish, n])
+        db.meta_set("wishlist", json.dumps([w for w in now if w[2]]), _conn=c)
+    return dict(finish=finish)
+
+
 def _keep(db, deck_id):
     """Remember the deck as it is, for Undo. Returns what Undo must send back."""
     with db.transaction() as c:

@@ -272,6 +272,8 @@ def act(path, what, deck_id, said):
             return dict(added=add_scanned(db, scanned(said)))
         if what == "cards":
             return edits.cards(db, store, said)
+        if what == "wish":
+            return edits.wish(db, store, said)
         if what == "decks":
             return edits.decks(db, store, deck_id, said)
         if not db.deck(deck_id):
@@ -579,6 +581,19 @@ class Decks:
 
     def versions(self, ask):
         return edits.versions(self.db, self.store, ask.get("name", "")[:200], self.money)
+
+    def wishes(self):
+        """The cards you want, the newest first, with the price of exactly that version."""
+        mine, out, total = {r[0] for r in self.db.conn.execute("SELECT card_name FROM collection_items WHERE quantity > 0")}, [], 0.0
+        for card_id, finish, qty in reversed(edits.wishlist(self.db)):
+            c = self.store.card(card_id)
+            if not c:
+                continue
+            usd = CollectionStore.price_of(c, finish)
+            total += (usd or 0) * qty
+            out.append(dict(id=card_id, name=c["name"], set=f"{c['set_code'].upper()} #{c['collector_number']}", finish=finish, qty=qty,
+                            price=self.money(usd * qty) if usd else "", have=c["name"] in mine))
+        return dict(cards=out, total=self.money(total))
 
     def trade(self, ask):
         """Two piles against each other at today's prices. give and get: "<card id>.<n, f or e>.<how many>,..." It changes nothing."""
@@ -937,7 +952,7 @@ class Handler(SimpleHTTPRequestHandler):
                     return self.picture(db, m[2])
                 deck_id = int(m[3] or 0)
                 ask = {k: v[0] for k, v in parse_qs(urlsplit(self.path).query).items()}
-                make = dict(prices=lambda: dict(days=prices_age(), ready=True, job=JOBS.get(PRICES)), commanders=db.commanders, collection=lambda: db.collection(ask), download=lambda: db.download(ask), sets=db.sets, set=lambda: db.set(ask), find=lambda: db.find(ask), versions=lambda: db.versions(ask), trade=lambda: db.trade(ask), decks=db.list, combos=db.combos, rules=db.rules, deck=lambda: db.deck(deck_id), tokens=lambda: db.tokens(deck_id), test=lambda: db.test(deck_id), jobs=lambda: db.jobs(deck_id)).get(m[2])
+                make = dict(prices=lambda: dict(days=prices_age(), ready=True, job=JOBS.get(PRICES)), commanders=db.commanders, collection=lambda: db.collection(ask), download=lambda: db.download(ask), sets=db.sets, set=lambda: db.set(ask), find=lambda: db.find(ask), versions=lambda: db.versions(ask), trade=lambda: db.trade(ask), wishes=db.wishes, decks=db.list, combos=db.combos, rules=db.rules, deck=lambda: db.deck(deck_id), tokens=lambda: db.tokens(deck_id), test=lambda: db.test(deck_id), jobs=lambda: db.jobs(deck_id)).get(m[2])
                 data = make and make()
             finally:
                 db.close()

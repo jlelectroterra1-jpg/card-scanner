@@ -183,6 +183,31 @@ class WebAppTests(unittest.TestCase):
             self.assertEqual(db.collection(dict(binder="99"))["count"], webapp.SOME + 4)  # a binder that is gone: all cards
             db.close()
 
+    def test_the_wishlist_is_kept_checked_and_seen_by_sync(self):
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "u.db")
+            db = webapp.UserDB(path)
+            db.attach_cards_db()
+            a = db.conn.execute("SELECT id, name, usd FROM scry.cards WHERE set_code = 'dsk' AND usd > 1 AND finishes LIKE '%nonfoil%' LIMIT 1").fetchone()
+            tables, before = webapp.sync._tables(db.conn), webapp.sync.read(db)[1]
+            db.close()
+            say = lambda **s: webapp.act(path, "wish", 0, dict(s, id=s.get("id", a[0])))  # noqa: E731
+            say(do="add", qty=1)
+            say(do="add", qty=2)
+            for bad in (dict(do="add", qty=0), dict(do="add", qty="1"), dict(do="add", qty=1, id="nope"), dict(do="set", was=1, qty=5)):
+                with self.assertRaises((ValueError, webapp.UserDBError)):
+                    say(**bad)
+            view = webapp.Decks(path)
+            r = view.wishes()
+            self.assertEqual(([(c["name"], c["qty"], c["have"]) for c in r["cards"]], r["total"]), ([(a[1], 3, False)], view.money(3 * float(a[2]))))
+            after = webapp.sync.dump(view.db.conn)
+            view.close()
+            self.assertEqual((webapp.sync.only_in(tables, after, before), webapp.sync.only_in(tables, before, after)), (["3 on the wishlist"], []))
+            say(do="set", was=3, qty=0)
+            view = webapp.Decks(path)
+            self.assertEqual(view.wishes()["cards"], [])
+            view.close()
+
     def test_a_trade_adds_up_both_sides(self):
         with tempfile.TemporaryDirectory() as d:
             path = os.path.join(d, "u.db")

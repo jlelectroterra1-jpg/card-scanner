@@ -70,13 +70,13 @@ class OnlineTests(unittest.TestCase):
         db = online.UserDB(online.cards_of(1))
         db.create_deck("Ann's secret deck")
         db.close()
-        for path in ("/api/decks", "/api/deck/1", "/api/collection", "/api/download", "/api/sets", "/api/set", "/api/trade", "/api/rules", "/api/tokens/1", "/api/me"):
+        for path in ("/api/decks", "/api/deck/1", "/api/collection", "/api/download", "/api/sets", "/api/set", "/api/trade", "/api/wishes", "/api/rules", "/api/tokens/1", "/api/me"):
             for nobody in ("", "in=nope"):
                 self.assertEqual(self.ask(path, cookie=nobody)[0], 401, path)
         self.assertEqual([d["name"] for d in self.ask("/api/decks", cookie=a)[1]], ["Ann's secret deck"])
         self.assertEqual(self.ask("/api/decks", cookie=b)[1], [])
         self.assertEqual(self.ask("/api/deck/1", cookie=b)[0], 404)
-        for what in ("delete", "decks", "cards", "scan", "build", "swap"):
+        for what in ("delete", "decks", "cards", "wish", "scan", "build", "swap"):
             self.assertEqual(self.ask(f"/api/{what}/1", dict(do="apart", name="Ann's secret deck"))[0], 401, what)
         self.assertEqual(self.ask("/api/delete/1", dict(do="apart", name="Ann's secret deck"), b)[0], 409)
         self.assertEqual(self.ask("/api/phones/1", dict(do="code"), a)[0], 404)
