@@ -244,7 +244,7 @@ dialog img.code { border-radius: 14px; width: 260px; margin: auto; }
 .score i { display: grid; place-items: center; font: inherit; font-weight: 700; color: #14181c; background: var(--soft); }
 .score .won { background: var(--green); } .score .lost { background: var(--red); }
 .count { text-align: center; } .count b { font-size: 30px; }
-@media (max-width: 480px) { .tabs a { gap: 5px; font-size: 15px; } }
+@media (max-width: 480px) { .tabs a { flex-direction: column; gap: 3px; padding: 8px 0; font-size: 14px; } }
 
 footer { text-align: center; color: #8f98ab; font-size: 12px; padding: 10px 16px calc(var(--bar) + 18px); }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }

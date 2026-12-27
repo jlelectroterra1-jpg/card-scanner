@@ -14,6 +14,7 @@ If Claude is signed out, double-click **Sign In To Claude.bat**. It uses your ow
 - **A deck, Swaps:** tell Claude what you want. It reads the real text of the deck and of the free cards you own, and a second look argues against every
   swap. `advisor.py` checks each one in code (real, legal, in colour, free, not in the deck). A card you refuse is not offered to that deck again.
   Nothing changes until you press Swap. Your deck list and free cards are sent to Claude.
+- **A deck, Tokens:** the tokens to bring. Tap one to see which cards make it.
 - **A deck, Cards:**
   - **Check** compares your real deck with the app: scan every card, then tick what is right. A card that was in another deck is only
     moved when you say so. **Undo** puts both decks back.

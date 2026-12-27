@@ -1,4 +1,4 @@
-// Pages: #/ (all decks), #/cards (your collection), #/build (pick a commander), #/build/Name (the deck you could make), #/brackets, #/deck/7 (overview), #/deck/7/swaps, #/deck/7/cards, #/deck/7/test, #/deck/7/check (scan your real deck again), #/deck/7/print, #/scan, #/add (a card to your collection), #/deck/7/add (to a deck), #/new-deck, #/website (matching with the website), #/phone (on the PC: let a phone in), #/join (on a phone that is not in yet). As a website (online.py): #/in signs you in, #/new/code makes your account, and what needs the PC (Claude, test games) is left out. The PC answers /api/...; a deck only changes when you press a button that says Swap.
+// Pages: #/ (all decks), #/cards (your collection), #/build (pick a commander), #/build/Name (the deck you could make), #/brackets, #/deck/7 (overview), #/deck/7/swaps, #/deck/7/cards, #/deck/7/tokens, #/deck/7/test, #/deck/7/check (scan your real deck again), #/deck/7/print, #/scan, #/add (a card to your collection), #/deck/7/add (to a deck), #/new-deck, #/website (matching with the website), #/phone (on the PC: let a phone in), #/join (on a phone that is not in yet). As a website (online.py): #/in signs you in, #/new/code makes your account, and what needs the PC (Claude, test games) is left out. The PC answers /api/...; a deck only changes when you press a button that says Swap.
 const app = document.getElementById("app"), big = document.getElementById("big");
 const ONLINE = document.documentElement.classList.contains("online");  // the website: no PC behind it
 const pictureOf = (id) => !id ? "" : ONLINE ? `https://cards.scryfall.io/normal/front/${id[0]}/${id[1]}/${id}.jpg` : `/img/${id}`;
@@ -19,6 +19,7 @@ const ICONS = { decks: "M12 3 3 8l9 5 9-5zM3 12l9 5 9-5M3 16l9 5 9-5", star: "m1
   refresh: "M20 11a8 8 0 1 0-2 6M20 4v7h-7",
   build: "M14 4a5 5 0 0 0-1 6l-9 8 2 2 8-9a5 5 0 0 0 6-6l-3 3-3-1-1-3z", lock: "M5 11h14v10H5zM8 11V7a4 4 0 0 1 8 0v4", home: "M3 11 12 4l9 7M6 9v11h12V9",
   print: "M7 9V3h10v6M7 17H4V9h16v8h-3M7 14h10v7H7z", copy: "M8 8h12v12H8zM16 8V4H4v12h4",
+  token: "M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18M12 8l4 4-4 4-4-4z",
   plus: "M12 5v14M5 12h14", minus: "M5 12h14", undo: "M4 9h10a6 6 0 0 1 0 12H8M4 9l5-5M4 9l5 5" };
 const icon = (name) => `<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="${ICONS[name]}"/></svg>`;
 const refresh = `<button class="refresh" data-refresh aria-label="Refresh">${icon("refresh")}</button>`;
@@ -734,7 +735,6 @@ const statsTab = (d) => {
     <section class="panel"><h2>Card types</h2>${donut(d.types.map(([t, n]) => [...TYPES[t], n]), d.count, "cards")}</section>
     ${d.pips.length ? `<section class="panel"><h2>Colours</h2>${donut(d.pips.map(([c, n]) => [...COLOURS[c], n]),
       d.pips.reduce((t, p) => t + p[1], 0), "symbols")}</section>` : ""}
-    <section class="panel" id="tokens"><h2>Tokens to bring</h2><p class="soft">Looking them up…</p></section>
     ${d.leaders.length ? `<section class="panel"><h2>Commander</h2><div class="commander">${d.leaders.map((c) =>
       picture(pictureOf(c.id), c.name)).join("")}</div></section>` : ""}
   </div>${deletePanel(d)}`;
@@ -748,9 +748,9 @@ function fillTokens(x) {
   const tokens = document.getElementById("tokens");
   if (!tokens) return;  // you moved to another page
   tokens.innerHTML = `<h2>Tokens to bring${x.tokens?.length ? ` (${x.tokens.length})` : ""}</h2>` + (!x.tokens
-    ? '<p class="soft">Couldn\'t look them up just now. Open the deck again to retry.</p>'
+    ? '<p class="soft">Couldn\'t look them up just now. Press refresh to try again.</p>'
     : !x.tokens.length ? '<p class="soft">This deck makes no tokens.</p>'
-    : `<div class="tokens">${x.tokens.map((t) => picture(t.image || "", `${t.name} ${t.pt}`,
+    : `<div class="cards">${x.tokens.map((t) => picture(t.image || "", `${t.name} ${t.pt}`,
         `<b>${esc(t.name)} ${esc(t.pt)}</b>`,
         ).replace("data-name=", `data-by="${esc(t.made_by.join(", "))}" data-name=`)).join("")}</div>`);
 }
@@ -878,7 +878,7 @@ async function show(stay) {
     else if (onBuild()) [html, title] = [ideaPage(decodeURIComponent(location.hash.slice(8))), "What can I build?"];
     else if (!id) html = await home();
     else {
-      const d = await get(`/api/deck/${id}`), cards = tab === "cards", swaps = tab === "swaps", test = tab === "test";
+      const d = await get(`/api/deck/${id}`), cards = tab === "cards", swaps = tab === "swaps", tokens = tab === "tokens", test = tab === "test";
       if (now !== shown) return;
       jobs = d.jobs;
       hasPc = !!d.pc;
@@ -886,9 +886,9 @@ async function show(stay) {
       title = d.name;
       html = `<header class="art hero ${tab ? "low" : ""}" style="${art(d.art)}"><a class="back" href="#/" aria-label="All decks">${icon("back")}</a>${refresh}${badge(d.bracket)}<h1>${esc(d.name)}</h1>
         <span class="line"><span>${d.count} cards <b class="gold">${esc(d.value)}</b></span>${dots(d.colours)}</span></header>
-        ${nav([[`#/deck/${id}`, "Deck", "chart"], [`#/deck/${id}/swaps`, "Swaps", "swap"], [`#/deck/${id}/cards`, "Cards", "cards"], [`#/deck/${id}/test`, "Test", "play"]],
-          `#/deck/${id}${cards ? "/cards" : swaps ? "/swaps" : test ? "/test" : ""}`)}${cards ? cardsTab(d) : swaps ? swapsTab(d) : test ? '<div id="test"><p class="busy">Shuffling…</p></div>' : statsTab(d)}`;
-      if (!cards && !swaps && !test) get(`/api/tokens/${id}`).catch(() => ({ tokens: null })).then((x) => now === shown && fillTokens(x));
+        ${nav([[`#/deck/${id}`, "Deck", "chart"], [`#/deck/${id}/swaps`, "Swaps", "swap"], [`#/deck/${id}/cards`, "Cards", "cards"], [`#/deck/${id}/tokens`, "Tokens", "token"], [`#/deck/${id}/test`, "Test", "play"]],
+          `#/deck/${id}${cards ? "/cards" : swaps ? "/swaps" : tokens ? "/tokens" : test ? "/test" : ""}`)}${cards ? cardsTab(d) : swaps ? swapsTab(d) : tokens ? '<div id="tokens"><p class="busy">Looking them up…</p></div>' : test ? '<div id="test"><p class="busy">Shuffling…</p></div>' : statsTab(d)}`;
+      if (tokens) get(`/api/tokens/${id}`).catch(() => ({ tokens: null })).then((x) => now === shown && fillTokens(x));
     }
   } catch (e) {
     html = `<div class="top"><h1>Hmm</h1>${refresh}</div><p>${esc(e.message)}</p><p><button class="pill" data-again>Try again</button></p>`;
