@@ -68,6 +68,8 @@ button { font: inherit; color: inherit; background: none; border: 0; cursor: poi
 .part i { display: block; height: 100%; background: var(--green); }
 .panel > .part { height: 12px; border-radius: 6px; background: var(--line); }
 .missing img { opacity: .55; }
+.piles { display: grid; gap: 14px; margin: 14px 0; } .piles .cards { margin: 12px 0; }
+@media (min-width: 800px) { .piles { grid-template-columns: 1fr 1fr; align-items: start; } }
 #binders { display: flex; gap: 10px; overflow-x: auto; scrollbar-width: thin; margin-bottom: 14px; padding: 3px; }
 #binders[hidden] { display: none; }
 #binders .art { flex: none; width: 150px; height: 88px; aspect-ratio: auto; padding: 8px 10px; border: 0; color: inherit; text-align: left; font: inherit; align-items: stretch; }

@@ -1,4 +1,4 @@
-// Pages: #/ (all decks), #/cards (your collection), #/sets (how much of each set you have), #/sets/dsk (what is missing in it), #/build (pick a commander), #/build/Name (the deck you could make), #/brackets, #/deck/7 (overview), #/deck/7/swaps, #/deck/7/cards, #/deck/7/tokens, #/deck/7/test, #/deck/7/check (scan your real deck again), #/deck/7/print, #/scan, #/add (a card to your collection), #/deck/7/add (to a deck), #/new-deck, #/website (matching with the website), #/phone (on the PC: let a phone in), #/join (on a phone that is not in yet). As a website (online.py): #/in signs you in, #/new/code makes your account, and what needs the PC (Claude, test games) is left out. The PC answers /api/...; a deck only changes when you press a button that says Swap.
+// Pages: #/ (all decks), #/cards (your collection), #/sets (how much of each set you have), #/sets/dsk (what is missing in it), #/trade (two piles against each other), #/trade/give and #/trade/get (add a card to one), #/build (pick a commander), #/build/Name (the deck you could make), #/brackets, #/deck/7 (overview), #/deck/7/swaps, #/deck/7/cards, #/deck/7/tokens, #/deck/7/test, #/deck/7/check (scan your real deck again), #/deck/7/print, #/scan, #/add (a card to your collection), #/deck/7/add (to a deck), #/new-deck, #/website (matching with the website), #/phone (on the PC: let a phone in), #/join (on a phone that is not in yet). As a website (online.py): #/in signs you in, #/new/code makes your account, and what needs the PC (Claude, test games) is left out. The PC answers /api/...; a deck only changes when you press a button that says Swap.
 const app = document.getElementById("app"), big = document.getElementById("big");
 const ONLINE = document.documentElement.classList.contains("online");  // the website: no PC behind it
 const pictureOf = (id) => !id ? "" : ONLINE ? `https://cards.scryfall.io/normal/front/${id[0]}/${id[1]}/${id}.jpg` : `/img/${id}`;
@@ -54,7 +54,7 @@ const nav = (links, on) => `<nav class="tabs">${links.map(([href, name, pic]) =>
 const PAGES = [["#/", "Decks", "decks"], ["#/cards", "Cards", "cards"], ["#/scan", "Scan", "scan"], ["#/build", "Build", "build"]];
 const outside = () => /^#\/(join|in|new)\b/.test(location.hash);  // not signed in or connected yet
 function drawBar() {
-  const at = location.hash, on = PAGES.slice(1).find(([href]) => at.replace(/^#\/(add|sets)\b/, "#/cards").startsWith(href)) || PAGES[0], bar = document.getElementById("bar");
+  const at = location.hash, on = PAGES.slice(1).find(([href]) => at.replace(/^#\/(add|sets|trade)\b/, "#/cards").startsWith(href)) || PAGES[0], bar = document.getElementById("bar");
   bar.hidden = outside();
   bar.innerHTML = PAGES.map((p) => `<a href="${p[0]}" ${p === on ? 'aria-current="page"' : ""}>${icon(p[2])}${p[1]}</a>`).join("");
 }
@@ -88,7 +88,7 @@ const cardsPage = () => `<div class="top"><h1>My cards</h1><a class="pill" href=
   <div class="choices">${choose("show", "Show", [["", "All cards"], ["spare", "Free cards"], ["decks", "In a deck"]])}${
     choose("type", "Type", [["", "All types"], ...Object.entries(TYPES).filter(([t]) => t !== "Other").map(([t, [name]]) => [t, name])])}${
     choose("sort", "Sort", [["value", "Top value"], ["name", "A to Z"], ["added", "Newest"]])}</div>
-  <p class="count" id="found" role="status"></p><p class="count two"><a class="pill" href="#/sets">${icon("chart")}Sets</a><button class="pill" id="download" hidden></button></p><div class="cards" id="mine"></div><button class="plain" id="more" hidden>${icon("down")}Show more</button>`;
+  <p class="count" id="found" role="status"></p><p class="count two"><a class="pill" href="#/sets">${icon("chart")}Sets</a><a class="pill" href="#/trade">${icon("swap")}Trade</a><button class="pill" id="download" hidden></button></p><div class="cards" id="mine"></div><button class="plain" id="more" hidden>${icon("down")}Show more</button>`;
 function drawBinders(all) {  // one binder is the same as all your cards
   const box = document.getElementById("binders"), at = box.scrollLeft;
   box.hidden = all.length < 2;
@@ -174,6 +174,37 @@ app.addEventListener("input", (e) => {
   drawSets();
 });
 app.addEventListener("click", (e) => { if (e.target.closest("[data-more]")) { setView.some += 60; drawSets(); } });
+
+// ---- trade check: what you give against what you get. The piles stay on this phone or computer; your collection does not change.
+const PILES = { give: "You give", get: "You get" };
+const pileOf = () => (location.hash.match(/^#\/trade\/(give|get)$/) || [])[1];
+const traded = (side, codes) => kept(`trade-${side}`, codes);
+function putInPile(side, id, finish, qty) {
+  const start = `${id}.${finish[0]}.`, had = traded(side).find((c) => c.startsWith(start));
+  if (had) return traded(side, traded(side).map((c) => c === had ? `${start}${Math.min(999, +c.slice(start.length) + qty)}` : c));
+  if (traded(side).length >= 100) throw Error("That is a big trade! 100 different cards is the most.");
+  traded(side, [...traded(side), `${start}${qty}`]);
+}
+async function tradePage() {
+  const r = await get(`/api/trade?${new URLSearchParams({ give: traded("give"), get: traded("get") })}`), any = r.give.length || r.get.length;
+  const noPrice = [...r.give, ...r.get].filter((c) => !c.price).length;
+  const side = (s) => `<section class="panel pile"><h2>${PILES[s]}</h2><p class="gold">${esc(r.worth[s])}</p><div class="cards">${r[s].map((c) =>
+    picture(pictureOf(c.id), c.name, `${esc(c.name.split(" // ")[0])}<br>${c.price ? `<span class="gold">${esc(c.price)}</span>` : '<span class="strong">No price</span>'}${c.finish === "nonfoil" ? "" : `<br><span class="soft">${FOILS[c.finish]}</span>`}${c.note ? `<br><span class="soft">${esc(c.note)}</span>` : ""}`, c.qty > 1 ? `<span class="badge">×${c.qty}</span>` : "")
+      .replace('class="pic"', `class="pic" data-trade="${s}" data-code="${esc(c.code)}" data-qty="${c.qty}" data-where="${esc(`${c.set}. ${c.note}`)}"`)).join("")}</div>
+    <a class="plain" href="#/trade/${s}">${icon("plus")}Add a card</a></section>`;
+  return `<div class="top"><a class="refresh" href="#/cards" aria-label="Back">${icon("back")}</a><h1>Trade</h1>${any ? `<button class="pill" data-newtrade>${icon("bin")}Start again</button>` : ""}</div>
+    ${any ? `<section class="panel"><p class="count" role="status"><b>${r.fair ? "Fair trade" : r.more === "give" ? "You give more" : "You get more"}</b><br>${esc(r.gap)} ${r.fair ? "apart" : `from ${r.more === "give" ? "them" : "you"} makes it even`}</p>
+      <div class="score" aria-hidden="true"><i class="lost" style="width:${r.share * 100}%"></i><i class="won" style="width:${100 - r.share * 100}%"></i></div>
+      ${noPrice ? `<p class="strong">${noPrice} card${noPrice === 1 ? " has" : "s have"} no price. Check ${noPrice === 1 ? "it" : "them"} yourself.</p>` : ""}</section>` : ""}
+    <div class="piles">${side("give")}${side("get")}</div>`;
+}
+app.addEventListener("click", (e) => {
+  if (!e.target.closest("[data-newtrade]")) return;
+  const was = [traded("give"), traded("get")];
+  traded("give", []); traded("get", []);
+  show(true);
+  toast("New trade", "Undo", () => { traded("give", was[0]); traded("get", was[1]); if (location.hash === "#/trade") show(true); });
+});
 
 // ---- what can I build: pick a commander you own, the PC builds from your free cards. Nothing is saved until you press Save.
 const pick = { search: "", colour: "" };
@@ -359,10 +390,10 @@ async function pressScan(b) {
 // ---- adding cards by name (to your collection, or to the deck in the address), and changing what you have
 let hits = [], hunted = 0, hunting = "", chosen = null, file = "";
 const change = (what, id, body) => get(`/api/${what}/${id}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
-const addPage = (deck) => `<div class="top"><a class="refresh" href="${deck ? `#/deck/${deckId()}/cards` : "#/cards"}" aria-label="Back">${icon("back")}</a><h1>${deck ? `Add to ${esc(deck)}` : "Add cards"}</h1></div>
+const addPage = (deck) => `<div class="top"><a class="refresh" href="${deck ? `#/deck/${deckId()}/cards` : pileOf() ? "#/trade" : "#/cards"}" aria-label="Back">${icon("back")}</a><h1>${deck ? `Add to ${esc(deck)}` : PILES[pileOf()] || "Add cards"}</h1></div>
   <label class="find">${icon("search")}<input type="search" id="hunt" value="${esc(hunting)}" placeholder="Type a card name" aria-label="Type a card name" autocomplete="off" autocorrect="off" enterkeyhint="search"></label>
   <p class="count" id="found" role="status"></p><div class="cards" id="hits"></div>
-  ${deck ? "" : `<div id="ways"><a class="plain" href="#/scan">${icon("scan")}Scan them</a>
+  ${deck || pileOf() ? "" : `<div id="ways"><a class="plain" href="#/scan">${icon("scan")}Scan them</a>
     <label class="plain">${icon("down")}From ManaBox (CSV file)<input type="file" id="file" accept=".csv,text/csv" hidden></label><div id="filed"></div></div>`}`;
 async function hunt() {
   const now = ++hunted, words = hunting.trim(), box = document.getElementById("hits");
@@ -385,8 +416,9 @@ async function pickCard(c) {
   const all = await get(`/api/versions?${new URLSearchParams({ name: c.name })}`);
   if (chosen?.name !== c.name || !big.open) return;
   chosen.all = all;
-  editBox(`<div class="choices"><select id="version" aria-label="Which version">${all.map((v, i) => `<option value="${i}">${esc(v.set)} ${esc(v.name)}</option>`).join("")}</select></div>
-    <div class="choices"><select id="foil" aria-label="Normal or foil"></select></div>${stepper(1)}${editButton("own", "yes", "Add to my cards", "go")}`);
+  editBox(`<div class="choices"><select id="version" aria-label="Which version">${all.map((v, i) => `<option value="${i}">${esc(v.set)} ${esc(v.name)}${v.have.length ? " (yours)" : ""}</option>`).join("")}</select></div>
+    <div class="choices"><select id="foil" aria-label="Normal or foil"></select></div>${stepper(1)}${pileOf() ? editButton("trade", "yes", PILES[pileOf()], "go") : editButton("own", "yes", "Add to my cards", "go")}`);
+  if (pileOf() === "give") document.getElementById("version").value = Math.max(0, all.findIndex((v) => v.have.length));  // the one you have
   drawVersion();
 }
 const stepper = (n) => `<div class="stepper"><button data-edit="less" aria-label="One less">${icon("minus")}</button><b id="qty" role="status">${n}</b><button data-edit="more" aria-label="One more">${icon("plus")}</button></div>`;
@@ -394,10 +426,14 @@ function drawVersion() {
   const v = chosen.all[document.getElementById("version").value], foil = document.getElementById("foil");
   big.querySelector("img").src = pictureOf(v.id);
   foil.innerHTML = v.finishes.map(([f, price]) => `<option value="${f}">${FOILS[f]} ${esc(price)}</option>`).join("");
+  if (pileOf() === "give" && v.finishes.some(([f]) => f === v.have[0])) foil.value = v.have[0];
 }
 function editBar(card) {  // under a card you have, or one in a deck
   chosen = null;
-  if (card.item) {
+  if (card.trade) {
+    chosen = { trade: card.trade, code: card.code, was: +card.qty, qty: +card.qty };
+    editBox(`${stepper(card.qty)}<button class="go" data-edit="set" disabled>${icon("yes")}Save</button>${editButton("untrade", "no", "Take out of the trade")}`);
+  } else if (card.item) {
     chosen = { item: +card.item, was: +card.qty, qty: +card.qty, name: card.name };
     editBox(`<p class="soft">How many do you have?</p>${stepper(card.qty)}<button class="go" data-edit="set" disabled>${icon("yes")}Save</button>`);
   } else if (card.in) {
@@ -418,6 +454,18 @@ async function pressEdit(b) {
   big.querySelector("#swap > .strong")?.remove();  // what went wrong last time
   b.disabled = true;
   try {
+    if (what === "trade") {
+      putInPile(pileOf(), c.all[document.getElementById("version").value].id, document.getElementById("foil").value, c.qty);
+      big.close();
+      hunting = "";
+      location.hash = "#/trade";
+      return;
+    }
+    if (c.trade) {
+      traded(c.trade, traded(c.trade).flatMap((x) => x !== c.code ? [x] : what === "untrade" ? [] : [x.replace(/\d+$/, c.qty)]));
+      big.close();
+      return show(true);
+    }
     if (what === "own") {
       const v = c.all[document.getElementById("version").value];
       await change("cards", 0, { do: "add", id: v.id, finish: document.getElementById("foil").value, qty: c.qty });
@@ -945,6 +993,8 @@ async function show(stay) {
     else if (location.hash === "#/cards") [html, title] = [cardsPage(), "My cards"];
     else if (location.hash === "#/sets") [html, title] = [await setsPage(), "Sets"];
     else if (location.hash.startsWith("#/sets/")) { html = await setPage(location.hash.slice(7)); title = oneSet.name || "Sets"; }
+    else if (location.hash === "#/trade") [html, title] = [await tradePage(), "Trade"];
+    else if (pileOf()) [html, title] = [addPage(), PILES[pileOf()]];
     else if (location.hash === "#/add") [html, title] = [addPage(), "Add cards"];
     else if (location.hash === "#/new-deck") [html, title] = [newDeckPage(), "New deck"];
     else if (id && tab === "add") [html, title] = [addPage((await get(`/api/deck/${id}`)).name), "Add cards"];

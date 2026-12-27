@@ -39,8 +39,11 @@ def find(db, store, words):
 
 
 def versions(db, store, name, money):
-    """Every printing of a card, the plain one first: [dict(id, set, name, finishes=[[finish, price]])]"""
-    return [dict(id=c["id"], set=f"{c['set_code'].upper()} #{c['collector_number']}", name=c["set_name"],
+    """Every printing of a card, the plain one first: [dict(id, set, name, finishes=[[finish, price]], have = the finishes you own)]"""
+    have = {}
+    for r in db.printings_owned(name):
+        have.setdefault(r["scryfall_id"], []).append(r["finish"])
+    return [dict(id=c["id"], have=have.get(c["id"], []), set=f"{c['set_code'].upper()} #{c['collector_number']}", name=c["set_name"],
                  finishes=[[f, money(CollectionStore.price_of(c, f)) if CollectionStore.price_of(c, f) else ""] for f in CollectionStore.finishes_of(c) or ["nonfoil"]])
             for c in store.printings(name)[:150]]
 

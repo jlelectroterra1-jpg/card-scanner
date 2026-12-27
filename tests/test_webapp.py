@@ -183,6 +183,28 @@ class WebAppTests(unittest.TestCase):
             self.assertEqual(db.collection(dict(binder="99"))["count"], webapp.SOME + 4)  # a binder that is gone: all cards
             db.close()
 
+    def test_a_trade_adds_up_both_sides(self):
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "u.db")
+            db = webapp.UserDB(path)
+            db.attach_cards_db()
+            a, b = db.conn.execute("""SELECT id, name, usd, set_code FROM scry.cards WHERE set_code = 'dsk' AND usd > 1 AND finishes LIKE '%nonfoil%'
+                                      GROUP BY name ORDER BY usd DESC LIMIT 2""").fetchall()
+            nothing = db.conn.execute("SELECT id FROM scry.cards WHERE usd IS NULL AND id IS NOT NULL LIMIT 1").fetchone()[0]
+            db.add_card(a[0], a[1], a[3], "1")
+            db.close()
+            view = webapp.Decks(path)
+            self.addCleanup(view.close)
+            r = view.trade(dict(give=f"{a[0]}.n.2,x.n.1,{a[0]}.n.0", get=f"{b[0]}.n.1,{nothing}.n.1"))
+            gap = 2 * float(a[2]) - float(b[2])
+            self.assertEqual((r["more"], r["gap"], r["fair"]), ("give", view.money(gap), False))
+            self.assertEqual([(c["name"], c["qty"], c["note"]) for c in r["give"]], [(a[1], 2, "You have 1")])  # nonsense is left out
+            self.assertEqual([bool(c["price"]) for c in r["get"]], [True, False])
+            self.assertTrue(view.trade(dict(give=f"{a[0]}.n.1", get=f"{a[0]}.n.1"))["fair"])
+            self.assertEqual(view.trade({})["share"], 0.5)
+            self.assertEqual([v["have"] for v in view.versions(dict(name=a[1])) if v["id"] == a[0]], [["nonfoil"]])
+            view.close()
+
     def test_a_set_counts_a_card_once_and_shows_what_is_missing(self):
         with tempfile.TemporaryDirectory() as d:
             path = os.path.join(d, "u.db")

@@ -580,6 +580,30 @@ class Decks:
     def versions(self, ask):
         return edits.versions(self.db, self.store, ask.get("name", "")[:200], self.money)
 
+    def trade(self, ask):
+        """Two piles against each other at today's prices. give and get: "<card id>.<n, f or e>.<how many>,..." It changes nothing."""
+        piles, worth, giving = {}, {}, {}
+        for side in ("give", "get"):
+            piles[side], worth[side] = [], 0.0
+            for code in ask.get(side, "").split(",")[:100]:
+                m = re.fullmatch(r"([0-9a-f-]{36})\.([nfe])\.([1-9][0-9]{0,2})", code)
+                c = m and self.store.card(m[1])
+                if not c:
+                    continue
+                finish, qty, note = {"n": "nonfoil", "f": "foil", "e": "etched"}[m[2]], int(m[3]), ""
+                usd = CollectionStore.price_of(c, finish)
+                worth[side] += (usd or 0) * qty
+                if side == "give":
+                    have = self.db.holdings(c["name"])
+                    giving[c["name"]] = giving.get(c["name"], 0) + qty
+                    note = ("Not in your cards" if not have["owned"] else f"You have {have['owned']}" if have["owned"] < giving[c["name"]]
+                            else f"In {', '.join(n for n, _ in have['decks'])}" if have["spare"] < giving[c["name"]] else "")
+                piles[side].append(dict(code=code, id=c["id"], name=c["name"], set=f"{c['set_code'].upper()} #{c['collector_number']}", finish=finish,
+                                        qty=qty, price=self.money(usd * qty) if usd else "", note=note))
+        more = worth["give"] - worth["get"]
+        return dict(**piles, worth={side: self.money(v) for side, v in worth.items()}, more="give" if more > 0 else "get", gap=self.money(abs(more)),
+                    share=worth["give"] / sum(worth.values()) if any(worth.values()) else 0.5, fair=abs(more) <= 0.05 * max(worth.values()))
+
     def commanders(self):
         """The cards you own that can lead a deck: free ones first, and which decks the others are in."""
         names, found = set(deckbuilder.owned_commanders(self.db, self.store)), {}
@@ -913,7 +937,7 @@ class Handler(SimpleHTTPRequestHandler):
                     return self.picture(db, m[2])
                 deck_id = int(m[3] or 0)
                 ask = {k: v[0] for k, v in parse_qs(urlsplit(self.path).query).items()}
-                make = dict(prices=lambda: dict(days=prices_age(), ready=True, job=JOBS.get(PRICES)), commanders=db.commanders, collection=lambda: db.collection(ask), download=lambda: db.download(ask), sets=db.sets, set=lambda: db.set(ask), find=lambda: db.find(ask), versions=lambda: db.versions(ask), decks=db.list, combos=db.combos, rules=db.rules, deck=lambda: db.deck(deck_id), tokens=lambda: db.tokens(deck_id), test=lambda: db.test(deck_id), jobs=lambda: db.jobs(deck_id)).get(m[2])
+                make = dict(prices=lambda: dict(days=prices_age(), ready=True, job=JOBS.get(PRICES)), commanders=db.commanders, collection=lambda: db.collection(ask), download=lambda: db.download(ask), sets=db.sets, set=lambda: db.set(ask), find=lambda: db.find(ask), versions=lambda: db.versions(ask), trade=lambda: db.trade(ask), decks=db.list, combos=db.combos, rules=db.rules, deck=lambda: db.deck(deck_id), tokens=lambda: db.tokens(deck_id), test=lambda: db.test(deck_id), jobs=lambda: db.jobs(deck_id)).get(m[2])
                 data = make and make()
             finally:
                 db.close()
