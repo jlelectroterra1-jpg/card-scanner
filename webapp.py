@@ -529,7 +529,8 @@ class Decks:
     def collection(self, ask):
         """Your cards, searched and sorted like on the PC, SOME at a time; and which decks each one is in."""
         store = CollectionStore(self.db)
-        f = dict(search=ask.get("search", "")[:100], colour=ask.get("colour") if ask.get("colour") in COLOURS else None,
+        binders = self.binders()
+        f = dict(collection_id=next((b["id"] for b in binders if str(b["id"]) == ask.get("binder")), None), search=ask.get("search", "")[:100], colour=ask.get("colour") if ask.get("colour") in COLOURS else None,
                  type=ask.get("type") if ask.get("type") in TYPES else None, spare=ask.get("show") == "spare", in_decks=ask.get("show") == "decks")
         start = int(ask["from"]) if re.fullmatch(r"[0-9]{1,6}", ask.get("from", "")) else 0
         ids, total = store.query_ids(f, ask.get("sort"))[start:start + SOME], store.summary(f)
@@ -537,10 +538,18 @@ class Decks:
         for item, name, n in self.db.conn.execute(f"""SELECT dc.collection_item_id, d.name, SUM(dc.quantity) FROM deck_cards dc JOIN decks d ON d.id = dc.deck_id
                 WHERE dc.collection_item_id IN ({",".join("?" * len(ids))}) GROUP BY dc.collection_item_id, d.id ORDER BY d.name""", ids):
             decks.setdefault(item, []).append((name, n))
-        return dict(count=total["cards"], lots=total["lots"], value=self.money(total["value"]), cards=[dict(
+        return dict(count=total["cards"], lots=total["lots"], value=self.money(total["value"]), binders=binders, cards=[dict(
+            binder=r["collection_name"] if len(binders) > 1 else "",
             item=r["id"], id=r["scryfall_id"], name=r["card_name"], qty=r["quantity"], set=f"{r['set_code'].upper()} #{r['collector_number']}",
             finish=r["finish"], price=self.money(r["market_price"]) if r["market_price"] else "", decks=[n for n, _ in decks.get(r["id"], [])],
             free=max(0, r["quantity"] - sum(n for _, n in decks.get(r["id"], [])))) for r in store.rows(ids)])
+
+    def binders(self):
+        """The places your cards are in, the fullest first, each with the picture of its most valuable card. Empty ones are left out."""
+        return [dict(id=r["id"], name=r["name"], count=r["n"], value=self.money(r["v"]), art=self.art(self.store.card(r["scryfall_id"])))
+                for r in self.db.conn.execute("""SELECT c.id, c.name, SUM(ci.quantity) AS n, SUM(ci.quantity * COALESCE(ci.market_price, 0)) AS v,
+                    (SELECT scryfall_id FROM collection_items WHERE collection_id = c.id AND quantity > 0 ORDER BY COALESCE(market_price, 0) DESC, id LIMIT 1) AS scryfall_id
+                    FROM collections c JOIN collection_items ci ON ci.collection_id = c.id AND ci.quantity > 0 GROUP BY c.id ORDER BY n DESC, c.name""")]
 
     def find(self, ask):
         return edits.find(self.db, self.store, ask.get("search", ""))

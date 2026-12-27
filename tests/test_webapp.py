@@ -164,6 +164,18 @@ class WebAppTests(unittest.TestCase):
             first, rest = db.collection(dict(sort="name")), db.collection({"sort": "name", "from": str(webapp.SOME)})
             self.assertEqual((first["count"], len(first["cards"]), len(rest["cards"])), (webapp.SOME + 4, webapp.SOME, 2))
             self.assertEqual(db.collection({"colour": "x'", "type": "%", "sort": "; DROP", "from": "-1"})["count"], webapp.SOME + 4)
+            self.assertEqual((len(got["binders"]), got["cards"][0]["binder"]), (1, ""))
+            db.close()
+            db = webapp.UserDB(path)
+            red = db.create_collection("Red box")
+            db.create_collection("Empty")
+            db.move_items([2], red)
+            db.close()
+            db = webapp.Decks(path)
+            got = db.collection(dict(binder=str(red)))
+            self.assertEqual([(c["name"], c["binder"]) for c in got["cards"]], [("Beta", "Red box")])
+            self.assertEqual([b["count"] for b in got["binders"]], [webapp.SOME + 3, 1])  # the empty one is left out
+            self.assertEqual(db.collection(dict(binder="99"))["count"], webapp.SOME + 4)  # a binder that is gone: all cards
             db.close()
 
     def test_a_deck_is_built_from_free_cards_and_saved_once(self):

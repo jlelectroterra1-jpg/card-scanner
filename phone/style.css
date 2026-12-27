@@ -62,6 +62,11 @@ button { font: inherit; color: inherit; background: none; border: 0; cursor: poi
 .choices { display: flex; gap: 8px; max-width: 520px; margin-bottom: 14px; }
 .choices select { flex: 1; min-width: 0; min-height: 46px; background: var(--card); color: inherit; font: inherit; font-size: 16px; border: 0; border-radius: 12px; padding: 0 8px; }
 #mine { margin: 12px 0; }
+#binders { display: flex; gap: 10px; overflow-x: auto; scrollbar-width: thin; margin-bottom: 14px; padding: 3px; }
+#binders[hidden] { display: none; }
+#binders .art { flex: none; width: 150px; height: 88px; aspect-ratio: auto; padding: 8px 10px; border: 0; color: inherit; text-align: left; font: inherit; align-items: stretch; }
+#binders .art > b { font-size: 16px; }
+#binders [aria-pressed=true] { outline: 3px solid var(--gold); }
 .idea { margin-top: 14px; }
 .idea .chip { margin-bottom: 8px; }
 .idea .choices { margin: 14px 0; }

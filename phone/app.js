@@ -76,28 +76,38 @@ async function brackets() {
 }
 
 // ---- your collection: the PC searches, the page gets 60 cards at a time
-let find = { search: "", colour: "", type: "", show: "", sort: "value" }, looked = 0, typing = 0;
+let find = { search: "", colour: "", type: "", show: "", sort: "value", binder: "" }, looked = 0, typing = 0;
 const PIPS = { ...COLOURS, C: ["Colourless", "#b8bfcc"], M: ["More than one colour", "conic-gradient(#f5ecca 20%,#64a5f0 0 40%,#96829b 0 60%,#f06e5a 0 80%,#5fc37d 0)"] };
 const choose = (key, name, options) => `<select data-find="${key}" aria-label="${name}">${options.map(([v, says]) =>
   `<option value="${v}" ${find[key] === v ? "selected" : ""}>${says}</option>`).join("")}</select>`;
 const searchBox = (f, says) => `<label class="find">${icon("search")}<input type="search" data-find="search" value="${esc(f.search)}" placeholder="${says}" aria-label="${says}" autocomplete="off" autocorrect="off" enterkeyhint="search"></label>
   <div class="colours">${Object.entries(PIPS).map(([c, [name, colour]]) => `<button data-colour="${c}" aria-label="${name}" aria-pressed="${f.colour === c}" style="background:${colour}">${c === "M" ? "" : c}</button>`).join("")}</div>`;
 const cardsPage = () => `<div class="top"><h1>My cards</h1><a class="pill" href="#/add">${icon("plus")}Add</a>${refresh}</div>
+  <div id="binders" role="group" aria-label="Binders" hidden></div>
   ${searchBox(find, "Find a card")}
   <div class="choices">${choose("show", "Show", [["", "All cards"], ["spare", "Free cards"], ["decks", "In a deck"]])}${
     choose("type", "Type", [["", "All types"], ...Object.entries(TYPES).filter(([t]) => t !== "Other").map(([t, [name]]) => [t, name])])}${
     choose("sort", "Sort", [["value", "Top value"], ["name", "A to Z"], ["added", "Newest"]])}</div>
   <p class="count" id="found" role="status"></p><div class="cards" id="mine"></div><button class="plain" id="more" hidden>${icon("down")}Show more</button>`;
+function drawBinders(all) {  // one binder is the same as all your cards
+  const box = document.getElementById("binders"), at = box.scrollLeft;
+  box.hidden = all.length < 2;
+  if (!all.some((b) => `${b.id}` === find.binder)) find.binder = "";
+  box.innerHTML = all.map((b) => `<button class="art" data-binder="${b.id}" aria-pressed="${`${b.id}` === find.binder}" style="${art(b.art)}"><b>${esc(b.name)}</b>
+    <span class="line"><span>${b.count.toLocaleString("en")}</span><span class="gold">${esc(b.value)}</span></span></button>`).join("");
+  box.scrollLeft = at;
+}
 const ownTile = (c) => {
   const where = c.decks.length ? `In ${c.decks.join(", ")}${c.free ? ` · ${c.free} free` : ""}` : "Free";
   return picture(pictureOf(c.id), c.name, `${esc(c.name.split(" // ")[0])}<br><span class="gold">${esc(c.price)}</span><br><span class="${c.free ? "have" : "soft"}">${esc(where)}</span>`,
     (c.qty > 1 ? `<span class="badge">×${c.qty}</span>` : "") + (c.finish === "nonfoil" ? "" : `<span class="badge gc">${c.finish === "foil" ? "Foil" : "Etched"}</span>`))
-    .replace("data-name=", `data-item="${c.item}" data-qty="${c.qty}" data-where="${esc(`${c.set}. ${where}`)}" data-name=`);
+    .replace("data-name=", `data-item="${c.item}" data-qty="${c.qty}" data-where="${esc(`${c.set}. ${c.binder ? `Binder: ${c.binder}. ` : ""}${where}`)}" data-name=`);
 };
 async function look(more) {
   const now = ++looked, box = document.getElementById("mine"), from = more ? box.children.length : 0;
   const r = await get(`/api/collection?${new URLSearchParams({ ...find, from })}`);
   if (now !== looked || !box.isConnected) return;
+  if (!more) drawBinders(r.binders);
   const html = r.cards.map(ownTile).join("");
   if (more) box.insertAdjacentHTML("beforeend", html); else box.innerHTML = html;
   document.getElementById("found").innerHTML = r.count ? `<b>${r.count.toLocaleString("en")}</b> card${r.count === 1 ? "" : "s"} <span class="gold">${esc(r.value)}</span>` : "No cards found";
@@ -938,6 +948,12 @@ app.addEventListener("click", async (e) => {
     const f = onBuild() ? pick : find;
     f.colour = f.colour === c.dataset.colour ? "" : c.dataset.colour;
     for (const x of app.querySelectorAll("[data-colour]")) x.setAttribute("aria-pressed", x.dataset.colour === f.colour);
+    return seek();
+  }
+  const binder = e.target.closest("[data-binder]");
+  if (binder) {  // press it again for all your cards
+    find.binder = find.binder === binder.dataset.binder ? "" : binder.dataset.binder;
+    for (const x of app.querySelectorAll("[data-binder]")) x.setAttribute("aria-pressed", x.dataset.binder === find.binder);
     return seek();
   }
   if (e.target.closest("[data-again]")) return show();
