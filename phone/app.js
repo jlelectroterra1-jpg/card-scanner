@@ -88,7 +88,7 @@ const cardsPage = () => `<div class="top"><h1>My cards</h1><a class="pill" href=
   <div class="choices">${choose("show", "Show", [["", "All cards"], ["spare", "Free cards"], ["decks", "In a deck"]])}${
     choose("type", "Type", [["", "All types"], ...Object.entries(TYPES).filter(([t]) => t !== "Other").map(([t, [name]]) => [t, name])])}${
     choose("sort", "Sort", [["value", "Top value"], ["name", "A to Z"], ["added", "Newest"]])}</div>
-  <p class="count" id="found" role="status"></p><div class="cards" id="mine"></div><button class="plain" id="more" hidden>${icon("down")}Show more</button>`;
+  <p class="count" id="found" role="status"></p><p class="count"><button class="pill" id="download" hidden></button></p><div class="cards" id="mine"></div><button class="plain" id="more" hidden>${icon("down")}Show more</button>`;
 function drawBinders(all) {  // one binder is the same as all your cards
   const box = document.getElementById("binders"), at = box.scrollLeft;
   box.hidden = all.length < 2;
@@ -111,7 +111,23 @@ async function look(more) {
   const html = r.cards.map(ownTile).join("");
   if (more) box.insertAdjacentHTML("beforeend", html); else box.innerHTML = html;
   document.getElementById("found").innerHTML = r.count ? `<b>${r.count.toLocaleString("en")}</b> card${r.count === 1 ? "" : "s"} <span class="gold">${esc(r.value)}</span>` : "No cards found";
+  const all = !find.search.trim() && !find.colour && !find.type && !find.show && !find.binder, file = document.getElementById("download");
+  file.hidden = !r.count;
+  file.innerHTML = `${icon("down")}Download ${all ? "my collection" : "these cards"}`;
   document.getElementById("more").hidden = !r.cards.length || box.children.length >= r.lots;
+}
+
+async function download(b) {  // the cards you see, as a ManaBox file
+  b.disabled = true;
+  try {
+    const of = app.querySelector("[data-binder][aria-pressed=true] b")?.textContent || "My cards";
+    const r = await get(`/api/download?${new URLSearchParams(find)}`), link = document.createElement("a");
+    link.href = URL.createObjectURL(new Blob([r.csv], { type: "text/csv" }));
+    link.download = `${of.replace(/[^\p{L}\p{N} _-]/gu, "_")} ${new Date().toLocaleDateString("sv")}.csv`;
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(link.href), 60000);
+    toast(`${r.count.toLocaleString("en")} card${r.count === 1 ? "" : "s"} in the file`);
+  } finally { b.disabled = false; }
 }
 
 // ---- what can I build: pick a commander you own, the PC builds from your free cards. Nothing is saved until you press Save.
@@ -950,6 +966,8 @@ app.addEventListener("click", async (e) => {
     for (const x of app.querySelectorAll("[data-colour]")) x.setAttribute("aria-pressed", x.dataset.colour === f.colour);
     return seek();
   }
+  const save = e.target.closest("#download");
+  if (save) return download(save).catch(fail);
   const binder = e.target.closest("[data-binder]");
   if (binder) {  // press it again for all your cards
     find.binder = find.binder === binder.dataset.binder ? "" : binder.dataset.binder;

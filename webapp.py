@@ -526,12 +526,23 @@ class Decks:
                             commander=card.get("name") or "", bracket=self.bracket(found.get(d["deck_id"])), colours=deckrules.colour_identity(*(r[0] for r in rows))))
         return out
 
+    def _filter(self, ask, binders):
+        """What the My cards page asks for, as a filter for CollectionStore."""
+        return dict(collection_id=next((b["id"] for b in binders if str(b["id"]) == ask.get("binder")), None), search=ask.get("search", "")[:100],
+                    colour=ask.get("colour") if ask.get("colour") in COLOURS else None, type=ask.get("type") if ask.get("type") in TYPES else None,
+                    spare=ask.get("show") == "spare", in_decks=ask.get("show") == "decks")
+
+    def download(self, ask):
+        """The cards that the My cards page shows, all of them, as a ManaBox CSV file."""
+        store = CollectionStore(self.db)
+        rows = store.rows(store.query_ids(self._filter(ask, self.binders()), "name"))
+        return dict(csv=store.manabox_csv(rows), count=sum(r["quantity"] for r in rows))
+
     def collection(self, ask):
         """Your cards, searched and sorted like on the PC, SOME at a time; and which decks each one is in."""
         store = CollectionStore(self.db)
         binders = self.binders()
-        f = dict(collection_id=next((b["id"] for b in binders if str(b["id"]) == ask.get("binder")), None), search=ask.get("search", "")[:100], colour=ask.get("colour") if ask.get("colour") in COLOURS else None,
-                 type=ask.get("type") if ask.get("type") in TYPES else None, spare=ask.get("show") == "spare", in_decks=ask.get("show") == "decks")
+        f = self._filter(ask, binders)
         start = int(ask["from"]) if re.fullmatch(r"[0-9]{1,6}", ask.get("from", "")) else 0
         ids, total = store.query_ids(f, ask.get("sort"))[start:start + SOME], store.summary(f)
         decks = {}
@@ -890,7 +901,7 @@ class Handler(SimpleHTTPRequestHandler):
                     return self.picture(db, m[2])
                 deck_id = int(m[3] or 0)
                 ask = {k: v[0] for k, v in parse_qs(urlsplit(self.path).query).items()}
-                make = dict(prices=lambda: dict(days=prices_age(), ready=True, job=JOBS.get(PRICES)), commanders=db.commanders, collection=lambda: db.collection(ask), find=lambda: db.find(ask), versions=lambda: db.versions(ask), decks=db.list, combos=db.combos, rules=db.rules, deck=lambda: db.deck(deck_id), tokens=lambda: db.tokens(deck_id), test=lambda: db.test(deck_id), jobs=lambda: db.jobs(deck_id)).get(m[2])
+                make = dict(prices=lambda: dict(days=prices_age(), ready=True, job=JOBS.get(PRICES)), commanders=db.commanders, collection=lambda: db.collection(ask), download=lambda: db.download(ask), find=lambda: db.find(ask), versions=lambda: db.versions(ask), decks=db.list, combos=db.combos, rules=db.rules, deck=lambda: db.deck(deck_id), tokens=lambda: db.tokens(deck_id), test=lambda: db.test(deck_id), jobs=lambda: db.jobs(deck_id)).get(m[2])
                 data = make and make()
             finally:
                 db.close()

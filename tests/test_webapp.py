@@ -2,6 +2,7 @@
 
     python -m unittest tests.test_webapp
 """
+import io
 import os
 import sys
 import tempfile
@@ -175,6 +176,10 @@ class WebAppTests(unittest.TestCase):
             got = db.collection(dict(binder=str(red)))
             self.assertEqual([(c["name"], c["binder"]) for c in got["cards"]], [("Beta", "Red box")])
             self.assertEqual([b["count"] for b in got["binders"]], [webapp.SOME + 3, 1])  # the empty one is left out
+            file = db.download(dict(binder=str(red)))  # what you see is what is in the file, and it can be read back
+            back = webapp.CollectionStore(db.db).parse_manabox(io.StringIO(file["csv"], newline=""))
+            self.assertEqual((file["count"], [(r["row"]["name"], r["row"]["binder name"], r["quantity"]) for r in back]), (1, [("Beta", "Red box", 1)]))
+            self.assertEqual(db.download({})["count"], webapp.SOME + 4)  # not only the first page
             self.assertEqual(db.collection(dict(binder="99"))["count"], webapp.SOME + 4)  # a binder that is gone: all cards
             db.close()
 

@@ -6,6 +6,7 @@ Built for 10,000-50,000 cards: browsing returns just the ordered lot ids (one fa
 query), and full rows are fetched only for the ones on screen.
 """
 import csv
+import io
 import os
 import re
 import sqlite3
@@ -29,7 +30,7 @@ CONDITION_LABELS = {"mint": "Mint", "near_mint": "Near Mint", "lightly_played": 
                     "moderately_played": "Moderately Played", "heavily_played": "Heavily Played", "damaged": "Damaged"}
 
 MANABOX_HEADER = ["Name", "Set code", "Set name", "Collector number", "Foil", "Rarity", "Quantity",
-                  "Scryfall ID", "Purchase price", "Condition", "Language", "Purchase price currency"]
+                  "Scryfall ID", "Purchase price", "Condition", "Language", "Purchase price currency", "Binder Name"]
 
 
 class CollectionStore:
@@ -151,6 +152,20 @@ class CollectionStore:
 
     # ---- export ---------------------------------------------------------------------
 
+    @staticmethod
+    def manabox_csv(rows):
+        """These lots (from rows) as the text of a ManaBox CSV file."""
+        out = io.StringIO(newline="")
+        w = csv.writer(out)
+        w.writerow(MANABOX_HEADER)
+        for r in rows:
+            w.writerow([r["card_name"], r["set_code"].upper(), r.get("set_name") or "", r["collector_number"],
+                        "normal" if r["finish"] == "nonfoil" else r["finish"], r.get("rarity") or "",
+                        r["quantity"], r["scryfall_id"],
+                        "" if r["purchase_price"] is None else f"{r['purchase_price']:.2f}",
+                        r["condition"], r["language"], r["purchase_currency"] or "", r["collection_name"]])
+        return out.getvalue()
+
     def export(self, collection_id, folder, name=None):
         """Write the collection as a ManaBox CSV and a plain decklist. Returns both paths."""
         os.makedirs(folder, exist_ok=True)
@@ -160,14 +175,7 @@ class CollectionStore:
         csv_path = os.path.join(folder, f"{safe}_{stamp}_manabox.csv")
         txt_path = os.path.join(folder, f"{safe}_{stamp}_list.txt")
         with open(csv_path, "w", newline="", encoding="utf-8") as fh:
-            w = csv.writer(fh)
-            w.writerow(MANABOX_HEADER)
-            for r in rows:
-                w.writerow([r["card_name"], r["set_code"].upper(), r.get("set_name") or "", r["collector_number"],
-                            "normal" if r["finish"] == "nonfoil" else r["finish"], r.get("rarity") or "",
-                            r["quantity"], r["scryfall_id"],
-                            "" if r["purchase_price"] is None else f"{r['purchase_price']:.2f}",
-                            r["condition"], r["language"], r["purchase_currency"] or ""])
+            fh.write(self.manabox_csv(rows))
         with open(txt_path, "w", encoding="utf-8") as fh:
             for r in rows:
                 tag = {"foil": " *F*", "etched": " *E*"}.get(r["finish"], "")

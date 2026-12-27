@@ -70,7 +70,7 @@ class OnlineTests(unittest.TestCase):
         db = online.UserDB(online.cards_of(1))
         db.create_deck("Ann's secret deck")
         db.close()
-        for path in ("/api/decks", "/api/deck/1", "/api/collection", "/api/rules", "/api/tokens/1", "/api/me"):
+        for path in ("/api/decks", "/api/deck/1", "/api/collection", "/api/download", "/api/rules", "/api/tokens/1", "/api/me"):
             for nobody in ("", "in=nope"):
                 self.assertEqual(self.ask(path, cookie=nobody)[0], 401, path)
         self.assertEqual([d["name"] for d in self.ask("/api/decks", cookie=a)[1]], ["Ann's secret deck"])
