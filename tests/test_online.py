@@ -117,6 +117,8 @@ class OnlineTests(unittest.TestCase):
         self.assertEqual(do("cards", do="set", item=item, was=5, qty=1)[0], 409)  # an old page
         self.assertEqual(do("cards", do="set", item=item, was=2, qty=1)[0], 200)
         self.assertEqual(mine(), {"Sol Ring": (1, 1)})
+        self.assertEqual([do("wish", do="add", id=ring["id"], qty=2)[0], do("wish", do="set", id=ring["id"], was=9, qty=0)[0]], [200, 409])
+        self.assertEqual([[(c["name"], c["qty"]) for c in self.ask("/api/wishes", cookie=x)[1]["cards"]] for x in (a, b)], [[("Sol Ring", 2)], []])
 
         status, made = do("decks", do="new", name="Elves", list="Commander\n1 Marwyn, the Nurturer\nDeck\n1 Sol Ring\n3 Forest\n1 Not A Real Card", own=True)
         self.assertEqual((status, made["unknown"]), (200, ["Not A Real Card"]))
