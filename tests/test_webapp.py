@@ -175,12 +175,49 @@ class WebAppTests(unittest.TestCase):
             db = webapp.Decks(path)
             got = db.collection(dict(binder=str(red)))
             self.assertEqual([(c["name"], c["binder"]) for c in got["cards"]], [("Beta", "Red box")])
-            self.assertEqual([b["count"] for b in got["binders"]], [webapp.SOME + 3, 1])  # the empty one is left out
+            self.assertEqual([b["count"] for b in got["binders"]], [webapp.SOME + 3, 1, 0])
             file = db.download(dict(binder=str(red)))  # what you see is what is in the file, and it can be read back
             back = webapp.CollectionStore(db.db).parse_manabox(io.StringIO(file["csv"], newline=""))
             self.assertEqual((file["count"], [(r["row"]["name"], r["row"]["binder name"], r["quantity"]) for r in back]), (1, [("Beta", "Red box", 1)]))
             self.assertEqual(db.download({})["count"], webapp.SOME + 4)  # not only the first page
             self.assertEqual(db.collection(dict(binder="99"))["count"], webapp.SOME + 4)  # a binder that is gone: all cards
+            db.close()
+
+    def test_binders_never_lose_a_card_or_a_deck_link(self):
+        with tempfile.TemporaryDirectory() as d, mock.patch("userdb.BACKUP_DIR", os.path.join(d, "backups")):
+            path = os.path.join(d, "u.db")
+            db = webapp.UserDB(path)
+            db.attach_cards_db()
+            ids = [r[0] for r in db.conn.execute("SELECT id FROM scry.cards WHERE set_code = 'dsk' ORDER BY id LIMIT 3")]
+            lots = [db.add_card(i, f"Card {n}", "dsk", str(n), quantity=2) for n, i in enumerate(ids)]
+            deck = db.create_deck("One")
+            db.add_deck_card(deck, "Card 0", scryfall_id=ids[0], collection_item_id=lots[0])
+            main = db.default_collection_id()
+            state = lambda: ([tuple(r) for r in db.conn.execute("SELECT card_name, collection_id, quantity FROM collection_items ORDER BY card_name, id")],  # noqa: E731
+                             [r["collection_item_id"] for r in db.deck_cards(deck)])
+            before = state()
+            say = lambda **s: webapp.act(path, "binders", 0, s)  # noqa: E731
+            red = say(do="new", name=" Red  box ")["id"]
+            with self.assertRaises(webapp.UserDBError):
+                say(do="new", name="red box")
+            for bad in (dict(to=red, items=[]), dict(to=red, items=[lots[0], "2"]), dict(to=red, items=[lots[0], 999]), dict(to=99, items=[lots[0]])):
+                with self.assertRaises((ValueError, webapp.UserDBError)):
+                    say(do="move", **bad)
+            self.assertEqual(state(), before)  # all or nothing
+            r = say(do="move", to=red, items=[*lots[:2], lots[0]])
+            self.assertEqual((r, state()[0][0][1]), (dict(moved=4, undo=[dict(to=main, items=lots[:2])]), red))
+            say(do="move", **r["undo"][0])
+            self.assertEqual(state(), before)
+            say(do="move", to=red, items=lots[:1])
+            self.assertEqual(say(do="move", to=red, items=lots[:1])["moved"], 0)
+            db.add_card(ids[0], "Card 0", "dsk", "0", quantity=1)  # the same card in both places
+            say(do="rename", id=red, name="Reds")
+            with self.assertRaises(webapp.UserDBError):
+                say(do="delete", id=main)
+            say(do="delete", id=red)
+            after = state()
+            self.assertEqual(after[0], [("Card 0", main, 3), ("Card 1", main, 2), ("Card 2", main, 2)])
+            self.assertEqual(db.item(after[1][0])["card_name"], "Card 0")  # the deck still has it
             db.close()
 
     def test_the_wishlist_is_kept_checked_and_seen_by_sync(self):

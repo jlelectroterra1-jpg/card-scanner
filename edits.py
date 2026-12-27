@@ -96,6 +96,36 @@ def cards(db, store, said):
     return None
 
 
+def binders(db, said):
+    """Your binders (collections in the database): make, rename or remove one, or move cards. No card is ever lost, and cards stay in their decks."""
+    do = said.get("do")
+    if do == "new":
+        return dict(id=db.create_collection(str(said.get("name") or ""), kind="binder"))
+    if do == "rename":
+        return dict(name=db.rename_collection(_count(said.get("id"), 1, 10**9), str(said.get("name") or "")))
+    if do == "delete":  # its cards go to the main one
+        binder = _count(said.get("id"), 1, 10**9)
+        db.backup("before-binder")
+        db.delete_collection(binder, "move", db.default_collection_id())
+        return {}
+    if do == "move":
+        to, items = _count(said.get("to"), 1, 10**9), said["items"]
+        if not isinstance(items, list) or not 0 < len(items) <= 20000:
+            raise ValueError("not a list of cards")
+        was = {i: db.item(_count(i, 1, 10**9)) for i in items}
+        if None in was.values():
+            raise UserDBError("this page is old. Press Refresh first")
+        move = [i for i, r in was.items() if r["collection_id"] != to]
+        if len(move) > 60:
+            db.backup("before-move")
+        lots, undo = db.move_items(move, to), {}
+        for i in move:
+            undo.setdefault(was[i]["collection_id"], []).append(i)
+        # cards that joined the same card already there can't be told apart any more: no Undo then
+        return dict(moved=sum(was[i]["quantity"] for i in move), undo=[dict(to=k, items=v) for k, v in undo.items()] if lots == move else [])
+    return None
+
+
 WISHES = 500  # different cards on a wishlist
 
 

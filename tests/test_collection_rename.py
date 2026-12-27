@@ -80,7 +80,7 @@ class RenameTests(unittest.TestCase):
         b = self.db.create_collection("Box 1")
         with self.assertRaises(UserDBError) as e:
             self.db.rename_collection(b, "trade binder")  # case doesn't matter
-        self.assertIn('already a collection called "Trade Binder"', str(e.exception))
+        self.assertIn('already a binder called "Trade Binder"', str(e.exception))
         with self.assertRaises(UserDBError):
             self.db.create_collection("TRADE BINDER")
         self.assertEqual(self.db.rename_collection(a, "Trade binder"), "Trade binder")  # its own name, new case: fine

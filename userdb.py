@@ -364,7 +364,7 @@ class UserDB:
         """Trim and collapse spaces; refuse blank names."""
         name = " ".join((name or "").split())
         if not name:
-            raise UserDBError("A collection needs a name")
+            raise UserDBError("A binder needs a name")
         if len(name) > 60:
             raise UserDBError("That name is too long (60 characters at most)")
         return name
@@ -373,7 +373,7 @@ class UserDB:
         other = c.execute("SELECT id, name FROM collections WHERE name = ? COLLATE NOCASE AND id IS NOT ?",
                           (name, collection_id)).fetchone()
         if other is not None:
-            raise UserDBError(f'There is already a collection called "{other["name"]}" - pick another name')
+            raise UserDBError(f'There is already a binder called "{other["name"]}" - pick another name')
 
     def create_collection(self, name, kind="collection", notes=None):
         name = self.clean_collection_name(name)

@@ -76,7 +76,7 @@ class OnlineTests(unittest.TestCase):
         self.assertEqual([d["name"] for d in self.ask("/api/decks", cookie=a)[1]], ["Ann's secret deck"])
         self.assertEqual(self.ask("/api/decks", cookie=b)[1], [])
         self.assertEqual(self.ask("/api/deck/1", cookie=b)[0], 404)
-        for what in ("delete", "decks", "cards", "wish", "scan", "build", "swap"):
+        for what in ("delete", "decks", "cards", "wish", "binders", "scan", "build", "swap"):
             self.assertEqual(self.ask(f"/api/{what}/1", dict(do="apart", name="Ann's secret deck"))[0], 401, what)
         self.assertEqual(self.ask("/api/delete/1", dict(do="apart", name="Ann's secret deck"), b)[0], 409)
         self.assertEqual(self.ask("/api/phones/1", dict(do="code"), a)[0], 404)
@@ -117,6 +117,8 @@ class OnlineTests(unittest.TestCase):
         self.assertEqual(do("cards", do="set", item=item, was=5, qty=1)[0], 409)  # an old page
         self.assertEqual(do("cards", do="set", item=item, was=2, qty=1)[0], 200)
         self.assertEqual(mine(), {"Sol Ring": (1, 1)})
+        self.assertEqual(do("binders", do="new", name="Red box")[0], 200)
+        self.assertEqual([[b["name"] for b in self.ask("/api/collection", cookie=x)[1]["binders"]] for x in (a, b)], [["Main Collection", "Red box"], ["Main Collection"]])
         self.assertEqual([do("wish", do="add", id=ring["id"], qty=2)[0], do("wish", do="set", id=ring["id"], was=9, qty=0)[0]], [200, 409])
         self.assertEqual([[(c["name"], c["qty"]) for c in self.ask("/api/wishes", cookie=x)[1]["cards"]] for x in (a, b)], [[("Sol Ring", 2)], []])
 

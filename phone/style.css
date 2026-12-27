@@ -75,6 +75,13 @@ button { font: inherit; color: inherit; background: none; border: 0; cursor: poi
 #binders .art { flex: none; width: 150px; height: 88px; aspect-ratio: auto; padding: 8px 10px; border: 0; color: inherit; text-align: left; font: inherit; align-items: stretch; }
 #binders .art > b { font-size: 16px; }
 #binders [aria-pressed=true] { outline: 3px solid var(--gold); }
+#binders .new { width: 72px; display: grid; place-items: center; place-content: center; gap: 4px; background: var(--card); }
+#binderform > * { margin-bottom: 14px; } #binderform summary { cursor: pointer; font-weight: 700; min-height: 30px; }
+#moving { position: sticky; bottom: calc(var(--bar) + 10px); z-index: 1; border: 2px solid var(--gold); box-shadow: 0 8px 30px #000a; }
+#moving[hidden] { display: none; } #moving p { margin: 0 0 10px; }
+#moving .go { flex: 1; min-height: 46px; } #moving .pill { background: var(--line); }
+#mine .pic[aria-pressed=true] { outline: 3px solid var(--gold); outline-offset: 2px; border-radius: 8px; }
+#mine .pic[aria-pressed=false] img { opacity: .6; }
 .idea { margin-top: 14px; }
 .idea .chip { margin-bottom: 8px; }
 .idea .choices { margin: 14px 0; }

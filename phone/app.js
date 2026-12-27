@@ -8,7 +8,7 @@ const TYPES = { Land: ["Lands", "#b89b6c"], Creature: ["Creatures", "#4fb477"], 
   Battle: ["Battles", "#ff9d5c"], Other: ["Other", "#5b6478"] };
 
 // Simple line pictures.
-const ICONS = { decks: "M12 3 3 8l9 5 9-5zM3 12l9 5 9-5M3 16l9 5 9-5", star: "m12 3 2.8 5.8 6.2.9-4.5 4.4 1 6.3L12 17.4 6.5 20.4l1-6.3L3 9.7l6.2-.9z",
+const ICONS = { binder: "M6 3h13v18H6zM6 3v18M10 3v18M3 7h4M3 12h4M3 17h4", decks: "M12 3 3 8l9 5 9-5zM3 12l9 5 9-5M3 16l9 5 9-5", star: "m12 3 2.8 5.8 6.2.9-4.5 4.4 1 6.3L12 17.4 6.5 20.4l1-6.3L3 9.7l6.2-.9z",
   swap: "M4 8h15l-4-4M20 16H5l4 4", yes: "m4 12.5 5.5 5.5L20 7", no: "M5 5l14 14M19 5 5 19", right: "M4 12h16m-6-6 6 6-6 6", back: "M20 12H4m6-6-6 6 6 6",
   why: "M8.5 8.5a3.5 3.5 0 1 1 5 3.2c-1 .6-1.5 1.3-1.5 2.8M12 18.5v.2", saved: "M4 4h13l3 3v13H4zM8 4v5h7V4M8 20v-6h8v6", phone: "M7 2h10v20H7zM11 18.5h2",
   chart: "M4 20V10M10 20V4M16 20v-7M21 20H3", cards: "M4 5h11v15H4zM8 5V2h12v15h-5", down: "M12 4v16m-6-6 6 6 6-6", warn: "M12 3 2 20h20zM12 10v5M12 17.5v.2",
@@ -82,26 +82,85 @@ const choose = (key, name, options) => `<select data-find="${key}" aria-label="$
   `<option value="${v}" ${find[key] === v ? "selected" : ""}>${says}</option>`).join("")}</select>`;
 const searchBox = (f, says) => `<label class="find">${icon("search")}<input type="search" data-find="search" value="${esc(f.search)}" placeholder="${says}" aria-label="${says}" autocomplete="off" autocorrect="off" enterkeyhint="search"></label>
   <div class="colours">${Object.entries(PIPS).map(([c, [name, colour]]) => `<button data-colour="${c}" aria-label="${name}" aria-pressed="${f.colour === c}" style="background:${colour}">${c === "M" ? "" : c}</button>`).join("")}</div>`;
-const cardsPage = () => `<div class="top"><h1>My cards</h1><a class="pill" href="#/add">${icon("plus")}Add</a>${refresh}</div>
-  <div id="binders" role="group" aria-label="Binders" hidden></div>
+const cardsPage = () => { picked = null; return `<div class="top"><h1>My cards</h1><a class="pill" href="#/add">${icon("plus")}Add</a>${refresh}</div>
+  <div id="binders" role="group" aria-label="Binders" hidden></div><div id="binderform"></div>
   ${searchBox(find, "Find a card")}
   <div class="choices">${choose("show", "Show", [["", "All cards"], ["spare", "Free cards"], ["decks", "In a deck"]])}${
     choose("type", "Type", [["", "All types"], ...Object.entries(TYPES).filter(([t]) => t !== "Other").map(([t, [name]]) => [t, name])])}${
     choose("sort", "Sort", [["value", "Top value"], ["name", "A to Z"], ["added", "Newest"]])}</div>
-  <p class="count" id="found" role="status"></p><p class="count two"><a class="pill" href="#/sets">${icon("chart")}Sets</a><a class="pill" href="#/trade">${icon("swap")}Trade</a><a class="pill" href="#/wishlist">${icon("star")}Wishlist</a><button class="pill" id="download" hidden></button></p><div class="cards" id="mine"></div><button class="plain" id="more" hidden>${icon("down")}Show more</button>`;
-function drawBinders(all) {  // one binder is the same as all your cards
+  <p class="count" id="found" role="status"></p><p class="count two"><a class="pill" href="#/sets">${icon("chart")}Sets</a><a class="pill" href="#/trade">${icon("swap")}Trade</a><a class="pill" href="#/wishlist">${icon("star")}Wishlist</a><button class="pill" data-pick aria-pressed="false">${icon("binder")}Move</button><button class="pill" id="download" hidden>${icon("down")}Download</button></p><div class="cards" id="mine"></div><button class="plain" id="more" hidden>${icon("down")}Show more</button><section class="panel" id="moving" hidden></section>`; };
+let binders = [], picked = null, goal = "";  // picked: the cards you tapped to move, or null when you are not moving; goal: the binder they go to
+function drawBinders(all) {
+  binders = all;
   const box = document.getElementById("binders"), at = box.scrollLeft;
-  box.hidden = all.length < 2;
+  box.hidden = all.length < 2 && !all[0]?.count;
   if (!all.some((b) => `${b.id}` === find.binder)) find.binder = "";
-  box.innerHTML = all.map((b) => `<button class="art" data-binder="${b.id}" aria-pressed="${`${b.id}` === find.binder}" style="${art(b.art)}"><b>${esc(b.name)}</b>
+  box.innerHTML = `<button class="art new" data-newbinder>${icon("plus")}<b>New</b></button>` + all.map((b) => `<button class="art" data-binder="${b.id}" aria-pressed="${`${b.id}` === find.binder}" style="${art(b.art)}"><b>${esc(b.name)}</b>
     <span class="line"><span>${b.count.toLocaleString("en")}</span><span class="gold">${esc(b.value)}</span></span></button>`).join("");
   box.scrollLeft = at;
+  drawForm();
+  drawMoving();
 }
+function drawForm(fresh) {  // the name of a new binder, or of the one you pressed
+  const b = binders.find((x) => `${x.id}` === find.binder), box = document.getElementById("binderform");
+  box.innerHTML = fresh ? `<form class="panel say" data-of=""><label for="bindername">${icon("binder")}New binder</label><input id="bindername" name="called" maxlength="60" placeholder="Name" autocomplete="off" required><button class="go">${icon("yes")}Make it</button></form>`
+    : b ? `<details class="panel"><summary>${icon("edit")}Change this binder</summary><form class="say" data-of="${b.id}"><label for="bindername">Name</label><input id="bindername" name="called" maxlength="60" value="${esc(b.name)}" autocomplete="off" required><button class="go">${icon("yes")}Save the name</button></form>
+      ${b.main ? "" : `<button class="plain" data-nobinder="${b.id}">${icon("bin")}Remove the binder</button><p class="soft">Its cards go to ${esc(binders.find((x) => x.main).name)}.</p>`}</details>` : "";
+  if (fresh) document.getElementById("bindername").focus();
+}
+const binderList = (at) => binders.map((b) => `<option value="${b.id}" ${`${b.id}` === `${at}` ? "selected" : ""}>${esc(b.name)}</option>`).join("");
+function drawMoving() {
+  const box = document.getElementById("moving");
+  box.hidden = !picked;
+  app.querySelector("[data-pick]").setAttribute("aria-pressed", !!picked);
+  for (const x of document.querySelectorAll("#mine .pic")) if (picked) x.setAttribute("aria-pressed", picked.has(+x.dataset.item)); else x.removeAttribute("aria-pressed");
+  if (!picked) return;
+  box.innerHTML = `<p class="count" role="status">${picked.size ? `<b>${picked.size.toLocaleString("en")}</b> picked` : "Tap the cards to move"}</p>
+    <div class="choices"><select id="goal" aria-label="Move to"><option value="">Move to…</option>${binderList(goal)}</select><button class="go" data-move ${picked.size && goal ? "" : "disabled"}>${icon("yes")}Move</button></div>
+    <div class="count two"><button class="pill" data-pickall>${icon("cards")}Pick all of these</button><button class="pill" data-pick>${icon("no")}Stop</button></div>`;
+}
+async function moveCards(items, to) {
+  const name = binders.find((b) => `${b.id}` === `${to}`).name, { moved, undo } = await change("binders", 0, { do: "move", items, to: +to });
+  picked = null;
+  await look();
+  toast(moved ? `${moved.toLocaleString("en")} card${moved === 1 ? "" : "s"} moved to ${name}` : `Already in ${name}`, undo.length && "Undo", async () => {
+    try { for (const u of undo) await change("binders", 0, { do: "move", ...u }); toast("Undone"); if (location.hash === "#/cards") await look(); } catch (err) { fail(err); }
+  });
+}
+app.addEventListener("click", async (e) => {
+  const b = e.target.closest("[data-newbinder], [data-nobinder], [data-pick], [data-pickall], [data-move]");
+  if (!b) return;
+  if ("newbinder" in b.dataset) return drawForm(true);
+  if ("pick" in b.dataset) { picked = picked ? null : new Set(); goal = ""; return drawMoving(); }
+  b.disabled = true;
+  try {
+    if ("move" in b.dataset) return await moveCards([...picked], goal);
+    if ("pickall" in b.dataset) { (await get(`/api/collection?${new URLSearchParams({ ...find, ids: 1 })}`)).ids.forEach((i) => picked?.add(i)); return drawMoving(); }
+    await change("binders", 0, { do: "delete", id: +b.dataset.nobinder });
+    find.binder = "";
+    await look();
+    toast("Binder removed. You still have all the cards.");
+  } catch (err) { b.disabled = false; fail(err); }
+});
+app.addEventListener("change", (e) => { if (e.target.id === "goal") { goal = e.target.value; drawMoving(); } });
+app.addEventListener("submit", async (e) => {
+  const id = e.target.dataset.of;
+  if (id === undefined) return;
+  e.preventDefault();
+  const b = e.target.querySelector("button"), name = e.target.elements.called.value;
+  b.disabled = true;
+  try {
+    const made = await change("binders", 0, id ? { do: "rename", id: +id, name } : { do: "new", name });
+    if (!id) [find.binder, picked, goal] = ["", picked || new Set(), `${made.id}`];  // now fill it
+    await look();
+    if (id) toast("Name saved");  // for a new one the bar with Move says what to do
+  } catch (err) { b.disabled = false; fail(err); }
+});
 const ownTile = (c) => {
   const where = c.decks.length ? `In ${c.decks.join(", ")}${c.free ? ` · ${c.free} free` : ""}` : "Free";
   return picture(pictureOf(c.id), c.name, `${esc(c.name.split(" // ")[0])}<br><span class="gold">${esc(c.price)}</span><br><span class="${c.free ? "have" : "soft"}">${esc(where)}</span>`,
     (c.qty > 1 ? `<span class="badge">×${c.qty}</span>` : "") + (c.finish === "nonfoil" ? "" : `<span class="badge gc">${c.finish === "foil" ? "Foil" : "Etched"}</span>`))
-    .replace("data-name=", `data-item="${c.item}" data-qty="${c.qty}" data-where="${esc(`${c.set}. ${c.binder ? `Binder: ${c.binder}. ` : ""}${where}`)}" data-name=`);
+    .replace("data-name=", `data-item="${c.item}" data-qty="${c.qty}" data-box="${esc(c.binder)}" data-where="${esc(`${c.set}. ${c.binder ? `Binder: ${c.binder}. ` : ""}${where}`)}" data-name=`);
 };
 async function look(more) {
   const now = ++looked, box = document.getElementById("mine"), from = more ? box.children.length : 0;
@@ -110,10 +169,9 @@ async function look(more) {
   if (!more) drawBinders(r.binders);
   const html = r.cards.map(ownTile).join("");
   if (more) box.insertAdjacentHTML("beforeend", html); else box.innerHTML = html;
+  drawMoving();
   document.getElementById("found").innerHTML = r.count ? `<b>${r.count.toLocaleString("en")}</b> card${r.count === 1 ? "" : "s"} <span class="gold">${esc(r.value)}</span>` : "No cards found";
-  const all = !find.search.trim() && !find.colour && !find.type && !find.show && !find.binder, file = document.getElementById("download");
-  file.hidden = !r.count;
-  file.innerHTML = `${icon("down")}Download ${all ? "my collection" : "these cards"}`;
+  document.getElementById("download").hidden = !r.count;
   document.getElementById("more").hidden = !r.cards.length || box.children.length >= r.lots;
 }
 
@@ -451,7 +509,7 @@ function editBar(card) {  // under a card you have, or one in a deck
     editBox(`${stepper(card.qty)}<button class="go" data-edit="set" disabled>${icon("yes")}Save</button>${editButton("wishtrade", "swap", "Put in my trade")}${editButton("unwish", "no", "Take off the list")}`);
   } else if (card.item) {
     chosen = { item: +card.item, was: +card.qty, qty: +card.qty, name: card.name };
-    editBox(`<p class="soft">How many do you have?</p>${stepper(card.qty)}<button class="go" data-edit="set" disabled>${icon("yes")}Save</button>`);
+    editBox(`<p class="soft">How many do you have?</p>${stepper(card.qty)}<button class="go" data-edit="set" disabled>${icon("yes")}Save</button>${card.box ? `<div class="choices"><select id="box" aria-label="Binder">${binderList(binders.find((b) => b.name === card.box)?.id)}</select></div>` : ""}`);
   } else if (card.in) {
     chosen = { id: card.in, name: card.name };
     editBox(("lead" in card ? editButton("lead", "star", "Make it the commander") : "") + editButton("out", "no", "Take out of the deck"));
@@ -547,7 +605,10 @@ app.addEventListener("input", (e) => {
   clearTimeout(typing);
   typing = setTimeout(() => document.getElementById("hits") && hunt().catch(fail), 250);
 });
-big.addEventListener("change", (e) => { if (e.target.id === "version") drawVersion(); });
+big.addEventListener("change", (e) => {
+  if (e.target.id === "version") drawVersion();
+  if (e.target.id === "box") { big.close(); moveCards([chosen.item], e.target.value).catch(fail); }
+});
 app.addEventListener("change", async (e) => {  // a ManaBox file: say what is in it first
   if (e.target.id !== "file" || !e.target.files[0]) return;
   const box = document.getElementById("filed");
@@ -1141,6 +1202,11 @@ app.addEventListener("click", async (e) => {
   if (k) { k.disabled = true; return (k.dataset.check ? pressCheck(k) : pressPrint(k)).catch((err) => { k.disabled = false; fail(err); }); }
   if (s) { s.disabled = true; return pressScan(s).catch((err) => { s.disabled = false; fail(err); }); }
   if (t) { t.disabled = true; return pressTest(t).catch(fail).finally(() => { if (t.isConnected) t.disabled = false; }); }
+  if (pic && picked && pic.dataset.item) {
+    const i = +pic.dataset.item;
+    if (!picked.delete(i)) picked.add(i);
+    return drawMoving();
+  }
   if (pic) {
     e.preventDefault();  // a picture inside a swap's label must not tick it
     const mine = able() && deckId() && !pic.dataset.by && !pic.closest(".swap") && cuts.has(pic.dataset.name);

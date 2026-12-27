@@ -272,6 +272,8 @@ def act(path, what, deck_id, said):
             return dict(added=add_scanned(db, scanned(said)))
         if what == "cards":
             return edits.cards(db, store, said)
+        if what == "binders":
+            return edits.binders(db, said)
         if what == "wish":
             return edits.wish(db, store, said)
         if what == "decks":
@@ -541,10 +543,12 @@ class Decks:
         return dict(csv=store.manabox_csv(rows), count=sum(r["quantity"] for r in rows))
 
     def collection(self, ask):
-        """Your cards, searched and sorted like on the PC, SOME at a time; and which decks each one is in."""
+        """Your cards, searched and sorted like on the PC, SOME at a time; and which decks each one is in. ids: only the numbers, but of all of them."""
         store = CollectionStore(self.db)
         binders = self.binders()
         f = self._filter(ask, binders)
+        if ask.get("ids"):
+            return dict(ids=store.query_ids(f))
         start = int(ask["from"]) if re.fullmatch(r"[0-9]{1,6}", ask.get("from", "")) else 0
         ids, total = store.query_ids(f, ask.get("sort"))[start:start + SOME], store.summary(f)
         decks = {}
@@ -558,11 +562,11 @@ class Decks:
             free=max(0, r["quantity"] - sum(n for _, n in decks.get(r["id"], [])))) for r in store.rows(ids)])
 
     def binders(self):
-        """The places your cards are in, the fullest first, each with the picture of its most valuable card. Empty ones are left out."""
-        return [dict(id=r["id"], name=r["name"], count=r["n"], value=self.money(r["v"]), art=self.art(self.store.card(r["scryfall_id"])))
-                for r in self.db.conn.execute("""SELECT c.id, c.name, SUM(ci.quantity) AS n, SUM(ci.quantity * COALESCE(ci.market_price, 0)) AS v,
+        """The places your cards are in, the fullest first, each with the picture of its most valuable card."""
+        return [dict(id=r["id"], name=r["name"], main=bool(r["is_default"]), count=r["n"], value=self.money(r["v"]), art=self.art(self.store.card(r["scryfall_id"])))
+                for r in self.db.conn.execute("""SELECT c.id, c.name, c.is_default, COALESCE(SUM(ci.quantity), 0) AS n, COALESCE(SUM(ci.quantity * COALESCE(ci.market_price, 0)), 0) AS v,
                     (SELECT scryfall_id FROM collection_items WHERE collection_id = c.id AND quantity > 0 ORDER BY COALESCE(market_price, 0) DESC, id LIMIT 1) AS scryfall_id
-                    FROM collections c JOIN collection_items ci ON ci.collection_id = c.id AND ci.quantity > 0 GROUP BY c.id ORDER BY n DESC, c.name""")]
+                    FROM collections c LEFT JOIN collection_items ci ON ci.collection_id = c.id AND ci.quantity > 0 GROUP BY c.id ORDER BY n DESC, c.name""")]
 
     def sets(self):
         return [dict(code=s["code"], name=s["name"], date=s["date"], total=s["total"], have=s["have"], art=self.art(dict(image_normal=s["best"])))
