@@ -150,6 +150,32 @@ class CollectionStore:
                 s["by_rarity"][r[0] or "unknown"] = r[1]
         return s
 
+    # ---- set completion -------------------------------------------------------------
+    # A card counts once, however many versions of it the set has.
+
+    def sets(self):
+        """Every set: dict(code, name, date, total, have, best = the picture of your most valuable card in it)."""
+        mine = {}
+        for r in self.conn.execute("""SELECT s.set_code, s.name, s.image_normal FROM collection_items ci JOIN scry.cards s ON s.id = ci.scryfall_id
+                                      WHERE ci.quantity > 0 ORDER BY COALESCE(ci.market_price, 0) DESC, ci.id"""):
+            mine.setdefault(r["set_code"], dict(names=set(), best=r["image_normal"]))["names"].add(r["name"])
+        none = dict(names=(), best=None)
+        return [dict(code=r[0], name=r[1], date=r[2], total=r[3], have=len(mine.get(r[0], none)["names"]), best=mine.get(r[0], none)["best"])
+                for r in self.conn.execute("SELECT set_code, MAX(set_name), MIN(released_at), COUNT(DISTINCT name) FROM scry.cards GROUP BY set_code")]
+
+    def set_cards(self, code):
+        """The cards of a set in number order: dict(card = your version or else the plain one, qty, other = you have it from another set)."""
+        have = dict(self.conn.execute("SELECT scryfall_id, SUM(quantity) FROM collection_items WHERE quantity > 0 GROUP BY scryfall_id").fetchall())
+        owned, out = {r[0] for r in self.conn.execute("SELECT card_name FROM collection_items WHERE quantity > 0")}, {}
+        number = lambda c: (int(re.sub(r"\D", "", c["collector_number"] or "") or 0), c["collector_number"])  # noqa: E731
+        for c in sorted((dict(r) for r in self.conn.execute("SELECT * FROM scry.cards WHERE set_code = ?", (code,))), key=number):
+            x = out.setdefault(c["name"], dict(card=c, qty=0))
+            if c["id"] in have:
+                if not x["qty"]:
+                    x["card"] = c
+                x["qty"] += have[c["id"]]
+        return [dict(x, other=not x["qty"] and n in owned) for n, x in out.items()]
+
     # ---- export ---------------------------------------------------------------------
 
     @staticmethod

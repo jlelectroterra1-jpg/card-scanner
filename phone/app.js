@@ -1,4 +1,4 @@
-// Pages: #/ (all decks), #/cards (your collection), #/build (pick a commander), #/build/Name (the deck you could make), #/brackets, #/deck/7 (overview), #/deck/7/swaps, #/deck/7/cards, #/deck/7/tokens, #/deck/7/test, #/deck/7/check (scan your real deck again), #/deck/7/print, #/scan, #/add (a card to your collection), #/deck/7/add (to a deck), #/new-deck, #/website (matching with the website), #/phone (on the PC: let a phone in), #/join (on a phone that is not in yet). As a website (online.py): #/in signs you in, #/new/code makes your account, and what needs the PC (Claude, test games) is left out. The PC answers /api/...; a deck only changes when you press a button that says Swap.
+// Pages: #/ (all decks), #/cards (your collection), #/sets (how much of each set you have), #/sets/dsk (what is missing in it), #/build (pick a commander), #/build/Name (the deck you could make), #/brackets, #/deck/7 (overview), #/deck/7/swaps, #/deck/7/cards, #/deck/7/tokens, #/deck/7/test, #/deck/7/check (scan your real deck again), #/deck/7/print, #/scan, #/add (a card to your collection), #/deck/7/add (to a deck), #/new-deck, #/website (matching with the website), #/phone (on the PC: let a phone in), #/join (on a phone that is not in yet). As a website (online.py): #/in signs you in, #/new/code makes your account, and what needs the PC (Claude, test games) is left out. The PC answers /api/...; a deck only changes when you press a button that says Swap.
 const app = document.getElementById("app"), big = document.getElementById("big");
 const ONLINE = document.documentElement.classList.contains("online");  // the website: no PC behind it
 const pictureOf = (id) => !id ? "" : ONLINE ? `https://cards.scryfall.io/normal/front/${id[0]}/${id[1]}/${id}.jpg` : `/img/${id}`;
@@ -54,7 +54,7 @@ const nav = (links, on) => `<nav class="tabs">${links.map(([href, name, pic]) =>
 const PAGES = [["#/", "Decks", "decks"], ["#/cards", "Cards", "cards"], ["#/scan", "Scan", "scan"], ["#/build", "Build", "build"]];
 const outside = () => /^#\/(join|in|new)\b/.test(location.hash);  // not signed in or connected yet
 function drawBar() {
-  const at = location.hash, on = PAGES.slice(1).find(([href]) => at.replace("#/add", "#/cards").startsWith(href)) || PAGES[0], bar = document.getElementById("bar");
+  const at = location.hash, on = PAGES.slice(1).find(([href]) => at.replace(/^#\/(add|sets)\b/, "#/cards").startsWith(href)) || PAGES[0], bar = document.getElementById("bar");
   bar.hidden = outside();
   bar.innerHTML = PAGES.map((p) => `<a href="${p[0]}" ${p === on ? 'aria-current="page"' : ""}>${icon(p[2])}${p[1]}</a>`).join("");
 }
@@ -88,7 +88,7 @@ const cardsPage = () => `<div class="top"><h1>My cards</h1><a class="pill" href=
   <div class="choices">${choose("show", "Show", [["", "All cards"], ["spare", "Free cards"], ["decks", "In a deck"]])}${
     choose("type", "Type", [["", "All types"], ...Object.entries(TYPES).filter(([t]) => t !== "Other").map(([t, [name]]) => [t, name])])}${
     choose("sort", "Sort", [["value", "Top value"], ["name", "A to Z"], ["added", "Newest"]])}</div>
-  <p class="count" id="found" role="status"></p><p class="count"><button class="pill" id="download" hidden></button></p><div class="cards" id="mine"></div><button class="plain" id="more" hidden>${icon("down")}Show more</button>`;
+  <p class="count" id="found" role="status"></p><p class="count two"><a class="pill" href="#/sets">${icon("chart")}Sets</a><button class="pill" id="download" hidden></button></p><div class="cards" id="mine"></div><button class="plain" id="more" hidden>${icon("down")}Show more</button>`;
 function drawBinders(all) {  // one binder is the same as all your cards
   const box = document.getElementById("binders"), at = box.scrollLeft;
   box.hidden = all.length < 2;
@@ -129,6 +129,51 @@ async function download(b) {  // the cards you see, as a ManaBox file
     toast(`${r.count.toLocaleString("en")} card${r.count === 1 ? "" : "s"} in the file`);
   } finally { b.disabled = false; }
 }
+
+// ---- sets: how much of each one you have, and which cards are missing. It only looks.
+const setView = { search: "", sort: "have", show: "missing", some: 60 };
+let sets = [], oneSet = { cards: [] };
+const setPick = (key, name, options) => `<select data-set="${key}" aria-label="${name}">${options.map(([v, says]) => `<option value="${v}" ${setView[key] === v ? "selected" : ""}>${says}</option>`).join("")}</select>`;
+const part = (have, total) => `<span class="part"><i style="width:${have / total * 100}%"></i></span>`;
+const percent = (have, total) => have === total ? 100 : Math.min(99, Math.round(have / total * 100));  // 100% is only for all of them
+const moreButton = `<button class="plain" data-more hidden>${icon("down")}Show more</button>`;
+async function setsPage() {
+  sets = await get("/api/sets");
+  setView.some = 60;
+  return `<div class="top"><a class="refresh" href="#/cards" aria-label="Back">${icon("back")}</a><h1>Sets</h1></div>
+    <label class="find">${icon("search")}<input type="search" data-set="search" value="${esc(setView.search)}" placeholder="Find a set" aria-label="Find a set" autocomplete="off" autocorrect="off" enterkeyhint="search"></label>
+    <div class="choices gap-top">${setPick("sort", "Sort", [["have", "Most cards"], ["part", "Most complete"], ["date", "Newest"], ["name", "A to Z"]])}</div>
+    <p class="count" id="found" role="status"></p><div class="decks" id="sets"></div>${moreButton}`;
+}
+async function setPage(code) {
+  oneSet = await get(`/api/set?${new URLSearchParams({ code })}`);
+  setView.some = 60;
+  const have = oneSet.cards.filter((c) => c.qty).length, total = oneSet.cards.length;
+  return `<div class="top"><a class="refresh" href="#/sets" aria-label="Back">${icon("back")}</a><h1>${esc(oneSet.name || "Set not found")}</h1></div>
+    ${total ? `<section class="panel"><p class="count"><b>${percent(have, total)}%</b><br>${have} of ${total} cards</p>${part(have, total)}</section>
+    <div class="choices gap-top">${setPick("show", "Show", [["missing", `Missing (${total - have})`], ["have", `I have (${have})`], ["", `All (${total})`]])}</div>` : ""}
+    <p class="count" id="found" role="status"></p><div class="cards" id="setcards"></div>${moreButton}`;
+}
+function drawSets() {
+  const list = document.getElementById("sets"), box = list || document.getElementById("setcards"), words = setView.search.toLowerCase().trim();
+  if (!box) return;
+  const by = { have: (a, b) => b.have - a.have, part: (a, b) => b.have / b.total - a.have / a.total || b.have - a.have, date: (a, b) => b.date.localeCompare(a.date), name: (a, b) => a.name.localeCompare(b.name) }[setView.sort];
+  const found = list ? sets.filter((s) => words ? s.code === words || s.name.toLowerCase().includes(words) : s.have).sort(by)
+    : oneSet.cards.filter((c) => setView.show === "missing" ? !c.qty : setView.show === "have" ? c.qty : true);
+  box.innerHTML = found.slice(0, setView.some).map((x) => list
+    ? `<a class="art" href="#/sets/${esc(x.code)}" style="${art(x.art)}"><b>${esc(x.name)}</b><span class="line"><span>${x.have} of ${x.total}</span><span class="gold">${percent(x.have, x.total)}%</span></span>${part(x.have, x.total)}</a>`
+    : picture(pictureOf(x.id), x.name, `${esc(x.name.split(" // ")[0])}<br><span class="gold">${esc(x.price)}</span>${x.other ? '<br><span class="have">From another set</span>' : ""}`, x.qty > 1 ? `<span class="badge">×${x.qty}</span>` : "")
+      .replace('class="pic"', `class="pic ${x.qty ? "" : "missing"}" data-where="#${esc(x.number)}. ${x.qty ? `You have ${x.qty}` : x.other ? "You have it from another set" : "Missing"}"`)).join("");
+  document.getElementById("found").textContent = found.length ? "" : list ? words ? "No sets found" : "No cards yet" : !oneSet.cards.length ? "" : setView.show === "missing" ? "You have them all!" : "None yet";
+  app.querySelector("[data-more]").hidden = found.length <= setView.some;
+}
+app.addEventListener("input", (e) => {
+  const key = e.target.dataset.set;
+  if (!key) return;
+  [setView[key], setView.some] = [e.target.value, 60];
+  drawSets();
+});
+app.addEventListener("click", (e) => { if (e.target.closest("[data-more]")) { setView.some += 60; drawSets(); } });
 
 // ---- what can I build: pick a commander you own, the PC builds from your free cards. Nothing is saved until you press Save.
 const pick = { search: "", colour: "" };
@@ -898,6 +943,8 @@ async function show(stay) {
     else if (location.hash === "#/brackets") [html, title] = [await brackets(), "Brackets"];
     else if (location.hash === "#/scan") [html, title] = [await scan(), "Scan"];
     else if (location.hash === "#/cards") [html, title] = [cardsPage(), "My cards"];
+    else if (location.hash === "#/sets") [html, title] = [await setsPage(), "Sets"];
+    else if (location.hash.startsWith("#/sets/")) { html = await setPage(location.hash.slice(7)); title = oneSet.name || "Sets"; }
     else if (location.hash === "#/add") [html, title] = [addPage(), "Add cards"];
     else if (location.hash === "#/new-deck") [html, title] = [newDeckPage(), "New deck"];
     else if (id && tab === "add") [html, title] = [addPage((await get(`/api/deck/${id}`)).name), "Add cards"];
@@ -931,6 +978,7 @@ async function show(stay) {
   if (document.getElementById("hits")) hunt().catch(fail);
   if (document.getElementById("sheets")) drawSheets();
   watchPrices();
+  drawSets();
   if (location.hash === "#/cards") look().catch(fail);
   if (document.getElementById("leaders")) drawLeaders();
   if (document.getElementById("idea")) loadIdea().catch((e) => {

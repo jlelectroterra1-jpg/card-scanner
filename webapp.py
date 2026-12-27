@@ -562,6 +562,18 @@ class Decks:
                     (SELECT scryfall_id FROM collection_items WHERE collection_id = c.id AND quantity > 0 ORDER BY COALESCE(market_price, 0) DESC, id LIMIT 1) AS scryfall_id
                     FROM collections c JOIN collection_items ci ON ci.collection_id = c.id AND ci.quantity > 0 GROUP BY c.id ORDER BY n DESC, c.name""")]
 
+    def sets(self):
+        return [dict(code=s["code"], name=s["name"], date=s["date"], total=s["total"], have=s["have"], art=self.art(dict(image_normal=s["best"])))
+                for s in CollectionStore(self.db).sets()]
+
+    def set(self, ask):
+        cards, out = CollectionStore(self.db).set_cards(ask.get("code", "")[:10].lower()), []
+        for x in cards:
+            c = x["card"]
+            usd = c["usd"] or c["usd_foil"] or c["usd_etched"]
+            out.append(dict(id=c["id"], name=c["name"], number=c["collector_number"], qty=x["qty"], other=x["other"], price=self.money(float(usd)) if usd else ""))
+        return dict(name=cards[0]["card"]["set_name"] if cards else "", cards=out)
+
     def find(self, ask):
         return edits.find(self.db, self.store, ask.get("search", ""))
 
@@ -901,7 +913,7 @@ class Handler(SimpleHTTPRequestHandler):
                     return self.picture(db, m[2])
                 deck_id = int(m[3] or 0)
                 ask = {k: v[0] for k, v in parse_qs(urlsplit(self.path).query).items()}
-                make = dict(prices=lambda: dict(days=prices_age(), ready=True, job=JOBS.get(PRICES)), commanders=db.commanders, collection=lambda: db.collection(ask), download=lambda: db.download(ask), find=lambda: db.find(ask), versions=lambda: db.versions(ask), decks=db.list, combos=db.combos, rules=db.rules, deck=lambda: db.deck(deck_id), tokens=lambda: db.tokens(deck_id), test=lambda: db.test(deck_id), jobs=lambda: db.jobs(deck_id)).get(m[2])
+                make = dict(prices=lambda: dict(days=prices_age(), ready=True, job=JOBS.get(PRICES)), commanders=db.commanders, collection=lambda: db.collection(ask), download=lambda: db.download(ask), sets=db.sets, set=lambda: db.set(ask), find=lambda: db.find(ask), versions=lambda: db.versions(ask), decks=db.list, combos=db.combos, rules=db.rules, deck=lambda: db.deck(deck_id), tokens=lambda: db.tokens(deck_id), test=lambda: db.test(deck_id), jobs=lambda: db.jobs(deck_id)).get(m[2])
                 data = make and make()
             finally:
                 db.close()

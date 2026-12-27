@@ -183,6 +183,24 @@ class WebAppTests(unittest.TestCase):
             self.assertEqual(db.collection(dict(binder="99"))["count"], webapp.SOME + 4)  # a binder that is gone: all cards
             db.close()
 
+    def test_a_set_counts_a_card_once_and_shows_what_is_missing(self):
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "u.db")
+            db = webapp.UserDB(path)
+            db.attach_cards_db()
+            twice = db.conn.execute("""SELECT a.id, b.id, a.name, a.set_code FROM scry.cards a JOIN scry.cards b ON b.set_code = a.set_code AND b.name = a.name AND b.id > a.id
+                                       WHERE a.set_code = 'dsk' AND a.type_line NOT LIKE 'Basic%' LIMIT 1""").fetchone()
+            for sid in twice[:2]:
+                db.add_card(sid, twice[2], "dsk", "1")
+            db.close()
+            view = webapp.Decks(path)
+            self.addCleanup(view.close)
+            row, cards = next(s for s in view.sets() if s["code"] == "dsk"), view.set(dict(code="DSK"))["cards"]
+            self.assertEqual((row["have"], row["total"]), (1, len(cards)))
+            self.assertEqual([(c["name"], c["qty"]) for c in cards if c["qty"]], [(twice[2], 2)])
+            self.assertEqual(view.set(dict(code="'x"))["cards"], [])
+            view.close()
+
     def test_a_deck_is_built_from_free_cards_and_saved_once(self):
         import userdb
         with tempfile.TemporaryDirectory() as d, mock.patch.object(userdb, "BACKUP_DIR", d):

@@ -187,7 +187,7 @@ def load(name, source=USER_DB_PATH):
 def look(what, number, ask, person):
     db = webapp.Decks(cards_of(person))
     try:
-        make = dict(decks=db.list, deck=lambda: db.deck(number), collection=lambda: db.collection(ask), download=lambda: db.download(ask), rules=db.rules, commanders=db.commanders,
+        make = dict(decks=db.list, deck=lambda: db.deck(number), collection=lambda: db.collection(ask), download=lambda: db.download(ask), sets=db.sets, set=lambda: db.set(ask), rules=db.rules, commanders=db.commanders,
                     find=lambda: db.find(ask), versions=lambda: db.versions(ask), tokens=lambda: db.tokens(number), test=lambda: db.test(number),
                     prices=lambda: dict(days=webapp.prices_age(), ready=owner(person) and has_pc(person), job=asked(person, 0).get("prices")),
                     jobs=lambda: db.jobs(number, asked(person, number))).get(what)
