@@ -222,8 +222,11 @@ async function pressCheck(b) {
 
 // ---- print: a Word file with every card at its real size, made here (print.js); or the list as text
 const BASIC = /^(Snow-Covered )?(Plains|Island|Swamp|Mountain|Forest|Wastes)$/, LEAD = (g) => g.name === "Commander";
-const papers = { lead: true, lands: true, backs: false, gap: 3, lines: "outline" };
-const toPrint = (d) => d.groups.filter((g) => !["Companion", "Sideboard", "Maybe"].includes(g.name) && (papers.lead || !LEAD(g))).flatMap((g) => g.cards).filter((c) => papers.lands || !BASIC.test(c.name));
+const papers = { lead: true, lands: true, backs: false, gap: 3, lines: "outline", tokens: "too" };
+// one of each token and emblem; its picture's address holds the id that print.js needs
+const tokenCards = (d) => (d.tokens || []).filter((t) => t.image).map((t) => ({ id: t.image.match(/([0-9a-f-]{36})\.jpg/)[1], name: t.name, qty: 1 }));
+const toPrint = (d) => { const extra = papers.tokens ? tokenCards(d) : []; return papers.tokens === "only" && extra.length ? extra : [...deckCards(d), ...extra]; };
+const deckCards = (d) => d.groups.filter((g) => !["Companion", "Sideboard", "Maybe"].includes(g.name) && (papers.lead || !LEAD(g))).flatMap((g) => g.cards).filter((c) => papers.lands || !BASIC.test(c.name));
 let printed = null, file2 = "";
 const printPage = (d) => { printed = d;
   const tick = (key, says) => `<label class="tick"><input type="checkbox" data-paper="${key}" ${papers[key] ? "checked" : ""}> ${says}</label>`;
@@ -231,6 +234,7 @@ const printPage = (d) => { printed = d;
   return `<div class="top"><a class="refresh" href="#/deck/${d.id}/cards" aria-label="Back">${icon("back")}</a><h1>Print ${esc(d.name)}</h1></div>
     <section class="panel say papers">${tick("lead", "Commander")}${tick("lands", "Basic lands")}${tick("backs", "Backs of double cards")}
       <div class="choices">${pick("gap", "Space between cards", [[3, "3 mm apart"], [2, "2 mm apart"], [0, "No space"]])}${pick("lines", "Cutting lines", [["outline", "Cutting lines"], ["corners", "Corner marks"], ["", "No lines"]])}</div>
+      ${d.tokens?.length ? `<div class="choices">${pick("tokens", "Tokens and emblems", [["too", "Cards and tokens"], ["only", "Only the tokens"], ["", "No tokens"]])}</div>` : d.tokens ? "" : '<p class="soft">Couldn\'t look up the tokens just now.</p>'}
       <p class="count" id="sheets"></p><section id="made" role="status"><button class="go" data-print="make">${icon("print")}Make the Word file</button></section>
       <p class="soft">Real card size, 9 on an A4 page. To play with yourself, not to sell.</p></section>
     <button class="plain" data-print="copy">${icon("copy")}Copy the card list</button>`; };
@@ -872,7 +876,7 @@ async function show(stay) {
     else if (location.hash === "#/new-deck") [html, title] = [newDeckPage(), "New deck"];
     else if (id && tab === "add") [html, title] = [addPage((await get(`/api/deck/${id}`)).name), "Add cards"];
     else if (id && tab === "check") { const d = await get(`/api/deck/${id}`); [html, title] = [await checkPage(d), `Check ${d.name}`]; }
-    else if (id && tab === "print") { const d = await get(`/api/deck/${id}`); [html, title] = [printPage(d), `Print ${d.name}`]; }
+    else if (id && tab === "print") { const [d, t] = await Promise.all([get(`/api/deck/${id}`), get(`/api/tokens/${id}`).catch(() => ({ tokens: null }))]); d.tokens = t.tokens; [html, title] = [printPage(d), `Print ${d.name}`]; }
     else if (location.hash === "#/build") [html, title] = [await leadersPage(), "What can I build?"];
     else if (onBuild()) [html, title] = [ideaPage(decodeURIComponent(location.hash.slice(8))), "What can I build?"];
     else if (!id) html = await home();

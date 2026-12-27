@@ -18,7 +18,7 @@ If Claude is signed out, double-click **Sign In To Claude.bat**. It uses your ow
 - **A deck, Cards:**
   - **Check** compares your real deck with the app: scan every card, then tick what is right. A card that was in another deck is only
     moved when you say so. **Undo** puts both decks back.
-  - **Print** makes a Word file with every card at its real size (63 x 88 mm), nine to an A4 page. Print at 100%, never Fit to page. Only the exact version in
+  - **Print** makes a Word file with every card at its real size (63 x 88 mm) and one of each token and emblem (or only those), nine to an A4 page. Print at 100%, never Fit to page. Only the exact version in
     the deck is used; a card without a picture is named. For your own play: the pictures are (c) Wizards of the Coast, so never sell them.
   - **Copy the card list** is on the Print page, for ManaBox, Moxfield and others.
 - **EDHREC numbers** (bottom of Swaps): open the page yourself, copy all of it and paste it there. The numbers show next to swaps and go to Claude as
