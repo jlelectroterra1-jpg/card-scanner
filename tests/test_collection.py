@@ -6,6 +6,7 @@ migrations, and speed with 50,000 cards.
 Everything runs on temporary databases; data/user.db and your scan list are never touched.
 """
 import csv
+import json
 import os
 import shutil
 import sqlite3
@@ -207,6 +208,26 @@ class BrowseTests(Base):
         with open(txt_path, encoding="utf-8") as f:
             self.assertIn("1 Atraxa, Praetors' Voice (C16) 28 *E*", f.read())
         self.assertTrue(os.path.basename(csv_path).startswith("Trade_Binder_"))
+
+
+class SetTests(Base):
+    def test_set_sizes_are_remembered_until_the_card_list_changes(self):
+        sizes = {s["code"]: s["total"] for s in self.store.sets()}
+        kept = os.path.join(self.tmp, "sets.json")
+        self.assertTrue(os.path.exists(kept))
+        self.assertEqual({s["code"]: s["total"] for s in self.store.sets()}, sizes)
+        code = next(iter(sizes))
+        with open(kept, encoding="utf-8") as f:
+            text = json.load(f)
+        text["sets"] = [[code, "Remembered", "2020-01-01", 7]]
+        with open(kept, "w", encoding="utf-8") as f:
+            json.dump(text, f)
+        self.assertEqual([s["total"] for s in self.store.sets()], [7])
+        os.utime(self.cards_path, (1, 1))  # another card list
+        self.assertEqual({s["code"]: s["total"] for s in self.store.sets()}, sizes)
+        with open(kept, "w", encoding="utf-8") as f:
+            f.write("broken")
+        self.assertEqual({s["code"]: s["total"] for s in self.store.sets()}, sizes)
 
 
 class EditTests(Base):

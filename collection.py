@@ -7,9 +7,11 @@ query), and full rows are fetched only for the ones on screen.
 """
 import csv
 import io
+import json
 import os
 import re
 import sqlite3
+import uuid
 from datetime import datetime
 
 from decks import plain_first
@@ -156,12 +158,37 @@ class CollectionStore:
     def sets(self):
         """Every set: dict(code, name, date, total, have, best = the picture of your most valuable card in it)."""
         mine = {}
-        for r in self.conn.execute("""SELECT s.set_code, s.name, s.image_normal FROM collection_items ci JOIN scry.cards s ON s.id = ci.scryfall_id
-                                      WHERE ci.quantity > 0 ORDER BY COALESCE(ci.market_price, 0) DESC, ci.id"""):
-            mine.setdefault(r["set_code"], dict(names=set(), best=r["image_normal"]))["names"].add(r["name"])
+        for r in self.conn.execute("""SELECT set_code, card_name, scryfall_id FROM collection_items
+                                      WHERE quantity > 0 ORDER BY COALESCE(market_price, 0) DESC, id"""):
+            mine.setdefault(r["set_code"], dict(names=set(), best=r["scryfall_id"]))["names"].add(r["card_name"])
+        for m in mine.values():
+            m["best"] = (self.conn.execute("SELECT image_normal FROM scry.cards WHERE id = ?", (m["best"],)).fetchone() or [None])[0]
         none = dict(names=(), best=None)
         return [dict(code=r[0], name=r[1], date=r[2], total=r[3], have=len(mine.get(r[0], none)["names"]), best=mine.get(r[0], none)["best"])
-                for r in self.conn.execute("SELECT set_code, MAX(set_name), MIN(released_at), COUNT(DISTINCT name) FROM scry.cards GROUP BY set_code")]
+                for r in self._set_sizes()]
+
+    def _set_sizes(self):
+        """[code, name, date, number of cards] of every set, remembered next to cards.db: counting takes the website 6 seconds."""
+        cards = next(r["file"] for r in self.conn.execute("PRAGMA database_list") if r["name"] == "scry")
+        path, stat = os.path.join(os.path.dirname(cards), "sets.json"), os.stat(cards)
+        stamp = [stat.st_mtime_ns, stat.st_size]  # new prices or sets: count again
+        try:
+            with open(path, encoding="utf-8") as f:
+                kept = json.load(f)
+            if kept["stamp"] == stamp:
+                return kept["sets"]
+        except (OSError, ValueError, KeyError, TypeError):
+            pass
+        sets = [list(r) for r in self.conn.execute("SELECT set_code, MAX(set_name), MIN(released_at), COUNT(DISTINCT name) FROM scry.cards GROUP BY set_code")]
+        part = f"{path}.{uuid.uuid4().hex}"
+        try:
+            with open(part, "w", encoding="utf-8") as f:
+                json.dump(dict(stamp=stamp, sets=sets), f)
+            os.replace(part, path)
+        except OSError:  # it only makes the next time faster
+            if os.path.exists(part):
+                os.remove(part)
+        return sets
 
     def set_cards(self, code):
         """The cards of a set in number order: dict(card = your version or else the plain one, qty, other = you have it from another set)."""
