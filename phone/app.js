@@ -458,7 +458,8 @@ async function pressScan(b) {
 // ---- adding cards by name (to your collection, or to the deck in the address), and changing what you have
 let hits = [], hunted = 0, hunting = "", chosen = null, file = "";
 const change = (what, id, body) => get(`/api/${what}/${id}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
-const addPage = (deck) => `<div class="top"><a class="refresh" href="${deck ? `#/deck/${deckId()}/cards` : pileOf() ? "#/trade" : wishing() ? "#/wishlist" : "#/cards"}" aria-label="Back">${icon("back")}</a><h1>${deck ? `Add to ${esc(deck)}` : PILES[pileOf()] || (wishing() ? "I want" : "Add cards")}</h1></div>
+const outOf = () => decodeURIComponent((location.hash.match(/^#\/deck\/\d+\/add\/(.+)/) || [])[1] || "");  // the card that makes room
+const addPage = (deck) => `<div class="top"><a class="refresh" href="${deck ? `#/deck/${deckId()}/cards` : pileOf() ? "#/trade" : wishing() ? "#/wishlist" : "#/cards"}" aria-label="Back">${icon("back")}</a><h1>${outOf() ? `Swap ${esc(outOf())} for` : deck ? `Add to ${esc(deck)}` : PILES[pileOf()] || (wishing() ? "I want" : "Add cards")}</h1></div>
   <label class="find">${icon("search")}<input type="search" id="hunt" value="${esc(hunting)}" placeholder="Type a card name" aria-label="Type a card name" autocomplete="off" autocorrect="off" enterkeyhint="search"></label>
   <p class="count" id="found" role="status"></p><div class="cards" id="hits"></div>
   ${deck || pileOf() || wishing() ? "" : `<div id="ways"><a class="plain" href="#/scan">${icon("scan")}Scan them</a>
@@ -479,6 +480,10 @@ const editButton = (what, pic, text, style = "plain") => `<button class="${style
 async function pickCard(c) {
   chosen = { ...c, qty: 1 };
   enlarge(pictureOf(c.id), c.name);
+  if (outOf()) {
+    big.querySelector("p").innerHTML = `<span class="soft">Take out ${esc(outOf())}, put in</span><br><b class="have">${esc(c.name)}</b>`;
+    return editBox(editButton("switch", "yes", "Swap them", "go"));
+  }
   if (deckId()) return editBox(editButton("in", "plus", "Add to the deck", "go") + (c.lead ? editButton("lead", "star", "Make it the commander") : ""));
   editBox('<p class="busy">Looking up the versions…</p>');
   const all = await get(`/api/versions?${new URLSearchParams({ name: c.name })}`);
@@ -512,7 +517,7 @@ function editBar(card) {  // under a card you have, or one in a deck
     editBox(`<p class="soft">How many do you have?</p>${stepper(card.qty)}<button class="go" data-edit="set" disabled>${icon("yes")}Save</button>${card.box ? `<div class="choices"><select id="box" aria-label="Binder">${binderList(binders.find((b) => b.name === card.box)?.id)}</select></div>` : ""}`);
   } else if (card.in) {
     chosen = { id: card.in, name: card.name };
-    editBox(("lead" in card ? editButton("lead", "star", "Make it the commander") : "") + editButton("out", "no", "Take out of the deck"));
+    editBox((cuts.has(card.name) ? editButton("mine", "search", "Choose the new card myself") : "") + ("lead" in card ? editButton("lead", "star", "Make it the commander") : "") + editButton("out", "no", "Take out of the deck"));
   }
 }
 async function pressEdit(b) {
@@ -525,9 +530,15 @@ async function pressEdit(b) {
     if (save) save.disabled = c.qty === c.was;
     return;
   }
+  if (what === "mine") {
+    hunting = "";
+    location.hash = `#/deck/${deckId()}/add/${encodeURIComponent(c.name)}`;
+    return;
+  }
   big.querySelector("#swap > .strong")?.remove();  // what went wrong last time
   b.disabled = true;
   try {
+    if (what === "switch") return await makeSwaps([{ cut: outOf(), add: c.name }], true);
     if (what === "trade") {
       putInPile(pileOf(), c.all[document.getElementById("version").value].id, document.getElementById("foil").value, c.qty);
       big.close();
@@ -892,11 +903,11 @@ function replacement() {  // the part under the big picture
   }
 }
 
-async function makeSwaps(swaps) {
-  const id = deckId(), { undo } = await post("swap", { swaps });
+async function makeSwaps(swaps, mine) {  // mine: you chose the new card yourself
+  const id = deckId(), { undo } = await post("swap", { swaps, mine });
   if (big.open) big.close();
   if (id !== deckId()) return;
-  await show(true);
+  if (mine) location.replace(`#/deck/${id}/cards`); else await show(true);
   toast(swaps.length === 1 ? `${swaps[0].cut} is out, ${swaps[0].add} is in` : `${swaps.length} swaps made`, "Undo", () =>
     id === deckId() ? post("undo", { undo }).then(() => show(true)).then(() => toast("Undone. The deck is as it was."), fail) : toast("Open the deck again first"));
 }

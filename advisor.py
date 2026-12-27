@@ -22,7 +22,7 @@ from datetime import datetime, timezone
 import analyser
 import brackets
 import edhrec_paste
-from deckrules import is_basic
+from deckrules import copy_limit, is_basic
 
 MAX_SWAPS = 20
 MAX_BUY = 8
@@ -552,14 +552,22 @@ def still_possible(udb, deck_id, names, swaps):
             and verdicts.get(s["add"]) != "not_for_deck"]
 
 
-def make_swaps(udb, store, deck_id, swaps):
-    """Put swaps [{cut, add}] you said yes to in the deck, after checking they are still possible. Returns the id to undo."""
+def make_swaps(udb, store, deck_id, swaps, mine=False):
+    """Put swaps [{cut, add}] you said yes to in the deck, after checking they are still possible. Returns the id to undo.
+    mine: you chose the new card yourself, so any card will do, also one you don't own."""
     b = brief(udb, store, deck_id)
     cuts, adds = [s["cut"] for s in swaps], [s["add"] for s in swaps]
     for s in swaps:
         if s["cut"] not in b["main"] or cuts.count(s["cut"]) > 1:
             raise AdviceError(f"{s['cut']} is not in the deck any more")
-        if s["add"] not in b["owned"] or adds.count(s["add"]) > 1:
+        if mine:
+            info = b["info"](s["add"])
+            if not info:
+                raise AdviceError(f"{s['add']} is not in the card list")
+            limit = copy_limit(s["add"], info["type_line"], info["oracle_text"])
+            if limit is not None and b["copies"].get(s["add"], 0) + adds.count(s["add"]) > limit:
+                raise AdviceError(f"{s['add']} is in this deck already")
+        elif s["add"] not in b["owned"] or adds.count(s["add"]) > 1:
             raise AdviceError(f"you have no free copy of {s['add']} any more")
     return analyser.apply_swaps(udb, store, deck_id, [dict(out=s["cut"], into=s["add"]) for s in swaps])
 

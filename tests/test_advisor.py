@@ -338,6 +338,22 @@ class BriefTests(unittest.TestCase):
         analyser.undo_last(db, st, deck)
         self.assertTrue(advisor.saved_swaps(db, deck, 2, rows())[0]["fresh"])  # the list Claude read is back
 
+    def test_a_swap_you_chose_yourself_may_be_any_card(self):
+        db, st, deck = self.make()
+        names = lambda: {r["card_name"]: r["quantity"] for r in st.deck_cards(deck)}  # noqa: E731
+        swap = lambda cut, add, mine=True: advisor.make_swaps(db, st, deck, [dict(cut=cut, add=add)], mine)  # noqa: E731
+        start = names()
+        self.assertRaises(advisor.AdviceError, swap, "Ponder", "Lightning Bolt", False)  # the app itself may not offer this
+        for cut, add in (("Ponder", "Counterspell"), ("Ponder", "Nope"), ("Opt", "Brainstorm"), ("Talrand, Sky Summoner", "Opt")):
+            self.assertRaises(advisor.AdviceError, swap, cut, add)
+        self.assertEqual(names(), start)
+        swap("Ponder", "Lightning Bolt")
+        self.assertEqual(names(), {"Talrand, Sky Summoner": 1, "Lightning Bolt": 1, "Counterspell": 1, "Island": 5})
+        analyser.undo_last(db, st, deck)
+        self.assertEqual(names(), start)
+        swap("Ponder", "Island")  # as many as you like
+        self.assertEqual(sum(r["quantity"] for r in st.deck_cards(deck) if r["card_name"] == "Island"), 6)
+
 
 if __name__ == "__main__":
     unittest.main()

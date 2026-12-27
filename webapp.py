@@ -321,8 +321,10 @@ def act(path, what, deck_id, said):
             if not swaps:
                 raise advisor.AdviceError("Choose at least one swap.")
             before = advisor.list_stamp(coached(store, deck_id))
-            undo = advisor.make_swaps(db, store, deck_id, swaps)
-            advisor.list_changed(db, deck_id, coached(store, deck_id), before)
+            mine = said.get("mine") is True
+            undo = advisor.make_swaps(db, store, deck_id, swaps, mine)
+            if not mine:
+                advisor.list_changed(db, deck_id, coached(store, deck_id), before)
             for s in swaps:
                 JOBS.pop((deck_id, f"card:{s['cut']}"), None)
             return dict(undo=undo)
