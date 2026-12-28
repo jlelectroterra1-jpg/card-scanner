@@ -92,6 +92,7 @@ class ClaudeTests(unittest.TestCase):
     def test_uses_the_plan_login_never_an_api_key(self):
         self.assertEqual(self.call(result="hi")[0], "hi")
         self.assertFalse([k for k in self.env if k.upper().startswith(("ANTHROPIC", "CLAUDE"))])
+        self.assertNotIn("WebSearch", self.call(result="hi")[1].call_args.args[0])  # only the web guide may search
 
     def test_expired_login_asks_for_sign_in_and_other_errors_do_not(self):
         with self.assertRaises(advisor.NotSignedIn):
@@ -260,7 +261,8 @@ class BriefTests(unittest.TestCase):
             self.assertEqual((asked.call_count, advisor.load_state(db, deck)["plan_note"]), (1, ""))
         said = [json.dumps(dict(swaps=[dict(swap("Mana Vault", "Opt"), keep=True)])),
                 json.dumps(dict(plan="p", problems=[], swaps=[swap("Mana Vault", "Opt")], cards=[dict(name="Mana Vault", does="d", rating="core")]))]
-        with mock.patch.object(advisor.ask, "__defaults__", ("improve", "", "", lambda _t: said.pop(), lambda t: None)):
+        with mock.patch.object(advisor.ask, "__defaults__", ("improve", "", "", lambda _t: said.pop(), lambda t: None)), \
+                mock.patch.object(advisor, "players_say", return_value=""):  # no real searching in tests
             webapp.act(db.path, "weaker", deck, dict(bracket=3))
             got = wait("down:3")
         self.assertEqual([(w["number"], w["asked"], [s["add"]["name"] for s in w["swaps"]], w["left"]) for w in got["weaker"]],
@@ -296,9 +298,24 @@ class BriefTests(unittest.TestCase):
         analyser.undo_last(db, st, deck)
         self.assertNotIn("Lightning Bolt", advisor.taste(db, other))
         heard = []
-        with mock.patch.object(advisor.ask, "__defaults__", ("improve", "", "", lambda t: heard.append(t) or '{"plan": "p", "problems": [], "swaps": [], "cards": []}', lambda t: None)):
+        with mock.patch.object(advisor.ask, "__defaults__", ("improve", "", "", lambda t: heard.append(t) or '{"plan": "p", "problems": [], "swaps": [], "cards": []}', lambda t: None)), \
+                mock.patch.object(advisor, "_claude", return_value="Talrand wins with Drakes.") as web:
+            advisor.get_swaps(db, st, other, "improve")
             advisor.get_swaps(db, st, other, "improve")
         self.assertIn("THE OWNER'S TASTE", heard[-1])
+        self.assertIn("Talrand wins with Drakes.", heard[-1])
+        self.assertEqual((web.call_count, web.call_args.kwargs), (1, dict(search=True)))  # looked up once, then kept
+
+    def test_the_web_guide_is_a_bonus_and_belongs_to_its_commander(self):
+        db, _st, deck = self.make()
+        with mock.patch.object(advisor, "_claude", side_effect=advisor.AdviceError("limit")):
+            self.assertEqual(advisor.players_say(db, deck, ["A"]), "")
+        with mock.patch.object(advisor, "_claude", return_value="About A") as web:
+            self.assertEqual(advisor.players_say(db, deck, ["A"]), "About A")
+            web.return_value = "NOTHING"
+            self.assertEqual(advisor.players_say(db, deck, ["B"]), "")
+            advisor.players_say(db, deck, ["B"])
+        self.assertEqual(web.call_count, 2)
 
     def test_an_unreadable_answer_is_an_error_not_a_crash(self):
         db, st, deck = self.make()
