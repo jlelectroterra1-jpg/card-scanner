@@ -233,6 +233,9 @@ def ask_pc(person, deck, what, said):
             if not owner(person):
                 raise No("Only the owner of this website can do that.")
             deck, name, said = 0, "prices", {}
+        elif what == "build":
+            said = dict(do="ask", commander=str(said["commander"])[:200], style=str(said["style"])[:20])
+            deck, name = 0, webapp.build_key(said)
         elif said.get("do") == "start":
             name, said = "games", dict(do="start")
         else:
@@ -242,7 +245,7 @@ def ask_pc(person, deck, what, said):
         if asked(person, deck).get(name, {}).get("busy"):
             raise No("Your PC is already asked to do that.")
         with closing(UserDB(cards_of(person))) as db:
-            if what != "prices" and not any(r["role"] == "commander" for r in db.deck_cards(deck)):
+            if what not in ("prices", "build") and not any(r["role"] == "commander" for r in db.deck_cards(deck)):
                 raise No("Choose this deck's commander first: tap it on the Cards page.")
         c.execute("INSERT OR REPLACE INTO asks(person, deck, name, what, said, key) VALUES (?, ?, ?, ?, ?, ?)",
                   (person, deck, name, what, json.dumps(said), secrets.token_hex(8)))
@@ -262,9 +265,14 @@ def asks(person, said=None):
 
 def change(what, number, said, person):
     """A button. Backups are made by the same code as on the PC, in a folder of this website."""
-    if what in ("say", "weaker", "replace", "prices") or what == "test" and said.get("do") != "solo":
+    if what in ("say", "weaker", "replace", "prices") or what == "test" and said.get("do") != "solo" or what == "build" and said.get("do") == "ask":
         return ask_pc(person, number, what, said)
     data = webapp.act(cards_of(person), what, number, said)
+    if what == "build" and said.get("do") == "look":
+        data.update(job=asked(person, 0).get(webapp.build_key(said)), pc=has_pc(person))
+    if what == "build" and said.get("do") == "save":
+        with people() as c:  # those cards are in a deck now
+            c.execute("DELETE FROM asks WHERE person = ? AND deck = 0 AND name = ?", (person, webapp.build_key(said)))
     if what == "delete":
         with people() as c:  # deck numbers are used again
             c.execute("DELETE FROM asks WHERE person = ? AND deck = ?", (person, number))

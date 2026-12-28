@@ -88,6 +88,15 @@ class OnlineTests(unittest.TestCase):
             self.assertEqual(self.ask(path, cookie=a)[0], 404, path)
         for bad in ("https://evil.example", "http://cards.example"):
             self.assertEqual(self.ask("/api/out", {}, a, HTTP_ORIGIN=bad)[0], 403)
+        ask = dict(do="ask", commander="Krenko, Mob Boss", style="balanced")
+        self.assertEqual(self.ask("/api/build/0", ask, a)[0], 409)  # no PC
+        online.pc_key(1)
+        self.assertEqual(self.ask("/api/build/0", ask, a)[0], 200)
+        self.assertEqual([(x["deck"], x["what"], x["said"]) for x in online.asks(1)], [(0, "build", ask)])
+        self.assertTrue(self.ask("/api/jobs/0", cookie=a)[1]["build:balanced:Krenko, Mob Boss"]["waiting"])
+        self.assertEqual(self.ask("/api/jobs/0", cookie=b)[1], {})
+        self.assertEqual(self.ask("/api/say/0", dict(cancel="build:balanced:Krenko, Mob Boss"), a)[0], 200)
+        self.assertEqual(online.asks(1), [])
         self.assertEqual(self.ask("/api/out", {}, a)[0], 200)
         self.assertEqual([self.ask("/api/decks", cookie=x)[0] for x in (a, b)], [401, 200])
 

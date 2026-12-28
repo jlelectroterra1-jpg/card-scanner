@@ -307,7 +307,23 @@ class WebAppTests(unittest.TestCase):
             db = webapp.UserDB(path)
             self.assertEqual(db.decks(), [])  # looking saves nothing
             db.close()
+            # what Claude chose: only cards you have free, then the builder fills up
+            have = [n for n in names[1:] if n in {c["name"] for g in got["groups"] for c in g["cards"]}]
+            picks = dict(cards=[[n, "Claude's reason"] for n in have[:20]] + [["Black Lotus", "x"]], lands=["Not A Land"], land_count=38)
+            mine = {c["name"]: c for g in say("look", picks=picks)["groups"] for c in g["cards"]}
+            self.assertNotIn("Black Lotus", mine)
+            self.assertIn("Claude's reason", {c["why"] for c in mine.values()})
+            with self.assertRaises(ValueError):
+                say("look", picks=dict(picks, land_count=5))
+            with mock.patch.object(webapp.advisor, "build_deck", lambda *a: dict(plan="p", **picks)):
+                job = say("ask")["job"]
+                for _ in range(100):
+                    if not webapp.JOBS[0, job].get("busy"):
+                        break
+                    webapp.time.sleep(0.02)
+            self.assertEqual(say("look")["job"]["plan"], "p")
             deck = say("save", name="Mine", stamp=got["stamp"])["deck"]
+            self.assertNotIn((0, job), webapp.JOBS)  # those cards are used now
             with self.assertRaises(webapp.advisor.AdviceError):
                 say("save", name="Mine", stamp=got["stamp"])  # pressed twice: those cards are in the deck now
             db = webapp.UserDB(path)

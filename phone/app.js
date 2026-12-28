@@ -293,7 +293,7 @@ function drawLeaders() {
 const seek = () => onBuild() ? drawLeaders() : look().catch(fail);
 
 const askBuild = (what, more) => get("/api/build/0", { method: "POST", headers: { "Content-Type": "application/json" },
-  body: JSON.stringify({ do: what, commander: idea.of, style: idea.style, seed: idea.seed, weaker: idea.weaker, ...more }) });
+  body: JSON.stringify({ do: what, commander: idea.of, style: idea.style, seed: idea.seed, weaker: idea.weaker, picks: idea.quick ? null : idea.picks, ...more }) });
 function ideaPage(name) {
   if (idea.of !== name) [idea, built] = [{ of: name, style: "balanced", seed: 0, weaker: false, name: name.split(/,| \/\/ /)[0] }, null];
   return `<div id="idea"><div class="top"><h1>${esc(name)}</h1></div><p class="busy">Building from your free cards…</p></div>`;
@@ -302,20 +302,38 @@ async function loadIdea() {
   const now = ++building, box = document.getElementById("idea");
   const r = await askBuild("look");
   if (now !== building || !box.isConnected) return;
+  const job = r.job || {}, claude = !!idea.picks && !idea.quick;
+  if (job.cards && !idea.picks) { idea.picks = { cards: job.cards, lands: job.lands, land_count: job.land_count }; if (!idea.quick) return loadIdea(); }
   built = r;
   box.innerHTML = `<header class="art hero" style="${art(r.art)}"><a class="back" href="#/build" aria-label="All commanders">${icon("back")}</a>${refresh}<h1>${esc(r.name)}</h1>
     <span class="line"><span class="gold">${esc(r.value)}</span>${dots(r.colours)}</span></header>
-    <section class="panel idea"><p class="count"><b>${r.total} of 100</b><br>your free cards, plus basic lands</p><div class="score"><i class="won" style="width:${r.total}%"></i></div>
+    <section class="panel idea">${job.waiting ? waiting(job.note, "build") : job.busy ? `<p class="busy" data-step="build">${esc(job.step)}…</p><p class="soft">About 7 minutes. You can look around.</p>`
+      : claude ? `<p class="count"><span class="chip">${icon("star")}Built by Claude</span></p><p>${esc(job.plan || "")}</p><button class="plain" data-build="ask">${icon("refresh")}Build it again</button>`
+      : `${job.error ? `<p class="strong">${esc(job.error)}</p>` : ""}${idea.picks ? `<button class="go" data-build="claude">${icon("star")}Show Claude's deck</button>`
+        : r.pc ? `<button class="go" data-build="ask">${icon("star")}Let Claude build it</button><p class="soft">Reads all your free cards. Below is a quick try.</p>` : ""}`}
+    <p class="count"><b>${r.total} of 100</b><br>your free cards, plus basic lands</p><div class="score"><i class="won" style="width:${r.total}%"></i></div>
     ${r.style.length ? `<p class="count">${r.style.map((t) => `<span class="chip">${esc(t)}</span>`).join(" ")}</p>` : ""}
-    ${r.few.length ? `<p class="soft">Not many: ${esc(r.few.join(", "))}</p>` : ""}
+    ${r.few.length && !claude ? `<p class="soft">Not many: ${esc(r.few.join(", "))}</p>` : ""}
     ${r.free ? "" : `<p class="soft">Your ${esc(r.name)} is in ${esc(r.decks.join(", "))}.</p>`}
     ${r.complete ? "" : idea.weaker ? '<p class="strong">You need more free cards for this one.</p>' : `<button class="go" data-build="weaker">${icon("cards")}Fill up with weaker cards</button>`}
     <div class="choices two"><select data-style aria-label="How strong">${[["casual", "Casual"], ["balanced", "Balanced"], ["high", "High power"]].map(([v, says]) =>
-      `<option value="${v}" ${idea.style === v ? "selected" : ""}>${says}</option>`).join("")}</select><button data-build="mix">${icon("swap")}Another mix</button></div>
+      `<option value="${v}" ${idea.style === v ? "selected" : ""}>${says}</option>`).join("")}</select><button data-build="${claude ? "quick" : "mix"}">${icon("swap")}${claude ? "Quick try" : "Another mix"}</button></div>
     ${r.complete ? `<form id="keep"><label class="find">${icon("edit")}<input name="title" maxlength="60" value="${esc(idea.name)}" aria-label="Name of the deck" autocomplete="off" required></label><button class="go">${icon("saved")}Save as a new deck</button></form>
       <p class="soft">Nothing is saved until you press Save.</p>` : ""}</section>
     ${r.groups.map((g) => `<h2>${esc(g.name)} (${g.count})</h2><div class="cards">${g.cards.map((c) => picture(pictureOf(c.id), c.name, `<span class="soft">${esc(c.price)}</span>`,
       c.qty > 1 ? `<span class="badge">×${c.qty}</span>` : "").replace("data-name=", `data-where="${esc(c.why)}" data-name=`)).join("")}</div>`).join("")}`;
+  pollIdea();
+}
+async function pollIdea() {  // Claude is building: look now and then how far it is
+  clearTimeout(timer);
+  const of = idea.of, style = idea.style, was = built?.job;
+  if (!was?.busy || !document.getElementById("idea")) return;
+  const job = (await get("/api/jobs/0").catch(() => ({ [`build:${style}:${of}`]: was })))[`build:${style}:${of}`];
+  if (!document.getElementById("idea") || idea.of !== of || idea.style !== style || built?.job !== was) return;
+  if (!job?.busy || job.waiting !== was.waiting || job.note !== was.note) return again().then(() => job?.cards && toast("Claude's deck is ready"));
+  was.step = job.step;
+  document.querySelectorAll('[data-step="build"]').forEach((p) => { p.textContent = `${job.step}…`; });
+  timer = setTimeout(pollIdea, ONLINE ? 10000 : 2500);
 }
 const again = () => { document.getElementById("idea").setAttribute("aria-busy", "true"); return loadIdea().catch(fail).finally(() => document.getElementById("idea")?.removeAttribute("aria-busy")); };
 
@@ -958,6 +976,7 @@ document.addEventListener("click", async (e) => {
   if (!b) return;
   b.disabled = true;
   try {
+    if (b.dataset.cancel === "build") { await get("/api/say/0", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ cancel: `build:${idea.style}:${idea.of}` }) }); return again(); }
     await post("say", { cancel: b.dataset.cancel });
     if (b.dataset.cancel === "games") return watchGames(await get(`/api/test/${trial.of}`));
     if (big.open) { jobs = await get(`/api/jobs/${deckId()}`); replacement(); } else await show(true);
@@ -1222,7 +1241,9 @@ app.addEventListener("click", async (e) => {
   const make = e.target.closest("[data-build]");
   if (make) {
     make.disabled = true;
-    if (make.dataset.build === "mix") idea.seed = idea.seed % 999 + 1; else idea.weaker = true;
+    const what = make.dataset.build;
+    if (what === "ask") return askBuild("ask").then(() => { [idea.picks, idea.quick] = [null, false]; return again(); }).catch((err) => { make.disabled = false; fail(err); });
+    if (what === "mix") idea.seed = idea.seed % 999 + 1; else if (what === "weaker") idea.weaker = true; else idea.quick = what === "quick";
     return again().then(() => make.disabled = false);
   }
   const moreHits = e.target.closest("#morehits");
@@ -1260,7 +1281,7 @@ app.addEventListener("input", (e) => {
 });
 app.addEventListener("input", (e) => {
   if (e.target.name === "title") idea.name = e.target.value;
-  if ("style" in e.target.dataset) { idea.style = e.target.value; again(); }
+  if ("style" in e.target.dataset) { idea.style = e.target.value; idea.picks = null; again(); }
 });
 app.addEventListener("submit", async (e) => {
   if (e.target.id !== "keep") return;

@@ -47,6 +47,25 @@ class CheckTests(unittest.TestCase):
         self.assertEqual(advisor.readings(b, cards)["b"]["with"], ["boss"])
 
 
+class BuildTests(unittest.TestCase):
+    def test_only_your_own_cards_and_never_above_the_bracket(self):
+        spells, lands = [f"s{i}" for i in range(80)], {"l0", "l1"}
+        b = dict(commanders=["boss"], main=[], owned=spells + sorted(lands), combos=[], pairs=[dict(cards=["s0", "s1"], strong=True)], changers={"s2"},
+                 info=lambda n: dict(oracle_text="", mana_cost="", type_line="Land" if n in lands else "Creature", power=None), copies={}, rank={}, scores={},
+                 edhrec={}, prices={}, buy=[], size=1, curve={}, counts={}, never_cut=set(), unknown=[])
+        said = [dict(plan="p", land_count=36, cards=[dict(name=n, why="w") for n in ["made up"] + spells[:63]], spare=[dict(name=n, why="w") for n in spells[63:70]], lands=["l0", "s5"]),
+                dict(plan="better", changes=[dict(cut="s9", add="s75", why="new"), dict(cut="s8", add="l1"), dict(cut="s7", add="made up"), dict(cut="l0", add="l1"), dict(cut="s6", add="s5")])]
+        asked = []
+        got = advisor.pick_cards(b, lands, 2, send=lambda text: asked.append(text) or json.dumps(said[len(asked) - 1]))
+        names = [n for n, _ in got["cards"]]
+        self.assertEqual((got["plan"], got["lands"], got["land_count"]), ("better", ["l1"], 36))
+        self.assertNotIn("s2", names)  # a Game Changer
+        self.assertEqual(len({"s0", "s1"} & set(names)), 1)  # a two-card combo
+        self.assertTrue({"s75", "s8", "s7", "s6", "s63", "s64"} <= set(names))
+        self.assertFalse({"s9", "made up"} & set(names))
+        self.assertEqual(len(names), len(set(names)))
+
+
 class EdhrecPasteTests(unittest.TestCase):
     NAMES = [f"Card {c}" for c in "ABCDEFGHIJKL"] + ["Sacrifice", "Front // Back", "Lim-D\u00fbl's Vault", "Boss, the Big"]
 

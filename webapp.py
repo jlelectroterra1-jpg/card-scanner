@@ -130,9 +130,24 @@ def add_scanned(db, cards):
     return len(new)
 
 
+def build_key(said):
+    return f"build:{said.get('style')}:{said.get('commander')}"
+
+
+def picked(said):
+    """The cards Claude chose, as the page sends them back. deckbuilder takes only those you still have free."""
+    p = said.get("picks")
+    if p is None:
+        return None
+    if type(p["land_count"]) is not int or not 30 <= p["land_count"] <= 45:
+        raise ValueError("not Claude's cards")
+    return dict(cards=[(str(n), str(why)[:200]) for n, why in p["cards"][:99]], lands=[str(n) for n in p["lands"][:99]], land_count=p["land_count"])
+
+
 def build(path, said):
-    """A deck for one of your commanders from your free cards. Saves it as a new deck only for do = "save", and only if it is still the deck you saw."""
-    name, style, seed = said.get("commander"), said.get("style"), said.get("seed")
+    """A deck for one of your commanders from your free cards. Saves it as a new deck only for do = "save", and only if it is still the deck you saw.
+    do = "ask": Claude chooses the cards, in the background."""
+    name, style, seed = said.get("commander"), said.get("style"), said.get("seed", 0)
     if style not in deckbuilder.STYLE or type(seed) is not int or not 0 <= seed < 10**6:
         raise ValueError("not a deck to build")
     db, view = UserDB(path), Decks(path)
@@ -141,8 +156,11 @@ def build(path, said):
         own = next((c for c in view.commanders() if c["name"] == name), None)
         if not own:
             raise advisor.AdviceError("You don't have that commander any more.")
+        if said["do"] == "ask":
+            start_job(path, 0, build_key(said), lambda udb, decks, step: advisor.build_deck(udb, decks, name, style, step))
+            return dict(job=build_key(said))
         try:
-            r = deckbuilder.build(db, store, name, dict(style=style, seed=seed, fill_weaker=said.get("weaker") is True))
+            r = deckbuilder.build(db, store, name, dict(style=style, seed=seed, fill_weaker=said.get("weaker") is True, picks=picked(said)))
             stamp = hashlib.sha1(json.dumps([[c["name"], c["qty"], c["scryfall_id"]] for c in r["cards"]]).encode()).hexdigest()
             if said.get("do") == "save":
                 title = str(said.get("name") or "").strip()[:60]
@@ -150,13 +168,15 @@ def build(path, said):
                     raise advisor.AdviceError("Give the deck a name first.")
                 if stamp != said.get("stamp"):
                     raise advisor.AdviceError("Your cards have changed since. Press Another mix, then save.")
-                return dict(deck=deckbuilder.save(db, store, r, title))
+                deck = deckbuilder.save(db, store, r, title)
+                JOBS.pop((0, build_key(said)), None)  # those cards are in a deck now
+                return dict(deck=deck)
         except deckbuilder.BuildError as e:
             raise advisor.AdviceError(str(e)) from None
         groups = {}
         for c in r["cards"]:
             groups.setdefault(c["section"], []).append(dict(id=c["scryfall_id"], name=c["name"], qty=c["qty"], price=view.money(c["price"]) if c["price"] else "", why=c["why"][0]))
-        return dict(own, stamp=stamp, total=r["total"], complete=r["complete"], value=view.money(r["value"]), art=view.art(store.card(own["id"])),
+        return dict(own, job=JOBS.get((0, build_key(said))), pc=True, stamp=stamp, total=r["total"], complete=r["complete"], value=view.money(r["value"]), art=view.art(store.card(own["id"])),
                     style=[t for t in r["plan"]["primary"] + r["plan"]["secondary"][:2] if t] + ([r["plan"]["tribe"]] if r["plan"]["tribe"] else []),
                     few=[s["stage"].replace("Engine: ", "").replace("Targeted interaction", "Removal").lower() for s in r["shortfalls"][:4]],
                     groups=[dict(name=n, count=sum(c["qty"] for c in cards), cards=cards) for n, cards in groups.items()])
@@ -261,7 +281,7 @@ def act(path, what, deck_id, said):
             return dict(cards=db.scanned(scanned(said)))
         finally:
             db.close()
-    if what == "build" and said.get("do") in ("look", "save"):
+    if what == "build" and said.get("do") in ("look", "save", "ask"):
         return build(path, said)
     if what == "prices":
         return prices(path)
@@ -423,7 +443,7 @@ def website_asks(path):
                 if t["note"] != note:
                     tell(t["key"], note=note)
                 continue
-            if sum(1 for j in list(JOBS.values()) if j.get("busy")) >= MAX_JOBS or t["what"] not in ("say", "weaker", "replace", "test", "prices"):
+            if sum(1 for j in list(JOBS.values()) if j.get("busy")) >= MAX_JOBS or t["what"] not in ("say", "weaker", "replace", "test", "prices", "build"):
                 continue
             try:
                 did = act(path, t["what"], t["deck"], t["said"])

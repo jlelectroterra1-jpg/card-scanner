@@ -16,7 +16,9 @@ build(udb, store, commander_name, settings) -> result (JSON-able):
             marked) | 'all' (any card - marked OWNED / OWNED BUT USED / NOT OWNED);
             locked [card names kept as they are]; bias None | 'aggressive' | 'control' |
             'low_curve' | 'tribal' | 'combo' | 'casual'; seed (regenerate variety);
-            fill_weaker (bool) - fill missing slots with weaker owned cards instead of stopping.
+            fill_weaker (bool) - fill missing slots with weaker owned cards instead of stopping;
+            picks - what Claude chose (advisor.build_deck): dict(cards=[(name, why)], lands=[names],
+            land_count). Only cards still in the pool count; the stages below fill what is left.
 Nothing in your collection or decks changes until save() is called."""
 import math
 import random
@@ -93,7 +95,7 @@ class Builder:
     def __init__(self, udb, store, commander_name, settings):
         self.udb, self.store = udb, store
         self.settings = dict(style="balanced", tags=None, scope="free", locked=[], bias=None, seed=0,
-                             fill_weaker=False)
+                             fill_weaker=False, picks=None)
         self.settings.update(settings or {})
         self.style = STYLE[self.settings["style"]]
         self.cd = cd = analyser.card_data(udb)
@@ -321,6 +323,9 @@ class Builder:
         lands_lo, lands_hi = tg["Lands"]["target"]
         floor = {0: 30, 1: 31, 2: 33, 3: 34}.get(len(self.identity), 35) + (1 if self.settings["style"] == "casual" else 0)
         self.lands_target = max((lands_lo + lands_hi) // 2, floor)  # more colours need more lands
+        picks = self.settings["picks"]
+        if picks:
+            self.lands_target = picks["land_count"]
         self.nonland_target = 99 - self.lands_target
         pick = {"casual": 0.35, "balanced": 0.5, "high": 0.6}[self.settings["style"]]
         self.goal_counts = {r: int(round(v["target"][0] + pick * (v["target"][1] - v["target"][0])))
@@ -333,6 +338,9 @@ class Builder:
             if info and info["name"] != self.cmd["name"] and set(info.get("color_identity") or "") <= set(
                     self.identity) and not deckrules.is_basic(info["name"]):
                 self.add(info["name"], "Locked", ["You locked this card"], 1.0, locked=True)
+        for n, why in picks["cards"] if picks else []:
+            if n in self.pool and n not in self.chosen and self.nonland_room() > 0 and section_of(self.cd.info(n)) != "Lands":
+                self.add(n, "Claude", [why], 1.0, locked=True)
         # B. engines: the plan's providers first, then the payoffs they feed
         say(0.2, "Building the engine...")
         self.understand()
@@ -552,11 +560,17 @@ class Builder:
                 s -= 0.3
             cands.append((s, n, cols, utility))
         cands.sort(key=lambda x: -x[0])
+        picks = self.settings["picks"]
+        if picks:  # Claude read them all: its lands, in its order
+            cands = [(1, n, land_colours(self.cd.info(n), ident), False) for n in dict.fromkeys(picks["lands"])
+                     if n in self.pool and n not in self.chosen and section_of(self.cd.info(n)) == "Lands"]
         # keep some basics: land-search ramp ("search for a basic land") and basic-land payoffs need them
         fetchers = sum(1 for n in self.chosen if re.search(r"search your library for [^.]*basic land",
                                                            synergy._text(self.cd.info(n) or {})))
         min_basics = len(ident) * (2 if fetchers else 1)
         max_nonbasic = min(L - min_basics, L if len(ident) >= 3 else int(L * 0.6) if len(ident) == 2 else 8)
+        if picks:
+            max_nonbasic = L - min_basics
         chosen_lands = []
         for s, n, cols, utility in cands:
             if len(chosen_lands) >= max_nonbasic or s < 0.15:
