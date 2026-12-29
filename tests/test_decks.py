@@ -55,6 +55,18 @@ class DeckBase(unittest.TestCase):
         self.assertIsNotNone(c, name)
         return c
 
+    def test_a_card_is_found_by_its_name_without_reading_the_whole_list(self):
+        from decks import named
+        asked = []
+        self.db.conn.set_trace_callback(asked.append)
+        for name, real in (("Sol Ring", "Sol Ring"), ("Fable of the Mirror-Breaker", "Fable of the Mirror-Breaker // Reflection of Kiki-Jiki")):
+            self.assertEqual({r["name"] for r in named(self.db.conn, name)}, {real})
+        self.db.conn.set_trace_callback(None)
+        self.assertFalse([q for q in asked if "NOCASE" in q or "LIKE" in q])
+        self.assertEqual(self.card("sol ring")["id"], self.card("Sol Ring")["id"])  # typed by hand
+        self.assertEqual(self.card("fable of the mirror-breaker")["name"], real)
+        self.assertEqual(named(self.db.conn, "No Such Card"), [])
+
     def other_printing(self, name):
         first = self.card(name)
         others = [p for p in self.st.printings(name) if p["id"] != first["id"] and p["lang"] == "en"]

@@ -13,7 +13,6 @@ import os
 import re
 import sqlite3
 from datetime import datetime
-from functools import lru_cache
 
 import deckrules
 from userdb import CARDS_DB_PATH, FINISHES, UserDBError
@@ -47,12 +46,33 @@ ODD_SETS = {"plst", "mb1", "mb2", "mbc", "30a", "sld", "slz", "sld2", "sldc", "d
 CROSSOVERS = {"tsr", "40k", "who", "ltr", "ltc", "pip", "acr", "fin", "fic", "spm", "tla", "tmt", "hob", "msh", "msc", "trk", "trc"}
 
 
-@lru_cache(maxsize=2)
+_TIERS = {}  # card list (file and time) -> its answer: every page opens the list anew, and reading all of it is slow on the website
+
+
 def _set_tiers(conn):
     """{set: 0 normal, 1 crossover}. A real set or Commander deck has commons; bonus sheets of special versions don't."""
-    return {r[0]: int(r[0] in CROSSOVERS) for r in conn.execute(
-        """SELECT set_code FROM scry.cards WHERE rarity = 'common' AND NOT promo AND type_line NOT LIKE 'Basic%'
-           GROUP BY set_code HAVING COUNT(DISTINCT name) >= 12""") if r[0] not in ODD_SETS}
+    path = next((r[2] for r in conn.execute("PRAGMA database_list") if r[1] == "scry"), "")
+    key = (path, os.stat(path).st_mtime_ns) if path else conn
+    tiers = _TIERS.get(key)
+    if tiers is None:
+        tiers = {r[0]: int(r[0] in CROSSOVERS) for r in conn.execute(  # NOT INDEXED: jumping around by set is slower than one read
+            """SELECT set_code FROM scry.cards NOT INDEXED WHERE rarity = 'common' AND NOT promo AND type_line NOT LIKE 'Basic%'
+               GROUP BY set_code HAVING COUNT(DISTINCT name) >= 12""") if r[0] not in ODD_SETS}
+        _TIERS.clear()
+        _TIERS[key] = tiers
+    return tiers
+
+
+def named(conn, name, faces=True):
+    """Every printing with this name; faces: the front of a two-sided card will do. The exact name first: only that can use the index."""
+    tries = [("name = ?", (name,)), ("name = ? COLLATE NOCASE", (name,))]
+    if faces and " // " not in name:
+        tries = [tries[0], ("name >= ? AND name < ?", (name + " // ", name + " //!")), tries[1], ("name LIKE ?", (name + " // %",))]
+    for where, args in tries:
+        rows = conn.execute(f"SELECT * FROM scry.cards WHERE {where}", args).fetchall()
+        if rows:
+            return rows
+    return []
 
 
 def plain_first(conn, rows):
@@ -84,14 +104,10 @@ class DeckStore:
 
     def printings(self, name):
         """All paper printings of a card, the plain base version first."""
-        return plain_first(self.conn, [dict(r) for r in self.conn.execute(
-            "SELECT * FROM scry.cards WHERE name = ? COLLATE NOCASE", (name,))])
+        return plain_first(self.conn, [dict(r) for r in named(self.conn, name, faces=False)])
 
     def default_printing(self, name):
-        p = self.printings(name)
-        if not p and " // " not in name:
-            p = plain_first(self.conn, [dict(r) for r in self.conn.execute(
-                "SELECT * FROM scry.cards WHERE name LIKE ?", (name + " // %",))])
+        p = plain_first(self.conn, [dict(r) for r in named(self.conn, name)])
         return p[0] if p else None
 
     # ---- decks -------------------------------------------------------------------
