@@ -269,6 +269,12 @@ class BriefTests(unittest.TestCase):
             self.addCleanup(web.close)
             self.assertEqual([(s["key"], s["fresh"], [x["add"]["name"] for x in s["swaps"]]) for s in web.deck(deck)["saved"]], [("4", True, ["Opt"])])
             self.assertEqual([d["swaps"] for d in web.list()], [1])
+            buy = [dict(add=n, why="w") for n in ("Murmuring Mystic", "Ponder", "Opt", "No Such Card", "Murmuring Mystic")]  # only real cards you don't have, once
+            advisor.save_state(db, deck, results={"4": dict(plan="p", stamps=[stamp], when=None, swaps=[swap("Ponder", "Opt")], buy=buy)})
+            want = lambda: [(c["name"], c["wished"]) for c in web.deck(deck)["buy"]]  # noqa: E731
+            self.assertEqual(want(), [("Murmuring Mystic", False)])
+            webapp.act(db.path, "wish", 0, dict(do="add", id=web.deck(deck)["buy"][0]["id"], qty=1))
+            self.assertEqual(want(), [("Murmuring Mystic", True)])
         with mock.patch.object(advisor, "get_swaps", return_value=dict(swaps=[1, 2])) as asked:  # the type bar
             webapp.act(db.path, "say", deck, dict(text=" more lifelink "))
             got = wait("say")

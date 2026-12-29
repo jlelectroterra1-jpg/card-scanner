@@ -1,4 +1,4 @@
-// Pages: #/ (all decks), #/cards (your collection), #/sets (how much of each set you have), #/sets/dsk (what is missing in it), #/trade (two piles against each other), #/trade/give and #/trade/get (add a card to one), #/wishlist (cards you want), #/wishlist/add, #/build (pick a commander), #/build/Name (the deck you could make), #/brackets, #/deck/7 (overview), #/deck/7/swaps, #/deck/7/cards, #/deck/7/tokens, #/deck/7/test, #/deck/7/check (scan your real deck again), #/deck/7/print, #/scan, #/add (a card to your collection), #/deck/7/add (to a deck), #/new-deck, #/website (matching with the website), #/phone (on the PC: let a phone in), #/join (on a phone that is not in yet). As a website (online.py): #/in signs you in, #/new/code makes your account, and what needs the PC (Claude, test games) is left out. The PC answers /api/...; a deck only changes when you press a button that says Swap.
+// Pages: #/ (all decks), #/cards (your collection), #/sets (how much of each set you have), #/sets/dsk (what is missing in it), #/trade (two piles against each other), #/trade/give and #/trade/get (add a card to one), #/wishlist (cards you want), #/wishlist/add, #/build (pick a commander), #/build/Name (the deck you could make), #/brackets, #/deck/7 (overview), #/deck/7/swaps, #/deck/7/buy (cards to buy for it), #/deck/7/cards, #/deck/7/tokens, #/deck/7/test, #/deck/7/check (scan your real deck again), #/deck/7/print, #/scan, #/add (a card to your collection), #/deck/7/add (to a deck), #/new-deck, #/website (matching with the website), #/phone (on the PC: let a phone in), #/join (on a phone that is not in yet). As a website (online.py): #/in signs you in, #/new/code makes your account, and what needs the PC (Claude, test games) is left out. The PC answers /api/...; a deck only changes when you press a button that says Swap.
 const app = document.getElementById("app"), big = document.getElementById("big");
 const ONLINE = document.documentElement.classList.contains("online");  // the website: no PC behind it
 const pictureOf = (id) => !id ? "" : ONLINE ? `https://cards.scryfall.io/normal/front/${id[0]}/${id[1]}/${id}.jpg` : `/img/${id}`;
@@ -274,6 +274,28 @@ async function wishPage() {
       .replace('class="pic"', `class="pic" data-wish="${esc(c.id)}" data-finish="${c.finish}" data-qty="${c.qty}" data-where="${esc(c.set)}"`)).join("")}</div>`;
 }
 
+// ---- cards to buy: what Claude would add to a deck that you don't own. The shops don't let apps look for you, so a button opens their own search.
+const SHOPS = [["WZRD TCG", "https://wzrd.co.za/search?q="], ["Big Bang Shop", "https://bigbangshop.co.za/search?q="]];
+const shops = (name) => SHOPS.map(([shop, url]) => `<a class="plain" href="${url}${encodeURIComponent(name.split(" // ")[0])}" target="_blank" rel="noopener noreferrer">${icon("search")}Look at ${shop}</a>`).join("");
+const buyLink = (d) => d.buy.length ? `<a class="plain see" href="#/deck/${d.id}/buy">${icon("star")}${d.buy.length} card${d.buy.length === 1 ? "" : "s"} worth buying</a>` : "";
+const buyPage = (d) => { const left = d.buy.filter((c) => !c.wished);
+  return `<div class="top"><a class="refresh" href="#/deck/${d.id}" aria-label="Back">${icon("back")}</a><h1>Worth buying</h1><a class="pill" href="#/wishlist">${icon("star")}Wishlist</a></div>
+    <p class="soft gap">${d.buy.length ? `You don't own these. They would help ${esc(d.name)}. Tap one to see why.` : "Nothing to buy for this deck."}</p>
+    ${left.length ? `<button class="go" data-wishall="${esc(left.map((c) => c.id).join(" "))}">${icon("star")}Put ${left.length === 1 ? "it" : `all ${left.length}`} on my wishlist</button>` : ""}
+    <div class="cards gap-top">${d.buy.map((c) => picture(pictureOf(c.id), c.name, `${esc(c.name.split(" // ")[0])}<br><span class="gold">${esc(c.price || "No price")}</span>${c.wished ? '<br><span class="have">On my wishlist</span>' : ""}`)
+      .replace('class="pic"', `class="pic" data-want="${esc(c.id)}" data-reason="${esc(c.why)}" ${c.wished ? "data-wished" : ""}`)).join("")}</div>`; };
+app.addEventListener("click", async (e) => {
+  const b = e.target.closest("[data-wishall]");
+  if (!b) return;
+  b.disabled = true;
+  const ids = b.dataset.wishall.split(" ");
+  try {
+    for (const id of ids) await change("wish", 0, { do: "add", id, qty: 1 });
+    toast(`${ids.length} card${ids.length === 1 ? "" : "s"} on your wishlist`);
+  } catch (err) { fail(err); }
+  if (b.isConnected) show(true);  // also after a fault: some may be on the list already
+});
+
 // ---- what can I build: pick a commander you own, the PC builds from your free cards. Nothing is saved until you press Save.
 const pick = { search: "", colour: "" };
 let leaders = [], idea = { of: "" }, built = null, building = 0;
@@ -543,10 +565,10 @@ function editBar(card) {  // under a card you have, or one in a deck
     editBox(`${stepper(card.qty)}<button class="go" data-edit="set" disabled>${icon("yes")}Save</button>${editButton("untrade", "no", "Take out of the trade")}`);
   } else if (card.want) {
     chosen = { id: card.want, name: card.name, qty: 1 };
-    editBox(editButton("wish", "star", "Add to my wishlist"));
+    editBox((card.reason ? `<p>${esc(card.reason)}</p>` : "") + ("wished" in card ? "" : editButton("wish", "star", "Add to my wishlist", "go")) + shops(card.name));
   } else if (card.wish) {
     chosen = { wish: { id: card.wish, finish: card.finish }, name: card.name, was: +card.qty, qty: +card.qty };
-    editBox(`${stepper(card.qty)}<button class="go" data-edit="set" disabled>${icon("yes")}Save</button>${editButton("wishtrade", "swap", "Put in my trade")}${editButton("unwish", "no", "Take off the list")}`);
+    editBox(`${stepper(card.qty)}<button class="go" data-edit="set" disabled>${icon("yes")}Save</button>${shops(card.name)}${editButton("wishtrade", "swap", "Put in my trade")}${editButton("unwish", "no", "Take off the list")}`);
   } else if (card.item) {
     chosen = { item: +card.item, was: +card.qty, qty: +card.qty, name: card.name };
     editBox(`<p class="soft">How many do you have?</p>${stepper(card.qty)}<button class="go" data-edit="set" disabled>${icon("yes")}Save</button>${card.box ? `<div class="choices"><select id="box" aria-label="Binder">${binderList(binders.find((b) => b.name === card.box)?.id)}</select></div>` : ""}`);
@@ -586,7 +608,7 @@ async function pressEdit(b) {
       await change("wish", 0, { do: "add", id: v?.id || c.id, finish: v && document.getElementById("foil").value, qty: c.qty });
       big.close();
       toast(`${c.name} is on your wishlist`);
-      if (v) { hunting = ""; location.hash = "#/wishlist"; }
+      if (v) { hunting = ""; location.hash = "#/wishlist"; } else if (location.hash.endsWith("/buy")) await show(true);
       return;
     }
     if (what === "wishtrade") {
@@ -848,6 +870,7 @@ const sayBar = (d) => { const job = d.jobs.say || {};
 const swapsTab = (d) => `${able() ? sayBar(d) : ""}${d.saved.map((s, i) => `<h2 class="group">${icon(i || s.label.startsWith("Go") ? "star" : "saved")}${esc(s.label)}</h2>
     <p class="gap"><span class="chip ${s.fresh ? "" : "old"}">${icon(s.fresh ? "saved" : "warn")}${s.fresh ? `Saved ${esc(s.when)}` : "Deck changed since"}</span></p>
     ${swapList(s.key, s.swaps)}`).join("") || `<p class="empty">${icon("swap")}<b>No swaps saved yet</b><span class="soft">${able() ? "Type what you want in the box above, then press Send." : "Claude finds them on a PC with this app."}</span></p>`}
+  ${buyLink(d)}
   ${d.weaker.length && able() ? `<h2 class="group">${icon("down")}Make it weaker</h2>` : ""}
   ${(able() ? d.weaker : []).map((w) => {
     const job = d.jobs[`down:${w.number}`] || {}, ask = (text, style) => `<button class="${style}" data-weaker="${w.number}">${icon("swap")}${text}</button>`;
@@ -996,7 +1019,7 @@ const deletePanel = (d) => `<details class="why bin"><summary class="strong">${i
 
 const statsTab = (d) => {
   const most = Math.max(1, ...d.curve);
-  return `${d.saved.length ? `<a class="plain see" href="#/deck/${d.id}/swaps">${icon("saved")}See ${d.saved[0].swaps.length} saved swaps</a>` : ""}<div class="panels">
+  return `${d.saved.length ? `<a class="plain see" href="#/deck/${d.id}/swaps">${icon("saved")}See ${d.saved[0].swaps.length} saved swaps</a>` : ""}${buyLink(d)}<div class="panels">
     ${d.bracket.number ? bracketPanel(d) : ""}
     <section class="panel"><h2>Mana cost</h2><div class="bars">${d.curve.map((n, i) =>
       `<div>${n}<i style="height:${n / most * 110}px"></i>${i === 7 ? "7+" : i}</div>`).join("")}</div>
@@ -1147,6 +1170,7 @@ async function show(stay) {
     else if (location.hash === "#/new-deck") [html, title] = [newDeckPage(), "New deck"];
     else if (id && tab === "add") [html, title] = [addPage((await get(`/api/deck/${id}`)).name), "Add cards"];
     else if (id && tab === "check") { const d = await get(`/api/deck/${id}`); [html, title] = [await checkPage(d), `Check ${d.name}`]; }
+    else if (id && tab === "buy") { const d = await get(`/api/deck/${id}`); [html, title] = [buyPage(d), "Worth buying"]; }
     else if (id && tab === "print") { const [d, t] = await Promise.all([get(`/api/deck/${id}`), get(`/api/tokens/${id}`).catch(() => ({ tokens: null }))]); d.tokens = t.tokens; [html, title] = [printPage(d), `Print ${d.name}`]; }
     else if (location.hash === "#/build") [html, title] = [await leadersPage(), "What can I build?"];
     else if (onBuild()) [html, title] = [ideaPage(decodeURIComponent(location.hash.slice(8))), "What can I build?"];

@@ -749,6 +749,20 @@ class Decks:
                      plan=s["result"].get("plan") or "", swaps=self.shown_swaps(s["swaps"], ids, page))
                 for s in advisor.saved_swaps(self.db, deck_id, now, main) if s["swaps"] and not s["key"].startswith("down")]
 
+    def to_buy(self, deck_id, found, main):
+        """Cards you don't own that Claude thinks would help this deck most, from the same answers as the swaps."""
+        now, names, no = (found or {}).get("number") or 2, {r["name"] for r in main}, self.db.suggestion_feedback(deck_id)
+        mine = set(analyser.ownership_map(self.db, deck_id))
+        wished, out = {(self.store.card(w[0]) or {}).get("name") for w in edits.wishlist(self.db)}, {}
+        for s in advisor.saved_swaps(self.db, deck_id, now, main):
+            for x in s["result"].get("buy") or []:
+                if x["add"] not in names | mine and no.get(x["add"]) != "not_for_deck" and x["add"] not in out:
+                    c = self.store.default_printing(x["add"])
+                    if c:
+                        usd = CollectionStore.price_of(c, "nonfoil")
+                        out[x["add"]] = dict(id=c["id"], name=x["add"], why=x["why"], price=self.money(usd) if usd else "", wished=x["add"] in wished)
+        return list(out.values())
+
     def say(self, deck_id, found, main):
         """The type bar: what you told Claude about this deck, and which swaps it will look for."""
         now = (found or {}).get("number") or 2
@@ -791,7 +805,7 @@ class Decks:
                     uses=sum(r["qty"] for r in rows if r["collection_item_id"] and r["role"] != "maybe"),
                     value=self.money(sum(r["value"] for r in main)), art=self.art(leaders[0] if leaders else None),
                     colours=deckrules.colour_identity(*(r["color_identity"] for r in leaders)),
-                    bracket=self.bracket(found), weaker=self.weaker(deck_id, found, main), saved=self.saved(deck_id, found, main), say=self.say(deck_id, found, main), jobs=self.jobs(deck_id),
+                    bracket=self.bracket(found), weaker=self.weaker(deck_id, found, main), saved=self.saved(deck_id, found, main), buy=self.to_buy(deck_id, found, main), say=self.say(deck_id, found, main), jobs=self.jobs(deck_id),
                     combos=self.shown_combos(found, main), edhrec=dict(link=edhrec_url([r["name"] for r in leaders]) if leaders else "", when=(advisor.load_state(self.db, deck_id).get("edhrec") or {}).get("when")),
                     leaders=[dict(id=r["scryfall_id"], name=r["name"]) for r in leaders],
                     groups=[dict(name=g, count=sum(c["qty"] for c in groups[g]), cards=groups[g]) for g in order if g in groups],
