@@ -231,6 +231,28 @@ class BriefTests(unittest.TestCase):
         twice = [said, '{"picks": [oops}']  # a badly written answer is asked for once more
         self.assertEqual(advisor.replacements(b, "Cyclonic Rift", send=lambda _t: twice.pop())[0], picks)
 
+    def test_without_a_pc_your_own_claude_gets_the_question(self):
+        import webapp
+        db, st, deck = self.make()
+        ask = lambda **said: webapp.act(db.path, "ask", deck, said)  # noqa: E731
+        text = ask(text=" more card draw ")["text"]
+        for part in ("Talrand, Sky Summoner", "\nOpt |", "\nPonder |", "more card draw", "one code block"):
+            self.assertIn(part, text)
+        texts = dict(Boss="Whenever a goblin dies, draw", Fits="Sacrifice a goblin", Staple="Add mana", Dull="Gain life", Long="goblin " * 99)
+        self.assertEqual(advisor.likely(dict(owned=["Dull", "Fits", "Long", "Staple"], commanders=["Boss"], rank=dict(Staple=1, Long=2, Dull=8, Fits=9),
+                                             info=lambda n: dict(type_line="", oracle_text=texts[n])), 200), ["Fits", "Staple"])
+        answer = lambda *swaps: "Here you go:\n```json\n" + json.dumps(dict(plan="p", cards=[], swaps=swaps)) + "\n```"  # noqa: E731
+        before = [(r["card_name"], r["quantity"]) for r in st.deck_cards(deck)]
+        for bad in ("", "I can't do that", "{}", '{"swaps": [1]}', '{"swaps": [{"cut": "Ponder"', answer(swap("Ponder", "Black Lotus")), answer(swap("Not In Deck", "Opt"))):
+            with self.assertRaises(advisor.AdviceError, msg=bad):
+                ask(do="answer", text=bad)
+        self.assertFalse(advisor.load_state(db, deck).get("results"))
+        self.assertEqual(ask(do="answer", text=answer(swap("Ponder", "Opt"), swap("Counterspell", "Black Lotus"))), dict(found=1))
+        web = webapp.Decks(db.path)
+        self.addCleanup(web.close)
+        self.assertEqual([(x["cut"]["name"], x["add"]["name"]) for s in web.deck(deck)["saved"] for x in s["swaps"]], [("Ponder", "Opt")])
+        self.assertEqual([(r["card_name"], r["quantity"]) for r in st.deck_cards(deck)], before)  # nothing changes by itself
+
     def test_the_web_app_finds_swaps_and_undoes(self):
         import webapp
         db, st, deck = self.make()

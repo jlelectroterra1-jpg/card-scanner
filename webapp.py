@@ -336,6 +336,18 @@ def act(path, what, deck_id, said):
             advisor.save_state(db, deck_id, plan_note=text)
             start_job(path, deck_id, key, lambda udb, decks, step: dict(done=True, found=len(advisor.get_swaps(udb, decks, deck_id, goal, step)["swaps"])))
             return dict(job=key)
+        elif what == "ask":  # no PC: their own Claude reads the question, and they paste its answer
+            rows, found, n = coached(store, deck_id), brackets.of_decks(db.conn, deck_id).get(deck_id) or {}, said.get("bracket")
+            if not any(r["role"] == "commander" for r in rows):
+                raise advisor.AdviceError("Choose this deck's commander first: tap it on the Cards page.")
+            if n is not None and (type(n) is not int or n not in found["down"]):
+                raise advisor.AdviceError("The deck is already in that bracket or lower.")
+            if said.get("do") == "answer":
+                goal = n or said_about(db, deck_id, found.get("number") or 2, rows)
+                return dict(found=len(advisor.take_answer(db, store, deck_id, goal, str(said["text"])[:200000])["swaps"]))
+            if n is None:
+                advisor.save_state(db, deck_id, plan_note=str(said["text"]).strip()[:500])
+            return dict(text=advisor.question(db, store, deck_id, n or said_about(db, deck_id, found.get("number") or 2, rows)))
         elif what == "swap":
             swaps = [dict(cut=str(s["cut"]), add=str(s["add"])) for s in said["swaps"]][:advisor.MAX_SWAPS]
             if not swaps:

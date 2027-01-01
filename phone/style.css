@@ -179,8 +179,8 @@ dialog img.code { border-radius: 14px; width: 260px; margin: auto; }
 /* swaps */
 .say { margin-bottom: 18px; }
 .say label { display: flex; align-items: center; gap: 8px; font-weight: 700; margin-bottom: 10px; }
-.say textarea { width: 100%; font: inherit; font-size: 17px; color: var(--text); background: var(--bg); border: 2px solid var(--line); border-radius: 12px; padding: 12px; resize: vertical; field-sizing: content; }
-.say textarea:focus { outline: 0; border-color: var(--green); }
+.say textarea, .asks textarea { width: 100%; font: inherit; font-size: 17px; color: var(--text); background: var(--bg); border: 2px solid var(--line); border-radius: 12px; padding: 12px; resize: vertical; field-sizing: content; }
+.say textarea:focus, .asks textarea:focus { outline: 0; border-color: var(--green); }
 .say div { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .say .go { width: auto; padding: 0 26px; }
 .go, .plain { display: flex; align-items: center; justify-content: center; gap: 8px; width: 100%; min-height: 52px; border-radius: 12px; margin-top: 10px; font-weight: 700; background: var(--line); }
@@ -276,3 +276,6 @@ footer { text-align: center; color: #8f98ab; font-size: 12px; padding: 10px 16px
 .differs input { width: 24px; height: 24px; accent-color: var(--green); flex: none; } .differs { align-items: stretch; text-align: center; } .differs label > span { justify-content: center; }
 .differs select { width: 100%; min-height: 46px; background: var(--card); color: inherit; font: inherit; font-size: 15px; border: 2px solid var(--gold); border-radius: 12px; }
 .edhrec { margin-top: 18px; } .edhrec .say { margin: 10px 0; }
+.asks { list-style: none; counter-reset: ask; margin: 16px 0 10px; padding: 0; } .asks li { counter-increment: ask; position: relative; padding-left: 46px; margin-bottom: 18px; }
+.asks li::before { content: counter(ask); position: absolute; left: 0; top: 8px; width: 32px; height: 32px; line-height: 32px; text-align: center; font-weight: 700; border-radius: 50%; background: var(--line); }
+.asks .go, .asks .plain { width: 100%; } .asks .soft { display: block; margin-top: 8px; } .asks textarea { margin-bottom: 10px; }

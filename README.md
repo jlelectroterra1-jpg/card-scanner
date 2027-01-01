@@ -21,6 +21,7 @@ If Claude is signed out, double-click **Sign In To Claude.bat**. It uses your ow
   - **Print** makes a Word file with every card at its real size (63 x 88 mm) and one of each token and emblem (or only those), nine to an A4 page. Print at 100%, never Fit to page. Only the exact version in
     the deck is used; a card without a picture is named. For your own play: the pictures are (c) Wizards of the Coast, so never sell them.
   - **Copy the card list** is on the Print page, for ManaBox, Moxfield and others.
+- **Without a PC** (friends on the website): **Swaps** copies the question, your own Claude app answers it (a free account will do), and you paste the answer back. The app checks every swap the same way.
 - **How players build it:** Get swaps first lets Claude search the web for guides about your commander (never EDHREC) and keeps that for a month, so it
   knows the usual plans. Your own words and your card list still come first. Only the commander's name is searched.
 - **EDHREC numbers** (bottom of Swaps): open the page yourself, copy all of it and paste it there. The numbers show next to swaps and go to Claude as

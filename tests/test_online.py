@@ -111,7 +111,7 @@ class OnlineTests(unittest.TestCase):
             before = add_up.call_count
             self.assertEqual((names(a), add_up.call_count), (first, before))
             self.assertEqual(names(b), [])  # never somebody else's
-            os.utime(online.cards_of(1))
+            os.utime(online.cards_of(1), (1, 1))  # a set time: two changes within one tick of the clock look the same
             self.assertEqual((names(a), add_up.call_count), (first, before + 2))
 
     def test_load_puts_a_copy_in_one_account(self):

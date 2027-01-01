@@ -867,12 +867,50 @@ const sayBar = (d) => { const job = d.jobs.say || {};
     ${job.waiting ? waiting(job.note, "say") : job.busy ? `<p class="busy" data-step="say">${esc(job.step)}…</p><p class="soft">About 5 minutes. You can look around.</p>`
       : `<textarea id="said" rows="2" maxlength="500" placeholder="More lifelink, less mill…">${esc(drafts[d.id] ?? d.say.note)}</textarea>
     ${job.error ? `<p class="strong">${esc(job.error)}</p>` : ""}<div><span class="soft">${esc(d.say.label)}</span><button class="go">${icon("send")}Send</button></div>`}</form>`; };
-const swapsTab = (d) => `${able() ? sayBar(d) : ""}${d.saved.map((s, i) => `<h2 class="group">${icon(i || s.label.startsWith("Go") ? "star" : "saved")}${esc(s.label)}</h2>
+// no PC: your own Claude app gets the question, and you paste its answer here. n: a lower bracket to go to, or ""
+const ownClaude = (n, text) => `${text === undefined ? "" : `<label for="said">${icon("edit")}What do you want from this deck?</label>
+    <textarea id="said" rows="2" maxlength="500" placeholder="More lifelink, less mill…">${esc(text)}</textarea>`}
+  <ol class="asks"><li><button type="button" class="go" data-question="${n}">${icon("copy")}Copy the question</button></li>
+  <li><a class="plain" href="https://claude.ai/new" target="_blank" rel="noopener noreferrer">${icon("send")}Open Claude</a><span class="soft">Paste it there and send. Then copy the answer.</span></li>
+  <li><textarea rows="2" data-pasted aria-label="Paste Claude's answer here" placeholder="Paste the answer here"></textarea><button type="button" class="go" data-answer="${n}">${icon("swap")}Show my swaps</button></li></ol>`;
+const ownBar = (d) => `<section class="panel say"><h2>Ask Claude for swaps</h2>${ownClaude("", drafts[d.id] ?? d.say.note)}<p class="soft">Free. You need your own Claude account.</p></section>`;
+let question = null;  // {at, text}: kept when the browser did not let us copy, for the next tap
+app.addEventListener("click", async (e) => {
+  const b = e.target.closest("[data-question], [data-answer]");
+  if (!b) return;
+  const box = b.closest(".panel"), n = b.dataset.question ?? b.dataset.answer, bracket = n ? { bracket: +n } : {};
+  b.disabled = true;
+  try {
+    if (b.dataset.answer !== undefined) {
+      const text = box.querySelector("[data-pasted]").value;
+      if (!text.trim()) throw Error("Paste Claude's answer in the box first.");
+      const r = await post("ask", { do: "answer", text, ...bracket });
+      opened = n;
+      await show(true);
+      app.querySelector(`${n ? `[data-down="${n}"] ` : ""}.swap`)?.scrollIntoView({ block: "center" });
+      toast(r.found ? `${r.found} swap${r.found === 1 ? "" : "s"} found` : "Claude found nothing better in your free cards.");
+    } else {
+      const words = n ? "" : box.querySelector("#said").value, key = `${deckId()} ${n} ${words}`;
+      if (question?.key !== key) {
+        b.innerHTML = `${icon("copy")}Getting your cards…`;
+        question = { key, text: (await post("ask", { text: words, ...bracket })).text };
+      }
+      try {
+        await navigator.clipboard.writeText(question.text);
+        question = null;  // the next time the cards may be others
+        b.innerHTML = `${icon("yes")}Copied`;
+        toast("Copied. Now open Claude and paste it.");
+      } catch { b.innerHTML = `${icon("copy")}Ready. Tap to copy`; }
+    }
+  } catch (err) { if (b.dataset.question !== undefined) b.innerHTML = `${icon("copy")}Copy the question`; fail(err); }
+  b.disabled = false;
+});
+const swapsTab = (d) => `${able() ? sayBar(d) : ownBar(d)}${d.saved.map((s, i) => `<h2 class="group">${icon(i || s.label.startsWith("Go") ? "star" : "saved")}${esc(s.label)}</h2>
     <p class="gap"><span class="chip ${s.fresh ? "" : "old"}">${icon(s.fresh ? "saved" : "warn")}${s.fresh ? `Saved ${esc(s.when)}` : "Deck changed since"}</span></p>
-    ${swapList(s.key, s.swaps)}`).join("") || `<p class="empty">${icon("swap")}<b>No swaps saved yet</b><span class="soft">${able() ? "Type what you want in the box above, then press Send." : "Claude finds them on a PC with this app."}</span></p>`}
+    ${swapList(s.key, s.swaps)}`).join("") || `<p class="empty">${icon("swap")}<b>No swaps saved yet</b><span class="soft">${able() ? "Type what you want in the box above, then press Send." : "Follow the 3 steps above."}</span></p>`}
   ${buyLink(d)}
-  ${d.weaker.length && able() ? `<h2 class="group">${icon("down")}Make it weaker</h2>` : ""}
-  ${(able() ? d.weaker : []).map((w) => {
+  ${d.weaker.length ? `<h2 class="group">${icon("down")}Make it weaker</h2>` : ""}
+  ${d.weaker.map((w) => {
     const job = d.jobs[`down:${w.number}`] || {}, ask = (text, style) => `<button class="${style}" data-weaker="${w.number}">${icon("swap")}${text}</button>`;
     return `<details class="panel weaker" data-down="${w.number}" ${opened === String(w.number) || job.busy ? "open" : ""}><summary>${badge(d.bracket)}${icon("right")}<i class="level b${w.number}">${w.label}</i>
         <b>Down to ${w.label}</b>${w.swaps.length ? `<span class="chip">${icon("saved")}${w.swaps.length}</span>` : ""}</summary>
@@ -880,7 +918,7 @@ const swapsTab = (d) => `${able() ? sayBar(d) : ""}${d.saved.map((s, i) => `<h2 
       ${w.swaps.length ? `<p class="${w.left.length ? "soft" : "have"}">${w.left.length ? `Then still: ${esc(w.left.join(" "))}` : `All of these together make it a ${w.label}.`}</p>${swapList(w.number, w.swaps)}`
         : w.asked && !job.busy ? '<p class="soft">Nothing found right now.</p>' : ""}
       ${job.error ? `<p class="strong">${esc(job.error)}</p>` : ""}
-      ${job.waiting ? waiting(job.note, `down:${w.number}`) : job.busy ? `<p class="busy" data-step="down:${w.number}">${esc(job.step)}…</p><p class="soft">A few minutes. You can look around.</p>`
+      ${!able() ? ownClaude(w.number) : job.waiting ? waiting(job.note, `down:${w.number}`) : job.busy ? `<p class="busy" data-step="down:${w.number}">${esc(job.step)}…</p><p class="soft">A few minutes. You can look around.</p>`
         : ask(w.asked ? "Look again" : "Get swaps", w.swaps.length ? "plain" : "go")}</details>`;
   }).join("")}${edhrecPanel(d)}`;
 

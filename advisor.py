@@ -150,6 +150,12 @@ nonland and a land only for a land.
 Plain English for a player, who never saw the first version: "why" is only about the new card, never about the card taken out. Answer with ONLY this JSON:
 {"changes": [{"cut": "card in THE DECK", "add": "card not in it, copied exactly", "why": "what the new card does in this deck, at most 14 words"}],
  "plan": "how the deck wins, in two short sentences, at most 45 words together"}"""
+CHAT = """
+
+THIS IS A CHAT, so three things are different. Write "cards": [] and "finds": [] and leave those two lists empty: read every card, but keep that to
+yourself. Before you answer, argue against each of your own swaps as a sceptical second expert would, check every claim against the card text, and leave
+out the swaps that do not survive. Write the JSON in your reply as one code block, not as a file or an artifact, with nothing after it."""
+CHAT_LETTERS = 45_000  # of free cards in a question for a chat: a free account cannot read a whole collection
 COUNTED = ("Ramp", "Card Draw", "Removal", "Board Wipe", "Counterspell", "Protection", "Tutor", "Finisher")
 
 
@@ -466,13 +472,8 @@ The owner wants the deck WEAKER on purpose, for a friendlier table. This replace
     return note + f" Stay within the limits of bracket {target}, both in swaps and in what is worth buying."
 
 
-def ask(b, goal="improve", plan_note="", history="", send=_claude, step=lambda text: None):
-    """Read every card, suggest swaps, then have a second read argue against each one. Only swaps
-    that pass check() AND the second read are kept."""
-    target = target_for(goal, bracket_with(b)[0])
-    must = _too_strong(b, target)
-    if must is not None:
-        b = dict(b, buy=[])  # nothing to buy to make a deck weaker
+def owner_says(b, target, plan_note, history):
+    """What goes under the facts: the bracket to aim for, and the owner's own words."""
     owner = bracket_note(b, target)
     if plan_note:
         owner += f"""
@@ -482,6 +483,17 @@ here, however good it is, and swapping it for one that does what the owner asks 
 plan the owner does not want. "plan" describes the deck the owner asked for."""
     if history:
         owner += f"\nWHAT THE OWNER TOLD YOU ABOUT CARDS (this overrides your own reading):\n{history}"
+    return owner
+
+
+def ask(b, goal="improve", plan_note="", history="", send=_claude, step=lambda text: None):
+    """Read every card, suggest swaps, then have a second read argue against each one. Only swaps
+    that pass check() AND the second read are kept."""
+    target = target_for(goal, bracket_with(b)[0])
+    must = _too_strong(b, target)
+    if must is not None:
+        b = dict(b, buy=[])  # nothing to buy to make a deck weaker
+    owner = owner_says(b, target, plan_note, history)
     try:
         step("Working out what every card does")
         answer = _answer(send, PROMPT + "\n\n" + as_text(b) + owner)
@@ -636,16 +648,73 @@ def get_swaps(udb, store, deck_id, goal, step=lambda text: None):
     facts = brief(udb, store, deck_id, player_stats(rows) if stats_on else None, state.get("edhrec"))
     step("Reading how players build this commander")
     facts["guide"] = players_say(udb, deck_id, facts["commanders"])
+    said, notes = told(udb, deck_id, state)
+    return keep(udb, deck_id, rows, ask(facts, goal, said, notes, step=step))
+
+
+def told(udb, deck_id, state):
+    """(what you want from this deck, what you said about cards)"""
     notes = "\n".join(f"- {n['card']}: {n['said']}" for n in state.get("notes", [])) + taste(udb, deck_id)
     said, last = state.get("plan_note", ""), max((state.get("results") or {}).values(), key=lambda r: r.get("when") or "", default=None)
     if said and last:  # so "you are missing the point" means something
         said += (f"\n(Your last answer, which the owner has seen. Plan: {last.get('plan')} Swaps: "
                  + "; ".join(f"{s['cut']} out, {s['add']} in" for s in last.get("swaps") or []) + ")")
-    result = ask(facts, goal, said, notes, step=step)
+    return said, notes
+
+
+def keep(udb, deck_id, rows, result):
     result.update(when=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), stamps=[list_stamp(rows)])
     results = dict(load_state(udb, deck_id).get("results") or {})
     save_state(udb, deck_id, results=dict(results, **{("down" if result["down"] else "") + str(result["target"]): result}))
     return result
+
+
+def likely(b, letters=CHAT_LETTERS):
+    """The free cards to show when there is no room for all: by turns the best match with the commander's words, and the most played.
+    shortcut: a card that fits the plan in other words can be missed, until a chat can read everything."""
+    words = lambda n: set(re.findall(r"[a-z]{4,}", f"{(b['info'](n) or {}).get('type_line')} {(b['info'](n) or {}).get('oracle_text')}".lower()))  # noqa: E731
+    has = {n: words(n) for n in b["owned"]}
+    plan = set().union(*(words(n) for n in b["commanders"])) if b["commanders"] else set()
+    seen = {w: sum(w in h for h in has.values()) for w in plan}
+    played = sorted(has, key=lambda n: b["rank"].get(n, 10 ** 6))
+    match = sorted(played, key=lambda n: -sum(1 / seen[w] for w in plan & has[n]))
+    out, room = [], letters
+    for n in dict.fromkeys(n for pair in zip(match, played) for n in pair):
+        size = len(b["info"](n)["oracle_text"] or "") + 80  # its name, cost and type
+        if size <= room:
+            room -= size
+            out.append(n)
+    return sorted(out)
+
+
+def question(udb, store, deck_id, goal):
+    """The Get swaps question as text, for somebody without a PC: they paste it in their own Claude, and its answer goes to take_answer()."""
+    state = load_state(udb, deck_id)
+    b = brief(udb, store, deck_id, edhrec=state.get("edhrec"))
+    if not b["owned"]:
+        raise AdviceError("You have no free cards to swap in. Add your spare cards on the Cards page first.")
+    target = target_for(goal, bracket_with(b)[0])
+    b.update(owned=likely(b), **(dict(buy=[]) if _too_strong(b, target) is not None else {}))
+    return PROMPT + CHAT + "\n\n" + as_text(b) + owner_says(b, target, *told(udb, deck_id, state))
+
+
+def take_answer(udb, store, deck_id, goal, text):
+    """Swaps from an answer somebody pasted. Nothing in it is trusted: ask() checks every swap against the deck and their cards, as always."""
+    try:
+        first = _json(text)
+        swaps = [{k: str(s.get(k) or "")[:400] for k in ("cut", "add", "fixes", "short", "why", "loss")} | {"with": [str(w) for w in s.get("with") or []][:3]}
+                 for s in first["swaps"]]
+        first = dict(plan=str(first.get("plan") or "")[:600], swaps=swaps, problems=[
+            dict(title=str(p.get("title") or "")[:100], detail=str(p.get("detail") or "")[:300], cards=[str(c) for c in p.get("cards") or []]) for p in first.get("problems") or []],
+            buy=[dict(add=str(x.get("add")), why=str(x.get("why") or "")[:400]) for x in first.get("buy") or []])
+    except (ValueError, KeyError, TypeError, AttributeError):
+        raise AdviceError("That is not Claude's whole answer. Copy all of it, then paste it again.") from None
+    rows = [r for r in store.deck_cards(deck_id) if r["role"] in ("commander", "partner", "main")]
+    said = iter([first, dict(swaps=[dict(cut=s["cut"], add=s["add"], keep=True) for s in swaps])])  # the chat was its own second expert
+    result = ask(brief(udb, store, deck_id, edhrec=load_state(udb, deck_id).get("edhrec")), goal, send=lambda _: json.dumps(next(said)))
+    if swaps and not result["swaps"]:
+        raise AdviceError("None of those swaps fit this deck and your free cards. Is it the answer for this deck?")
+    return keep(udb, deck_id, rows, result)
 
 
 def saved_swaps(udb, deck_id, now, rows):
