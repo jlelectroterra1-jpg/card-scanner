@@ -184,10 +184,28 @@ def load(name, source=USER_DB_PATH):
     os.replace(part, cards_of(row[0]))
 
 
+def deck_list(person):
+    """The front page. Adding up every deck is slow on a website's disk, so it is kept until a file it is made from changes."""
+    now = []
+    for path in (cards_of(person), userdb.CARDS_DB_PATH, brackets.COMBOS_PATH, os.path.join(webapp.DATA, "settings.json")):
+        try:
+            st = os.stat(path)
+            now.append((path, st.st_mtime_ns, st.st_size, st.st_ino))
+        except FileNotFoundError:
+            now.append(path)
+    kept = SEEN.get(("decks", person))
+    if not kept or kept[0] != now:  # the files were looked at before reading: a change in between only means adding up again
+        with closing(webapp.Decks(cards_of(person))) as db:
+            kept = SEEN["decks", person] = now, db.list()
+    return kept[1]
+
+
 def look(what, number, ask, person):
+    if what == "decks":
+        return deck_list(person)
     db = webapp.Decks(cards_of(person))
     try:
-        make = dict(decks=db.list, deck=lambda: db.deck(number), collection=lambda: db.collection(ask), download=lambda: db.download(ask), sets=db.sets, set=lambda: db.set(ask), rules=db.rules, commanders=db.commanders,
+        make = dict(deck=lambda: db.deck(number), collection=lambda: db.collection(ask), download=lambda: db.download(ask), sets=db.sets, set=lambda: db.set(ask), rules=db.rules, commanders=db.commanders,
                     find=lambda: db.find(ask), versions=lambda: db.versions(ask), trade=lambda: db.trade(ask), wishes=db.wishes, tokens=lambda: db.tokens(number), test=lambda: db.test(number),
                     prices=lambda: dict(days=webapp.prices_age(), ready=owner(person) and has_pc(person), job=asked(person, 0).get("prices")),
                     jobs=lambda: db.jobs(number, asked(person, number))).get(what)
@@ -348,7 +366,7 @@ def take_list(ask, piece):
                 os.remove(f)
 
 
-SEEN = {}  # person -> (their file's time and size, what /api/match/0 says): the PC asks every minute
+SEEN = {}  # person -> (their file's time and size, what /api/match/0 says): the PC asks every minute; also "list" and ("decks", person)
 
 
 def match(environ, number):

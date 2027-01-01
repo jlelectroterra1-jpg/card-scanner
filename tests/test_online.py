@@ -100,6 +100,20 @@ class OnlineTests(unittest.TestCase):
         self.assertEqual(self.ask("/api/out", {}, a)[0], 200)
         self.assertEqual([self.ask("/api/decks", cookie=x)[0] for x in (a, b)], [401, 200])
 
+    def test_the_front_page_is_only_added_up_again_after_a_change(self):
+        a, b = self.join("Ann"), self.join("Bob")
+        real, names = online.webapp.Decks.list, lambda who: [d["name"] for d in self.ask("/api/decks", cookie=who)[1]]
+        with mock.patch.object(online.webapp.Decks, "list", autospec=True, side_effect=real) as add_up:
+            self.assertEqual(names(a), [])
+            self.ask("/api/decks/0", dict(do="new", name="One"), a)
+            first = names(a)
+            self.assertEqual(len(first), 1)
+            before = add_up.call_count
+            self.assertEqual((names(a), add_up.call_count), (first, before))
+            self.assertEqual(names(b), [])  # never somebody else's
+            os.utime(online.cards_of(1))
+            self.assertEqual((names(a), add_up.call_count), (first, before + 2))
+
     def test_load_puts_a_copy_in_one_account(self):
         a, b = self.join("Ann"), self.join("Bob")
         source = os.path.join(online.HOME, "pc.db")
